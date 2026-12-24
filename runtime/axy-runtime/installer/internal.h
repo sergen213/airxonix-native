@@ -21,7 +21,7 @@ bool has_traversal(std::string_view);
 bool is_safe_relative(std::string_view);
 // '*' and '?', ignoring ASCII case.
 bool matches(std::string_view pattern, std::string_view name);
-// Registration notes, serial numbers and cracks that people bundle with downloads: never opened, copied or named.
+// Registration texts, serial numbers and cracks that people bundle with downloads: never opened, copied, hashed or named.
 bool is_forbidden(std::string_view relative_path);
 
 // ---- files -------------------------------------------------------------------------------------------------

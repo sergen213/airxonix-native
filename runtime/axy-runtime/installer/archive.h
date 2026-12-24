@@ -25,9 +25,6 @@ struct ArchiveList {
 };
 ArchiveList list_archive(const std::filesystem::path&, const std::atomic<bool>* cancel = nullptr);
 
-// Reads the only file whose name (without directories) is wanted into memory, never to disk. Nothing when there are several.
-std::optional<std::string> read_archive_text(const std::filesystem::path&, const std::function<bool(std::string_view name)>& wanted, size_t limit);
-
 struct ArchiveResult { ArchiveError code = ArchiveError::None; std::string error; std::string entry = {}; /* that could not be read */ explicit operator bool() const { return code == ArchiveError::None; } };
 // `target` returns where an entry goes, or nothing to skip it. Parent directories are created.
 // Entries before a damaged one are complete; the damaged one is not left behind.

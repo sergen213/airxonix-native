@@ -84,8 +84,6 @@ int usage(std::string_view problem) {
         "                            the same; the content decides, not the option\n"
         "      --edition ID          which one, when the medium has several, for example milka-en\n"
         "      --with-saves          also copies the saved games beside an installed copy into the active profile\n"
-        "      --use-registration-note   hands the \"Name:\" and \"Code:\" lines of a registration text beside the medium to the\n"
-        "                            game's own registration dialog\n"
         "  --list-installations\n"
         "  --validate-assets         quick check of the installation in use\n"
         "  --verify-installation     compares every file with its checksum\n"
@@ -122,7 +120,7 @@ std::optional<int> import_cli_main(const std::vector<std::string>& args) {
     enum class Command { None, Import, Validate, Verify, Repair, List } command = Command::None;
     Paths paths = Paths::from_environment(kAppName);
     std::string source, game_dir, edition, problem;
-    bool with_saves = false, use_note = false;
+    bool with_saves = false;
     const auto choose = [&](Command c) {
         if (command != Command::None) problem = "Only one installation command can be given.";
         command = c;
@@ -147,14 +145,13 @@ std::optional<int> import_cli_main(const std::vector<std::string>& args) {
         else if (name == "--list-installations") choose(Command::List);
         else if (name == "--edition") value(edition, true);
         else if (name == "--with-saves") with_saves = true;
-        else if (name == "--use-registration-note") use_note = true;
         else if (name == "--game-dir") value(game_dir, true);
         else if (name == "--data-dir") directory(paths.data);
         else if (name == "--config-dir") directory(paths.config);
         else if (problem.empty()) problem = "Unknown option: " + args[i];
     }
     if (command == Command::None) return std::nullopt;
-    if (problem.empty() && command != Command::Import && (!edition.empty() || with_saves || use_note)) problem = "--edition, --with-saves and --use-registration-note belong to an import.";
+    if (problem.empty() && command != Command::Import && (!edition.empty() || with_saves)) problem = "--edition and --with-saves belong to an import.";
     if (!problem.empty()) return usage(problem);
 
     const Installer installer(game_description(), paths);
@@ -176,10 +173,6 @@ std::optional<int> import_cli_main(const std::vector<std::string>& args) {
                 }
                 if (!r.saves.empty() && with_saves) copy_saves(installer, source, edition, settings.profile);
                 else if (!r.saves.empty()) std::println("This copy has saved games. They stay where they are; copy them in the launcher, or import with --with-saves.");
-                if (use_note) {
-                    const auto warning = submit_registration_note(find_game_program(), source, r.installation->game_dir, paths);
-                    std::println("{}", warning.empty() ? "The game accepted the registration." : warning);
-                }
             }
             return finish(r);
         }
@@ -222,7 +215,6 @@ std::optional<int> import_cli_main(const std::vector<std::string>& args) {
         std::println("{}\n{}", target->game_dir.string(), v.version.label);
         for (const auto& i : v.issues) std::println("  {}: {}{}", i.file, i.detail, i.required ? "" : " (the game starts without it)");
         std::println("{} file(s) checked, {} problem(s).", v.checked_files, v.issues.size());
-        if (!has_music(target->game_dir)) std::println("The music and sounds are missing; the game will be silent.");
         if (!v.ok) return int(ImportExit::Invalid);
         if (command == Command::Verify && !v.version.supported) { std::println("This version of the game has not been verified with this program."); return int(ImportExit::Unsupported); }
         return int(ImportExit::Ok);

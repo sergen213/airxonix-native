@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=AirXonix Native
-GenericName=Snake Game
-GenericName[de]=Schlangenspiel
-GenericName[tr]=Yılan Oyunu
+GenericName=Arcade Game
+GenericName[de]=Arcade-Spiel
+GenericName[tr]=Arcade Oyunu
 Comment=Play your own copy of AirXonix without Wine
 Comment[de]=Die eigene Kopie von AirXonix ohne Wine spielen
 Comment[tr]=Kendi AirXonix kopyanızı Wine olmadan oynayın
@@ -11,6 +11,6 @@ Exec=airxonix-launcher
 Icon=airxonix-native
 Terminal=false
 Categories=Game;ArcadeGame;
-Keywords=snake;arcade;axysoft;
+Keywords=xonix;qix;arcade;territory;axysoft;
 StartupNotify=true
 StartupWMClass=airxonix-native

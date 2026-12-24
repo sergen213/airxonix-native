@@ -28,6 +28,7 @@ struct GameDescription {
     std::vector<std::string> saves;      // names the original game writes beside its executable; never part of an import
     std::vector<KnownRelease> releases;
     std::vector<SiblingGame> siblings;
+    std::vector<std::pair<std::string, std::string>> consequences; // file and what its absence means, as in "missing, so there is no sound"
 };
 
 struct GameVersion {

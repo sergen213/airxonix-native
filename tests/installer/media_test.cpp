@@ -1,4 +1,5 @@
 // AirXonix's own description, the import commands, and - with AXY_MEDIA_DIR - the user's real media.
+#include <algorithm>
 #include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -6,7 +7,7 @@
 #include "app/import_cli.h"
 #include "app/settings.h"
 #include "fixture.h"
-#include "installer/archive.h"
+#include "installer/child.h"
 #include "launcher/media.h"
 #include "launcher/profiles.h"
 
@@ -87,37 +88,60 @@ TEST_F(Media, SavedGamesAreCopiedOnlyOnRequest) {
     ASSERT_EQ(import_cli_main({"--import-dir", dir / "copy", "--with-saves"}), code(ImportExit::Ok));
     EXPECT_EQ(get(profiles.directory("default") / "hscore.bin"), std::string(0x640, '\1'));
 }
-TEST_F(Media, RegistrationNoteIsHandedOverOnlyThroughStandardInput) {
-    const fs::path medium = dir / "downloads/game.iso", note = dir / "downloads/My REGISTRATION code.TXT", seen = dir / "seen";
-    put(medium, "x");
-    EXPECT_FALSE(airxonix::has_registration_note(medium));
-    put(note, "\xEF\xBB\xBFMy copy\r\nName:  Test Person \r\n\r\nCode: AB:12\r\n");
-    EXPECT_TRUE(airxonix::has_registration_note(medium));
-    const fs::path game = dir / "bin/game";
-    put(game, "#!/bin/sh\necho \"$@\" > \"" + seen.string() + ".args\"\ncat > \"" + seen.string() + "\"\n");
-    fs::permissions(game, fs::perms::owner_all);
-    EXPECT_EQ(airxonix::submit_registration_note(game, medium, dir / "installed", paths), "");
-    EXPECT_EQ(get(seen), "Test Person\nAB:12\n");
-    EXPECT_TRUE(get(seen.string() + ".args").starts_with("--register --game-dir"));
-    EXPECT_FALSE(get(seen.string() + ".args").contains("AB:12"));
-    put(game, "#!/bin/sh\nexit 1\n");
-    EXPECT_NE(airxonix::submit_registration_note(game, medium, dir / "installed", paths), "");
-    put(dir / "downloads/other registration.txt", "Name: Somebody\nCode: else\n");
-    EXPECT_FALSE(airxonix::has_registration_note(medium)); // two different ones
-}
-TEST_F(Media, RegistrationNoteInsideAnArchiveMustBeTheOnlyOne) {
-    const auto zip = dir / "z/copy.zip", note = dir / "note";
-    for (const auto& [text, good] : {std::pair{"Name: Test\r\nCode: Example\r\n", true}, {"Name: Test\n", false}, {"Name: a\nName: b\nCode: c\n", false}}) {
-        put(note, text);
-        ASSERT_TRUE(write_zip(zip, {{"folder/AirXonix - registration.TXT", note}}));
-        EXPECT_EQ(airxonix::has_registration_note(zip), good) << text;
+TEST_F(Media, RegistrationTextsAreNeverCopiedOrLogged) {
+    for (const auto& [name, content] : app_files()) put(dir / "copy" / name.substr(4), content);
+    const std::string secret = "Name: Somebody";
+    for (const char* name : {"AirXonix_Registration-code.txt", "serialno.txt"}) put(dir / "copy" / name, secret);
+    ASSERT_EQ(import_cli_main({"--import-dir", dir / "copy"}), code(ImportExit::Ok));
+    for (const auto& e : fs::recursive_directory_iterator(dir / "home")) {
+        const std::string name = e.path().filename().string();
+        EXPECT_FALSE(name.contains("Registration") || name.contains("serial")) << name;
+        if (!e.is_regular_file()) continue;
+        const std::string text = get(e.path());
+        EXPECT_FALSE(text.contains(secret) || text.contains("Registration-code") || text.contains("serialno")) << e.path();
     }
-    put(note, "Name: Test\nCode: Example\n");
-    ASSERT_TRUE(write_zip(zip, {{"a/registration.txt", note}, {"b/Registration.txt", note}}));
-    EXPECT_FALSE(airxonix::has_registration_note(zip));
-    put(note, "Name: Test\nCode: Example\n" + std::string(5000, ' '));
-    ASSERT_TRUE(write_zip(zip, {{"a/registration.txt", note}}));
-    EXPECT_FALSE(airxonix::has_registration_note(zip));
+}
+
+TEST_F(Media, MissingSoundBankIsNamedWithItsConsequence) {
+    make_setup(dir / "setup.exe", app_files(), "AirXonix version 1.37");
+    const Installer installer(airxonix::game_description(), paths);
+    const std::atomic<bool> cancel{false};
+    const auto r = installer.import_media(dir / "setup.exe", {}, {}, cancel);
+    ASSERT_TRUE(r) << r.message;
+    fs::remove(r.installation->game_dir / "music/29.mus");
+    const auto v = installer.validate(r.installation->game_dir, false);
+    ASSERT_EQ(v.issues.size(), 1u);
+    EXPECT_EQ(v.issues[0].kind, ValidationIssue::Kind::Missing);
+    EXPECT_FALSE(v.issues[0].required);
+    EXPECT_TRUE(v.issues[0].detail.contains("no sound")) << v.issues[0].detail;
+}
+
+// ---- what the game needs ----------------------------------------------------------------------------------------
+// airxonix-probe exits with 1 when the original program crashes. Sound is switched on: that is where a missing file hurts.
+TEST_F(Media, RealGameStartsWithoutTheFilesThatAreNotRequired) {
+    const char* original = std::getenv("AXY_GAME_DIR");
+    if (!original) GTEST_SKIP() << "AXY_GAME_DIR is not set";
+    if (!fs::exists(AIRXONIX_PROBE)) GTEST_SKIP() << "airxonix-probe is not built";
+    ::setenv("SDL_AUDIO_DRIVER", "dummy", 1);
+    ::setenv("PROBE_SOUND", "1", 1);
+    const auto g = airxonix::game_description();
+    const auto runs = [&](const std::string& name, auto&& wanted) {
+        const fs::path game = dir / name / "game", save = dir / name / "save";
+        fs::create_directories(save);
+        for (const auto& e : fs::recursive_directory_iterator(original)) {
+            const auto relative = e.path().lexically_relative(original);
+            if (!e.is_regular_file() || !wanted(relative.string())) continue;
+            fs::create_directories((game / relative).parent_path());
+            fs::create_symlink(fs::canonical(e.path()), game / relative);
+        }
+        std::string output;
+        const auto child = run_child(AIRXONIX_PROBE, {game.string(), save.string(), "3000", "key:600:13", "key:1000:13", "key:1400:13"}, [&](std::string_view line, bool) { output += std::string(line) + "\n"; });
+        EXPECT_EQ(child.exit_code, 0) << name << "\n" << output;
+        EXPECT_TRUE(output.contains("crashed 0")) << name;
+    };
+    runs("complete", [](const std::string&) { return true; });
+    runs("no sound bank", [](const std::string& f) { return f != "music/29.mus"; });
+    runs("only required files", [&](const std::string& f) { return std::ranges::contains(g.required, f); });
 }
 
 // ---- the user's media ------------------------------------------------------------------------------------------

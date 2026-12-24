@@ -300,6 +300,8 @@ std::vector<std::string> notes_on(const Job& job, const Staged& staged) {
         if (have == staged.files.end()) missing.push_back(want.path);
         else if (have->sha256 != want.sha256) changed.push_back(want.path);
     }
+    for (const auto& [file, effect] : job.game.consequences)
+        if (std::ranges::contains(missing, file)) notes.push_back(std::format("{} is missing, so {}.", file, effect));
     if (!missing.empty()) notes.push_back(std::format("Not in this copy: {}.", shortened(std::move(missing))));
     if (!changed.empty()) notes.push_back(std::format("Different from the original {}: {}.", release->label, shortened(std::move(changed))));
     return notes;

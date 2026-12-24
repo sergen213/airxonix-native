@@ -9,7 +9,7 @@
 #   --bin-dir DIR      package the programs found below DIR, for example a finished build directory, instead of building
 #   --out DIR          where the images go               (default: dist)
 #   --version V        override the version in the file names
-#   --originals DIR    extracted game for the content gate; repeatable (default: those in .local/extracted)
+#   --originals DIR    extracted game for the content gate; repeatable (default: every edition in .local/extracted)
 #   --max-glibc V      fail when a bundled file needs a newer glibc than V
 #   --jobs N           parallel jobs
 #   -- ARGS...         extra CMake configure arguments
@@ -40,8 +40,8 @@ done
 die() { echo "build-appimage: $*" >&2; exit 1; }
 [[ " native editor " == *" ${products[0]} "* ]] || die "--only takes native or editor"
 if ((!${#originals[@]})); then
-    for game in airxonix airxonix; do
-        [[ ! -d $root/.local/extracted/$game/app ]] || originals+=(--originals "$root/.local/extracted/$game/app")
+    for game in "$root"/.local/extracted/*/app; do
+        [[ ! -d $game ]] || originals+=(--originals "$game")
     done
 fi
 

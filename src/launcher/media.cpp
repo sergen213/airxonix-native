@@ -1,10 +1,4 @@
 #include "launcher/media.h"
-#include <algorithm>
-#include <format>
-#include <fstream>
-#include <iterator>
-#include "installer/archive.h"
-#include "installer/child.h"
 
 namespace fs = std::filesystem;
 using namespace axy;
@@ -77,82 +71,11 @@ std::vector<installer::KnownRelease> releases() {
     };
 }
 constexpr std::string_view kSoundBank = "music/29.mus";
-
-// ---- the owner's registration, as a text beside the medium ---------------------------------------------------
-constexpr size_t kNoteLimit = 4096;
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) if (c >= 'A' && c <= 'Z') c = char(c + 32);
-    return out;
-}
-bool is_note_name(std::string_view name) {
-    const auto n = lower(name);
-    return n.contains("registration") && n.ends_with(".txt");
-}
-// The two lines that --register reads, or nothing when the text does not have exactly one name and one code.
-std::string dialog_input(std::string_view text) {
-    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-    const auto trim = [](std::string_view s) {
-        const auto start = s.find_first_not_of(" \t\r");
-        return start == s.npos ? std::string_view{} : s.substr(start, s.find_last_not_of(" \t\r") - start + 1);
-    };
-    std::string_view name, code;
-    while (!text.empty()) {
-        const auto end = text.find('\n');
-        const auto line = trim(text.substr(0, end));
-        text.remove_prefix(end == text.npos ? text.size() : end + 1);
-        const auto colon = line.find(':');
-        if (colon == line.npos) continue;
-        const auto key = lower(trim(line.substr(0, colon)));
-        auto* const target = key == "name" ? &name : key == "code" ? &code : nullptr;
-        if (!target) continue;
-        const auto value = trim(line.substr(colon + 1));
-        if (!target->empty() || value.empty() || value.size() > 128 || std::ranges::any_of(value, [](unsigned char c) { return c < 32; })) return {};
-        *target = value;
-    }
-    return name.empty() || code.empty() ? std::string() : std::format("{}\n{}\n", name, code);
-}
-// From the only usable note beside the medium (in it, for a directory), else inside the archive. Empty when there is none.
-std::string read_note(const fs::path& source) {
-    std::error_code ec;
-    const bool directory = fs::is_directory(source, ec);
-    std::string found;
-    for (fs::directory_iterator it(directory ? source : fs::absolute(source, ec).parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code ignored;
-        if (!is_note_name(it->path().filename().native()) || !it->is_regular_file(ignored) || it->file_size(ignored) > kNoteLimit) continue;
-        std::ifstream in(it->path(), std::ios::binary);
-        auto input = dialog_input(std::string{std::istreambuf_iterator<char>(in), {}});
-        if (input.empty()) continue;
-        if (!found.empty() && found != input) return {}; // whose is it?
-        found = std::move(input);
-    }
-    if (!found.empty() || !fs::is_regular_file(source, ec)) return found;
-    const auto text = installer::read_archive_text(source, is_note_name, kNoteLimit);
-    return text ? dialog_input(*text) : std::string();
-}
 } // namespace
-
-bool has_registration_note(const fs::path& source) { return !read_note(source).empty(); }
-
-std::string submit_registration_note(const fs::path& program, const fs::path& source, const fs::path& game_dir, const Paths& paths) {
-    const auto input = read_note(source);
-    if (input.empty()) return "No text with one \"Name:\" and one \"Code:\" line was found beside the medium.";
-    const auto child = installer::run_child(program, {"--register", "--game-dir", game_dir.string(), "--data-dir", paths.data.string(), "--config-dir", paths.config.string()}, {}, nullptr, -1, input);
-    return child.started && child.exit_code == 0 ? std::string() : "The game did not accept the registration. The import is not affected.";
-}
 
 bool has_music(const fs::path& game_dir) { return resolve_nocase(game_dir, kSoundBank).has_value(); }
 
-fs::path find_game_program() {
-    std::error_code ec;
-    const fs::path self = fs::read_symlink("/proc/self/exe", ec), here = self.parent_path();
-    if (self.filename() == kAppName) return self;
-    if (const fs::path build = here.parent_path() / "app" / kAppName; !fs::exists(here / kAppName, ec) && fs::exists(build, ec)) return build;
-    return here / kAppName;
-}
-
-installer::GameDescription game_description(const fs::path&) {
+installer::GameDescription game_description() {
     installer::GameDescription g;
     g.id = "airxonix";
     g.title = "AirXonix";
@@ -163,6 +86,8 @@ installer::GameDescription game_description(const fs::path&) {
     g.companions = {"AirXonix.exe", std::string(kSoundBank), "music/00.mus"};
     g.saves = {"gameinf.bin", "hscore.bin", "setup.bin", "initlog.txt"};
     g.releases = releases();
+    // The original crashes at its first sound (0x40a317, Milka English); start_game() switches the sound off instead.
+    g.consequences = {{std::string(kSoundBank), "there is no sound at all, neither effects nor music"}};
     g.siblings = {{"AxySnake", {"AxySnake.exe"}}};
     return g;
 }

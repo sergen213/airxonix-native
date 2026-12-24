@@ -257,29 +257,6 @@ ArchiveList list_archive(const fs::path& path, const std::atomic<bool>* cancel) 
     return out;
 }
 
-std::optional<std::string> read_archive_text(const fs::path& path, const std::function<bool(std::string_view)>& wanted, size_t limit) {
-    const Utf8Locale locale;
-    auto opened = open(path);
-    if (opened.code != ArchiveError::None) return std::nullopt;
-    archive* a = opened.reader.get();
-    std::optional<std::string> text;
-    const auto result = each_file(a, nullptr, [&](const ArchiveEntry& e, bool encrypted) -> ArchiveResult {
-        const auto name = std::string_view(e.path).substr(e.path.find_last_of('/') + 1);
-        if (!wanted(name)) return {};
-        if (text || encrypted || e.size > limit) return {ArchiveError::Unsafe, {}};
-        text.emplace();
-        char buffer[1024];
-        for (;;) {
-            const auto n = archive_read_data(a, buffer, sizeof buffer);
-            if (n == 0) return {};
-            if (n < 0 || size_t(n) > limit - text->size()) return {ArchiveError::Damaged, {}};
-            text->append(buffer, size_t(n));
-        }
-    });
-    if (!result) return std::nullopt;
-    return text;
-}
-
 ArchiveResult extract_archive(const fs::path& path, const std::function<std::optional<fs::path>(const ArchiveEntry&)>& target, const std::function<void(uint64_t, const std::string&)>& progress, const std::atomic<bool>* cancel) {
     const Utf8Locale locale;
     auto opened = open(path);

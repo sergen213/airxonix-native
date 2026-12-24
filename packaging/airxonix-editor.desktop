@@ -11,6 +11,6 @@ Exec=airxonix-editor
 Icon=airxonix-native
 Terminal=false
 Categories=Game;ArcadeGame;
-Keywords=snake;level;editor;axysoft;
+Keywords=xonix;level;editor;axysoft;
 StartupNotify=true
 StartupWMClass=airxonix-editor

@@ -9,7 +9,8 @@
 #
 # Checks: content gate over the unpacked image, all libraries resolve, --version, --help, --runtime-info, the errors of an
 # import without usable media, the launcher or editor on Qt's offscreen platform, and the bundled innoextract. With
-# AXY_GAME_DIR=<your installed AirXonix> also 3000 steps of the game; without it that check is reported as SKIPPED.
+# AXY_GAME_DIR=<your installed AirXonix> also 3000 steps of the game, and with AXY_MEDIA=<your installer, archive or disc
+# image> an import, a repair and a full verification with the bundled tools; without them these are reported as SKIPPED.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 case ${1-} in -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;; esac
@@ -19,6 +20,10 @@ image=$(realpath "${1:?IMAGE.AppImage}")
 [[ -x $image ]] || { echo "smoke-test: $image is not executable" >&2; exit 1; }
 game=''
 [[ -z ${AXY_GAME_DIR-} ]] || game=$(realpath "$AXY_GAME_DIR")
+media=''
+[[ -z ${AXY_MEDIA-} ]] || media=$(realpath "$AXY_MEDIA")
+[[ -z $media || -f $media ]] || { echo "smoke-test: AXY_MEDIA must be a file" >&2; exit 1; }
+name=${media##*/} # the extension matters for CUE sheets and disc images
 
 python3 -B "$root/packaging/content_gate.py" "$image"
 
@@ -30,11 +35,11 @@ apt-get install -y -qq --no-install-recommends libstdc++6 libgl1 libegl1 libopen
     >/dev/null 2>&1
 unset LD_PRELOAD
 '
-# $1 image, $2 empty scratch directory, $3 installed game or nothing
+# $1 image, $2 empty scratch directory, $3 installed game or nothing, $4 game media or nothing
 # shellcheck disable=SC2016
 checks='
 set -eu
-image=$1 work=$2 game=$3
+image=$1 work=$2 game=$3 media=$4
 fail() { echo "FAIL $1"; if [ -f "$work/output" ]; then tail -n 20 "$work/output"; fi; exit 1; }
 expect() { # exit-status "text in the output" program arguments...
     wanted=$1 text=$2 status=0; shift 2
@@ -74,7 +79,28 @@ if [ -x "$app/usr/bin/airxonix-launcher" ]; then
     echo "just some text" >"$work/notes.txt"
     expect 4 "notes.txt" "$app/AppRun" --import-media "$work/notes.txt"
     echo "ok       import refuses a missing file and a file that is no game media"
+    mkdir "$work/other" && echo x >"$work/other/AxySnake.exe"
+    expect 9 "AxySnake" "$app/AppRun" --import-dir "$work/other"
+    echo "ok       import tells the sibling game apart"
     "$app/usr/bin/innoextract" --version | head -n 1
+    if [ -n "$media" ]; then
+        status=0
+        "$app/AppRun" --import-media "$media" >"$work/output" 2>&1 || status=$?
+        if [ "$status" = 10 ]; then # several editions: take the first one it names
+            edition=$(grep -oE "airxonix-[0-9.]+-[a-z-]+" "$work/output" | head -n 1)
+            expect 0 "$edition" "$app/AppRun" --import-media "$media" --edition "$edition"
+        else
+            [ "$status" = 0 ] || fail "exit status $status: import of $media"
+        fi
+        installed=$(ls -d "$HOME"/.local/share/airxonix-native/installations/*)
+        rm "$installed/program.exe"
+        expect 7 "program.exe: missing" "$app/AppRun" --verify-installation
+        expect 0 "1 file(s) restored" "$app/AppRun" --repair-installation "$media"
+        expect 0 "0 problem(s)" "$app/AppRun" --verify-installation
+        echo "ok       import, repair and verification of ${installed##*/}"
+    else
+        echo "SKIPPED  import of real media: AXY_MEDIA is not set"
+    fi
     stays_up "$app/AppRun"
     echo "ok       the launcher starts (offscreen)"
 fi
@@ -86,7 +112,7 @@ if [ -x "$app/usr/bin/airxonix-editor" ]; then
     echo "ok       the editor starts (offscreen)"
 fi
 if [ -n "$game" ]; then
-    expect 0 "" "$app/usr/bin/airxonix-native" --game-dir "$game" --save-dir "$work/save" --headless --autopilot 0 --steps 3000
+    expect 0 "" "$app/usr/bin/airxonix-native" --game-dir "$game" --save-dir "$work/save" --headless --steps 3000
     cat "$work/output"
     echo "ok       3000 steps of the game"
 else
@@ -98,10 +124,11 @@ trap '[[ -z $scratch ]] || rm -rf "$scratch"' EXIT
 case $engine in
 none)
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/axy-smoke.XXXXXX")
-    sh -c "$checks" smoke "$image" "$scratch" "$game" ;;
+    sh -c "$checks" smoke "$image" "$scratch" "$game" "$media" ;;
 podman | docker)
-    "$engine" run --rm --security-opt label=disable -v "$image:/image.AppImage:ro" ${game:+-v "$game:/game:ro"} ubuntu:24.04 \
-        sh -c "$desktop mkdir /work; $checks" smoke /image.AppImage /work "${game:+/game}" ;;
+    "$engine" run --rm --security-opt label=disable -v "$image:/image.AppImage:ro" ${game:+-v "$game:/game:ro"} \
+        ${media:+-v "$(dirname "$media"):/media:ro"} ubuntu:24.04 \
+        sh -c "$desktop mkdir /work; $checks" smoke /image.AppImage /work "${game:+/game}" "${media:+/media/$name}" ;;
 bwrap)
     base=${AXY_TOOLS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/airxonix-native-packaging}/ubuntu-base-24.04.5-base-amd64.tar.gz
     preload=$root/build/container/noble/usr/lib/nochown.so
@@ -111,11 +138,12 @@ bwrap)
     cp "$preload" "$scratch/usr/lib/nochown.so"
     echo 'APT::Sandbox::User "root";' >"$scratch/etc/apt/apt.conf.d/99single-user"
     install -m755 "$image" "$scratch/image.AppImage"
-    mkdir "$scratch/work" "$scratch/game"
-    bwrap --unshare-user --unshare-pid --uid 0 --gid 0 --bind "$scratch" / ${game:+--ro-bind "$game" /game} --proc /proc \
+    mkdir -p "$scratch/work" "$scratch/game" "$scratch/media"
+    bwrap --unshare-user --unshare-pid --uid 0 --gid 0 --bind "$scratch" / ${game:+--ro-bind "$game" /game} \
+        ${media:+--ro-bind "$(dirname "$media")" /media} --proc /proc \
         --dev /dev --tmpfs /tmp --clearenv --setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv LD_PRELOAD /usr/lib/nochown.so \
         --ro-bind /etc/resolv.conf /etc/resolv.conf \
-        sh -c "$desktop $checks" smoke /image.AppImage /work "${game:+/game}" ;;
+        sh -c "$desktop $checks" smoke /image.AppImage /work "${game:+/game}" "${media:+/media/$name}" ;;
 *) echo "smoke-test: unknown engine $engine" >&2; exit 2 ;;
 esac
 echo "smoke test passed: $(basename "$image")"

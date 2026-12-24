@@ -101,7 +101,11 @@ Validation Installer::validate(const fs::path& game_dir, bool full_hash, const P
             const uint64_t base = done;
             done += f.size;
             const auto path = resolve_nocase(game_dir, f.path);
-            if (!path) { issue(Kind::Missing, "missing"); continue; }
+            if (!path) {
+                const auto effect = std::ranges::find(game_.consequences, ascii_lower(f.path), [](const auto& c) { return ascii_lower(c.first); });
+                issue(Kind::Missing, effect == game_.consequences.end() ? "missing" : "missing, so " + effect->second);
+                continue;
+            }
             if (!fs::is_regular_file(fs::status(*path, ec))) { issue(Kind::Damaged, "not a file"); continue; }
             if (!f.sha256.empty()) {
                 const uint64_t size = fs::file_size(*path, ec);

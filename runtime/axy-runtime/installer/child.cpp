@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
-#include <climits>
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
@@ -54,18 +53,9 @@ struct LineBuffer {
 } // namespace
 
 ChildResult run_child(const std::filesystem::path& program, const std::vector<std::string>& args, const LineFn& on_line,
-                      const std::atomic<bool>* cancel, int inherit_fd, std::string_view input) {
+                      const std::atomic<bool>* cancel, int inherit_fd) {
     ChildResult result;
-    Fd out_r, out_w, err_r, err_w, keep, in_r;
-    if (!input.empty()) {
-        // Fill an empty pipe before spawning: no blocking on a reader, no SIGPIPE on a failed exec.
-        Fd in_w;
-        if (input.size() > PIPE_BUF) { result.error = "Too much input for the helper."; return result; }
-        if (!high_pipe(in_r, in_w) || ::write(in_w.fd, input.data(), input.size()) != ssize_t(input.size())) {
-            result.error = std::strerror(errno);
-            return result;
-        }
-    }
+    Fd out_r, out_w, err_r, err_w, keep;
     if (!high_pipe(out_r, out_w) || !high_pipe(err_r, err_w)) { result.error = std::strerror(errno); return result; }
     if (inherit_fd >= 0) keep.reset(::fcntl(inherit_fd, F_DUPFD_CLOEXEC, 10));
 
@@ -73,8 +63,7 @@ ChildResult run_child(const std::filesystem::path& program, const std::vector<st
     posix_spawnattr_t attr;
     ::posix_spawn_file_actions_init(&files);
     ::posix_spawnattr_init(&attr);
-    if (in_r.fd >= 0) ::posix_spawn_file_actions_adddup2(&files, in_r.fd, 0);
-    else ::posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
+    ::posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
     ::posix_spawn_file_actions_adddup2(&files, out_w.fd, 1);
     ::posix_spawn_file_actions_adddup2(&files, err_w.fd, 2);
     if (keep.fd >= 0) ::posix_spawn_file_actions_adddup2(&files, keep.fd, 3);
@@ -96,7 +85,6 @@ ChildResult run_child(const std::filesystem::path& program, const std::vector<st
     const int rc = ::posix_spawn(&pid, program.c_str(), &files, &attr, argv.data(), environ);
     ::posix_spawn_file_actions_destroy(&files);
     ::posix_spawnattr_destroy(&attr);
-    in_r.reset();
     out_w.reset();
     err_w.reset();
     keep.reset();

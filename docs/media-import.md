@@ -29,7 +29,7 @@ directory. The file `program.exe` decides which edition a copy is.
 Any other complete `program.exe` is imported as an unknown edition, `unknown-<start of its SHA-256>`. It is kept apart from all others and marked
 as not supported. An incomplete one is refused.
 
-A known edition with missing or changed files is imported too, and the files are named.
+A known edition with missing or changed files is imported too, and the files are named. Without `music/29.mus` the game starts, but without any sound.
 
 ## Damaged media
 
@@ -41,13 +41,10 @@ imported and the message names a file that could not be read. One damaged setup 
 Saved games beside an installed copy (`setup.bin`, `gameinf.bin`, `hscore.bin`) never become part of the installation. The import says that they are
 there; `--with-saves` copies them into the active profile. An existing profile is backed up first.
 
-## Registration text
+## Files that are never touched
 
-If a text file with `registration` in its name lies beside the medium or inside the archive and has exactly one `Name:` and one `Code:` line, it can be
-handed to the game's own registration dialog. This happens only when you ask for it (`--use-registration-note`). The text is read into memory,
-passed through standard input, and never copied, stored by the importer, logged or put on a command line. Two different texts count as none.
-
-Other files whose names contain `registration`, `serial` or `crack`, and `*.nfo` files, are skipped.
+Files whose names contain `registration`, `serial` or `crack`, and `*.nfo` files, are never opened, copied, hashed or named in a log. None of the six
+editions has a registration.
 
 ## On the command line
 
@@ -56,7 +53,7 @@ Other files whose names contain `registration`, `serial` or `crack`, and `*.nfo`
 | `--import-media FILE` | import any of the kinds above |
 | `--import-installer`, `--import-archive`, `--import-iso`, `--import-cue`, `--import-dir` | the same; the content decides, not the option |
 | `--edition ID` | which edition; the ending is enough when it is unambiguous: `--edition milka-hr`, `--edition hr` |
-| `--with-saves`, `--use-registration-note` | see above |
+| `--with-saves` | see "Saved games" |
 | `--list-installations` | imported, registered and detected copies |
 | `--validate-assets` | quick check: presence, sizes, and the content of the program |
 | `--verify-installation [DIR]` | compares every file with its SHA-256 |
