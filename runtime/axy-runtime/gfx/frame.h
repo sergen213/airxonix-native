@@ -64,6 +64,7 @@ struct Texture {
     uint64_t version = 0;               // changes with the contents
     int width = 0, height = 0;
     std::shared_ptr<const std::vector<uint32_t>> rgba; // 0xAABBGGRR, top row first
+    bool fine = false;                  // drawn finely for this program: not to be enlarged, and it may change often
 };
 
 struct OrderItem { enum : uint8_t { Tl, World, Clear } type; uint32_t index; };

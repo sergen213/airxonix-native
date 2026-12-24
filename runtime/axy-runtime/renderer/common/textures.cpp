@@ -10,6 +10,11 @@ Textures::~Textures() {
     device_.release(white_);
 }
 
+void Textures::stop_waiting(Entry& e) {
+    if (e.awaited) cache_->forget(e.checksum, e.awaited);
+    e.awaited = 0;
+}
+
 void Textures::update(const std::vector<gfx::Texture>& all, Level level) {
     ++tick_;
     if (!white_) {
@@ -17,10 +22,11 @@ void Textures::update(const std::vector<gfx::Texture>& all, Level level) {
         device_.upload_picture(white_, white, 2, 2, false);
         stale_ = true;
     }
-    const int factor = level >= Level::Ultra ? 4 : level >= Level::High ? 2 : 1;
-    if (factor > 1 && !cache_) cache_ = std::make_unique<TextureCache>(cache_config());
+    const int wanted = level >= Level::Ultra ? 4 : level >= Level::High ? 2 : 1;
+    if (wanted > 1 && !cache_) cache_ = std::make_unique<TextureCache>(cache_config());
     table_.clear();
     for (const gfx::Texture& t : all) {
+        const int factor = t.fine ? 1 : wanted;
         Entry* e = nullptr;
         Entry* idle = nullptr;
         for (Entry& x : entries_) {
@@ -33,12 +39,14 @@ void Textures::update(const std::vector<gfx::Texture>& all, Level level) {
                 idle = &entries_.emplace_back();
             }
             e = idle;
+            stop_waiting(*e);
             device_.release(e->image);
             *e = {};
             e->id = t.id;
         }
         const bool stale = !e->live || e->version != t.version;
         if (stale && t.rgba && device_.upload_picture(e->image, t.rgba->data(), uint32_t(t.width), uint32_t(t.height), true)) {
+            stop_waiting(*e);                   // it belonged to the contents before
             e->live = true;
             e->version = t.version;
             e->factor = 1;
@@ -51,9 +59,14 @@ void Textures::update(const std::vector<gfx::Texture>& all, Level level) {
             e->average = sum * (1 / std::max(weights, 1.f));
             stale_ = true;
         }
+        if (e->awaited != factor) stop_waiting(*e);
         if (e->live && e->factor != factor) {
             if (factor == 1) { if (device_.upload_picture(e->image, t.rgba->data(), uint32_t(t.width), uint32_t(t.height), true)) { e->factor = 1; stale_ = true; } }
-            else if (const auto big = cache_->get(e->checksum, t.rgba, t.width, t.height, factor); big && device_.upload_picture(e->image, big->rgba->data(), uint32_t(big->width), uint32_t(big->height), true)) { e->factor = factor; stale_ = true; }
+            else {
+                const auto big = cache_->get(e->checksum, t.rgba, t.width, t.height, factor);
+                e->awaited = big ? 0 : factor;
+                if (big && device_.upload_picture(e->image, big->rgba->data(), uint32_t(big->width), uint32_t(big->height), true)) { e->factor = factor; stale_ = true; }
+            }
         }
         e->used = tick_;
         table_.push_back(e->live ? uint32_t(e - entries_.data()) : 0xffu);

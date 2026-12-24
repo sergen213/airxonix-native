@@ -256,6 +256,7 @@ TEST(Counters, LoseTheirPlateButNotTheirPlace) {
     const auto& d = clean.frame->tl_draws[0];
     ASSERT_NE(d.state.texture, 3);
     EXPECT_TRUE(d.state.blend); EXPECT_EQ(d.state.src_blend, 5); EXPECT_EQ(d.state.dst_blend, 6);
+    EXPECT_TRUE(clean.frame->textures[d.state.texture].fine) << "it changes with every new digit and must not go through the texture cache";
     // Both drawn over a bright ground: the bar has the same colour at the same place, the ground shows beside it.
     const auto draw = [](FrameBuilder& b) {
         b.frame->order.insert(b.frame->order.begin(), {gfx::OrderItem::Clear, 0});

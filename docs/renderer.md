@@ -99,4 +99,4 @@ With Vulkan, `hdr` on and HDR10 (ST 2084) offered by the window the picture is e
 
 ## Enlarged textures
 
-`TextureCache` doubles or quadruples the user's own textures in the background and keeps them on disk. Pictures that went through 16 bits per pixel have steps of 8 in 255; those are smoothed first, by no more than the half step that was lost, so that enlarging does not turn them into terraces. `limit_bytes` keeps the cache small: outdated files go first, then the ones not used for longest.
+`TextureCache` doubles or quadruples the user's own textures in the background and keeps them on disk. Pictures that went through 16 bits per pixel have steps of 8 in 255; those are smoothed first, by no more than the half step that was lost, so that enlarging does not turn them into terraces. `limit_bytes` keeps the cache small: outdated files go first, then the ones not used for longest. A texture marked `fine` was drawn for this program and changes often; it is never enlarged. Whoever asked for an enlargement and no longer wants it calls `forget()`, otherwise the finished picture stays in memory.

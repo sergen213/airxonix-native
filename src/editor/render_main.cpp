@@ -11,9 +11,11 @@
 #include <nlohmann/json.hpp>
 #include "app/settings.h"
 #include "core/log.h"
+#include "core/paths.h"
 #include "editor/moment.h"
 #include "presentation/draw_sites.h"
 #include "presentation/scene.h"
+#include "renderer/texture_cache.h"
 
 using namespace axy;
 using namespace airxonix;
@@ -178,6 +180,8 @@ Json Studio::answer(const Json& request) {
 int main(int argc, char** argv) {
     if (argc > 1) { const bool help = !std::strcmp(argv[1], "--help"); std::fputs(kUsage, help ? stdout : stderr); return help ? 0 : 2; }
     log::set_level("error");
+    // The game's own cache, so that nothing is enlarged twice.
+    render::set_cache_config({Paths::from_environment("airxonix-native").cache, "airxonix", uint64_t(Settings{}.cache_limit_mb) << 20});
     Studio studio;
     std::string line;
     while (std::getline(std::cin, line)) {

@@ -50,7 +50,7 @@ public:
     }
     gfx::Texture texture() {
         if (!published_) { published_ = std::make_shared<const std::vector<uint32_t>>(picture_); ++edition_; }
-        return {0xC0D16175u, edition_, kWidth, kHeight, published_};
+        return {0xC0D16175u, edition_, kWidth, kHeight, published_, true};
     }
 private:
     const Glyph* add(const gfx::Texture& page, Glyph g) {

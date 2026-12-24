@@ -5,7 +5,8 @@
 
 namespace axy::gfx {
 namespace {
-constexpr char kMagic[8] = {'A', 'X', 'Y', 'F', 'R', 'M', '0', '1'};
+constexpr char kMagic[8] = {'A', 'X', 'Y', 'F', 'R', 'M', '0', '2'};
+constexpr char kFirstMagic[8] = {'A', 'X', 'Y', 'F', 'R', 'M', '0', '1'}; // without Texture::fine
 struct Out {
     std::ofstream f;
     template <class T> void pod(const T& v) { static_assert(std::is_trivially_copyable_v<T>); f.write(reinterpret_cast<const char*>(&v), sizeof v); }
@@ -42,14 +43,15 @@ bool save_frame(const Frame& f, const std::filesystem::path& p) {
     out.f.write(kMagic, sizeof kMagic);
     visit(f, out);
     out.pod(uint32_t(f.textures.size()));
-    for (const Texture& t : f.textures) { out.pod(t.id); out.pod(t.version); out.pod(t.width); out.pod(t.height); out.list(*t.rgba); }
+    for (const Texture& t : f.textures) { out.pod(t.id); out.pod(t.version); out.pod(t.width); out.pod(t.height); out.pod(t.fine); out.list(*t.rgba); }
     return bool(out.f.flush());
 }
 std::shared_ptr<Frame> load_frame(const std::filesystem::path& p, std::string& error) {
     In in{std::ifstream(p, std::ios::binary)};
     char magic[8]{};
     in.f.read(magic, sizeof magic);
-    if (!in.f || std::memcmp(magic, kMagic, sizeof magic) != 0) { error = p.string() + " is not a frame file of this version"; return nullptr; }
+    const bool first = std::memcmp(magic, kFirstMagic, sizeof magic) == 0;
+    if (!in.f || (!first && std::memcmp(magic, kMagic, sizeof magic) != 0)) { error = p.string() + " is not a frame file of this version"; return nullptr; }
     auto f = std::make_shared<Frame>();
     visit(*f, in);
     uint32_t n = 0;
@@ -57,6 +59,7 @@ std::shared_ptr<Frame> load_frame(const std::filesystem::path& p, std::string& e
     for (uint32_t i = 0; in.ok && i < n && i < 256; ++i) {
         Texture t;
         in.pod(t.id); in.pod(t.version); in.pod(t.width); in.pod(t.height);
+        if (!first) in.pod(t.fine);
         auto pixels = std::make_shared<std::vector<uint32_t>>();
         in.list(*pixels);
         if (t.width <= 0 || t.height <= 0 || pixels->size() != size_t(t.width) * size_t(t.height)) in.ok = false;

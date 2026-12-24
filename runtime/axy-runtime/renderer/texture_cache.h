@@ -17,7 +17,7 @@ namespace axy::render {
 struct CacheConfig {
     std::filesystem::path directory;            // empty: $XDG_CACHE_HOME/axy-runtime (or ~/.cache/axy-runtime)
     std::string game_id = "generic";            // caches of different games never mix
-    uint64_t limit_bytes = 0;                   // of the enlarged textures of this game; 0 = no limit
+    uint64_t limit_bytes = 0;                   // of the enlarged textures of this game; 0 = no limit. Applied at the start and after storing
     bool operator==(const CacheConfig&) const = default;
 };
 // Where the renderers keep their pipeline and texture caches. Call before opening a renderer.
@@ -36,8 +36,10 @@ class TextureCache {
 public:
     explicit TextureCache(const CacheConfig&);
     ~TextureCache();                            // cancels
-    // The finished texture, or null while it is being computed (then ask again later). factor is 2 or 4.
+    // The finished texture, or null while it is being computed: then ask again until it comes, or forget() it. factor is 2 or 4.
     std::shared_ptr<const EnlargedTexture> get(uint64_t checksum, const Pixels& source, int width, int height, int factor);
+    void forget(uint64_t checksum, int factor); // nobody will ask again; without this the result would be kept for ever
+    size_t waiting() const;                     // asked for and neither handed out nor forgotten
     CacheProgress progress() const { return {requested_.load(), finished_.load()}; }
     void cancel();                              // drops everything not finished; later get() calls start again
     static uint64_t checksum(const std::vector<uint32_t>& rgba, int width, int height);
@@ -52,7 +54,8 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     std::deque<Job> jobs_;
-    std::unordered_map<uint64_t, std::shared_ptr<const EnlargedTexture>> done_; // null = queued
+    static uint64_t key_of(uint64_t checksum, int factor) { return checksum * 31 + uint64_t(factor); }
+    std::unordered_map<uint64_t, std::shared_ptr<const EnlargedTexture>> done_; // null = queued or in work
     std::atomic<uint32_t> requested_{0}, finished_{0};
     std::atomic<bool> stop_{false};
     std::jthread worker_;

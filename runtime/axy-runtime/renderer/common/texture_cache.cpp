@@ -210,7 +210,7 @@ TextureCache::~TextureCache() {
 fs::path TextureCache::file_of(const Job& j) const { return directory_ / game_ / std::format("{:016x}-edge{}-{}x.axytex", j.checksum, kEnlargeVersion, j.factor); }
 
 std::shared_ptr<const EnlargedTexture> TextureCache::get(uint64_t checksum, const Pixels& source, int width, int height, int factor) {
-    const uint64_t key = checksum * 31 + uint64_t(factor);
+    const uint64_t key = key_of(checksum, factor);
     const std::lock_guard lock(mutex_);
     const auto [at, fresh] = done_.try_emplace(key, nullptr);
     if (!fresh) {
@@ -225,6 +225,14 @@ std::shared_ptr<const EnlargedTexture> TextureCache::get(uint64_t checksum, cons
     return nullptr;
 }
 
+void TextureCache::forget(uint64_t checksum, int factor) {
+    const uint64_t key = key_of(checksum, factor);
+    const std::lock_guard lock(mutex_);
+    requested_ -= uint32_t(std::erase_if(jobs_, [&](const Job& j) { return j.key == key; }));
+    done_.erase(key);                           // one in work is finished and stored, but not kept
+}
+size_t TextureCache::waiting() const { const std::lock_guard lock(mutex_); return done_.size(); }
+
 void TextureCache::cancel() {
     const std::lock_guard lock(mutex_);
     for (const Job& j : jobs_) done_.erase(j.key);
@@ -233,6 +241,7 @@ void TextureCache::cancel() {
 }
 
 void TextureCache::work(std::stop_token t) {
+    if (std::string why; limit_ && !trim_texture_cache(directory_.parent_path(), game_, limit_, why)) log::warn(log::Cat::Renderer, "cannot shrink the texture cache: {}", why);
     for (;;) {
         Job j;
         {
@@ -253,7 +262,7 @@ void TextureCache::work(std::stop_token t) {
             else if (std::string why; limit_ && !trim_texture_cache(directory_.parent_path(), game_, limit_, why)) log::warn(log::Cat::Renderer, "cannot shrink the texture cache: {}", why);
         }
         const std::lock_guard lock(mutex_);
-        done_[j.key] = std::move(made);
+        if (const auto wanted = done_.find(j.key); wanted != done_.end()) wanted->second = std::move(made);
         ++finished_;
     }
 }

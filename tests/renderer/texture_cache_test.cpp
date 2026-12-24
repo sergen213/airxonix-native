@@ -87,6 +87,27 @@ TEST_F(TextureCacheTest, CancelDropsWaitingWork) {
     EXPECT_TRUE(fetch(c, all[11], 128, 4)) << "a cancelled texture can be asked for again";
 }
 
+TEST_F(TextureCacheTest, SupersededPicturesAreNotKept) {
+    TextureCache c({dir, "game"});
+    std::vector<Pixels> all;                    // a picture that changes before its enlargement is fetched, again and again
+    for (uint32_t i = 0; i < 6; ++i) {
+        all.push_back(picture(32, i));
+        c.get(TextureCache::checksum(*all[i], 32, 32), all[i], 32, 32, 2);
+        if (i % 2) std::this_thread::sleep_for(std::chrono::milliseconds(20)); // some are finished by now, some are not
+        c.forget(TextureCache::checksum(*all[i], 32, 32), 2);
+    }
+    EXPECT_TRUE(fetch(c, all[0], 32, 2)) << "a forgotten texture can be asked for again";
+    for (int i = 0; i < 2000 && c.progress().busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_FALSE(c.progress().busy());
+    EXPECT_EQ(c.waiting(), 0u);
+}
+TEST_F(TextureCacheTest, ACacheThatIsTooLargeShrinksAtTheNextStart) {
+    { TextureCache c({dir, "game"}); for (uint32_t i = 0; i < 4; ++i) ASSERT_TRUE(fetch(c, picture(32, i), 32, 2)); }
+    const uint64_t one = cache_bytes(dir, "game") / 4;
+    { TextureCache c({dir, "game", 2 * one}); ASSERT_TRUE(fetch(c, picture(32, 3), 32, 2)); } // needs nothing new
+    EXPECT_LE(cache_bytes(dir, "game"), 2 * one);
+}
+
 TEST(Enlarge, SmoothsTheStepsOfSixteenBitPictures) {
     constexpr int n = 64;
     std::vector<uint32_t> p;                    // a slow slope over a quarter of the range, stored with 5, 6 and 5 bits

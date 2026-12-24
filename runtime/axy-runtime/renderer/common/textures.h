@@ -17,7 +17,9 @@ public:
     CacheProgress progress() const { return cache_ ? cache_->progress() : CacheProgress{}; }
 
 private:
-    struct Entry { uint32_t id = 0; uint64_t version = 0, checksum = 0, used = 0; int factor = 0; bool live = false; Image image; Vec3 average; };
+    // awaited: the enlargement asked for and not yet received, 0 = none
+    struct Entry { uint32_t id = 0; uint64_t version = 0, checksum = 0, used = 0; int factor = 0, awaited = 0; bool live = false; Image image; Vec3 average; };
+    void stop_waiting(Entry&);
     Device& device_;
     std::vector<Entry> entries_;                // index = slot
     std::vector<uint32_t> table_;

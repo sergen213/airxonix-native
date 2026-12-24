@@ -7,26 +7,34 @@ window: the autopilot (`src/presentation/autopilot.cpp`) plays through key press
     … --play-through 0,1,2,3,4      plays the modes from level 1 to the end
     … --lose 0                      lets the time run out until the game is lost
 
-The full tour takes about five minutes. No GPU and no sound output is used.
+The full tour takes about five minutes on a quiet machine. No GPU and no sound output is used.
 
 ## Result
 
-**These results were recorded on 24 December 2026, when the program still ran the original.** The tour has driven the native game since; its results are not in
-this document yet. That the native game does the same as the original is checked separately, see `port-status.md`.
+Native game, 24 December 2026, clock start 60 000, steps of 8 ms:
 
-| Build | Levels visited | Cleared by play | Checks |
-|---|---|---|---|
-| Milka English (reference) | 82 of 82 | 82 | 1148 PASS |
-| Greenstreet English (`iso_setup`) | 82 of 82 | 82 | 1148 PASS |
-| Milka Bosnian, Croatian, Serbian, Slovenian | 82 of 82 each | 82 each | 1148 PASS each |
+| Edition | Levels visited | Cleared by play | Checks | Every mode played through | Equal to the tour of the original |
+|---|---|---|---|---|---|
+| Milka English (reference) | 82 of 82 | 82 | 1148 PASS | 5 of 5 | 82 of 82 levels |
+| Greenstreet English (`iso_setup`) | 82 of 82 | 82 | 1148 PASS | 5 of 5 | 82 of 82 levels |
+| Milka Bosnian | 82 of 82 | 82 | 1148 PASS | 5 of 5 | 82 of 82 levels |
+| Milka Croatian | 82 of 82 | 82 | 1148 PASS | 5 of 5 | 82 of 82 levels |
+| Milka Serbian | 82 of 82 | 82 | 1148 PASS | 5 of 5 | 82 of 82 levels |
+| Milka Slovenian | 82 of 82 | 82 | 1148 PASS | 5 of 5 | 82 of 82 levels |
 
-- **Play-through** (reference build): Easy 7, Classic 15, Modern 20, Hard 20 and Extreme 20 levels, each mode from level 1 to its closing
-  sequence in one game, then the high scores with a name, then the main menu.
-- **Lost game** (Easy, reference build): the time ran out three times. After the first two the round went on with 30 712 ms and one life
-  less; the third led to game over, high scores, main menu and a new game with 3 lives and 0 points.
-- **Determinism:** two complete tours with new save directories gave equal reports and equal state hashes, taken every 500 steps.
-- **Other step lengths:** play-throughs with steps of 6, 10, 16 and 20 ms also reached the end of every mode tried (6 and 16 ms: Easy and
-  Extreme; 10 ms: Classic and Extreme; 20 ms: all five).
+- **Equal to the original:** the same tour had been run on the original program before the native game replaced it. For each level its report holds
+  the number of games, lost lives, captures, steps, the best percentage, the time left, the bonuses, and how often each check had something to look
+  at. All of it is the same, and so is the number of steps of the whole tour (495 386 in five parts, 507 135 in one piece). The Greenstreet
+  comparison is with the tour in one piece, the four translated editions with the tour in parts, Milka English with both. The state hashes
+  of the two programs are computed differently and cannot be compared; that every step has the same state is shown in `port-status.md`.
+- **Play-through:** Easy 7, Classic 15, Modern 20, Hard 20 and Extreme 20 levels, one mode after the other, each from level 1 to its closing
+  sequence in one game, then the high scores with a name, then the main menu. No level had to be started again. Final scores: 137 657, 348 271,
+  517 317, 640 435 and 767 716 in all six editions. The original had given the same five scores (played with Milka English) in the same 273 857 steps.
+- **All editions play alike:** the reports and state hashes of the six native tours are equal to each other.
+- **Lost game** (Easy, Milka English): the time ran out three times. After the first two the round went on with 30 712 ms and one life
+  less; the third led to game over, high scores, main menu and a new game with 3 lives and 0 points. The same as the original, in the same 18 949 steps.
+- **Other step lengths** were only tried with the original: play-throughs with steps of 6, 10, 16 and 20 ms also reached the end of every mode tried
+  (6 and 16 ms: Easy and Extreme; 10 ms: Classic and Extreme; 20 ms: all five).
 
 ## What the columns mean
 
@@ -65,6 +73,8 @@ The tour fills in the progress the game itself uses to resume a saved game (mode
 - Music, sound, and the pictures on a GPU are outside this test.
 
 ## Matrix (reference build)
+
+Native game, tour in five parts. The tour of the original gave the same table.
 
 | Mode | Level | Balls (hard) | Mines | Others | loading | picture | player start | enemy start | movement | capture | percent | timer | score | bonus | life loss | restart | completion | next level | Games | Lives lost | Time left | Remaining problems |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
