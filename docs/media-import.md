@@ -3,7 +3,8 @@
 You need your own copy of AirXonix. The import copies it once; the original is only read. Wine and Windows are not needed.
 
 The native game does not run anything of it. While importing, pictures, sounds, texts and levels are taken out of `program.exe` and `music/29.mus` into one file,
-`airxonix.data`. That file and the music are all the game needs. `program.exe` stays in the imported folder to recognise, check and repair the installation.
+`airxonix.data`. That file and the music are all the game needs. The other files stay in the imported folder so that the copy is complete, but you may delete them: the game
+still plays, the launcher shows the installation as ready and names them as no longer needed, and a repair brings them back.
 
 ## What can be imported
 
@@ -59,8 +60,8 @@ editions has a registration.
 | `--edition ID` | which edition; the ending is enough when it is unambiguous: `--edition milka-hr`, `--edition hr` |
 | `--with-saves` | see "Saved games" |
 | `--list-installations` | imported, registered and detected copies |
-| `--validate-assets` | quick check: presence, sizes, and the content of the program |
-| `--verify-installation [DIR]` | compares every file with its SHA-256 |
+| `--validate-assets` | quick check: presence, sizes, and the content of the program. Fails only for what the player would notice |
+| `--verify-installation [DIR]` | compares every file with its SHA-256. Fails for every missing or changed file, also for those that are not needed to play |
 | `--repair-installation [FILE]` | restores bad files, by default from the media of the import |
 
 `--game-dir` names the destination of an import or the installation to check. `--data-dir` and `--config-dir` replace the XDG directories.
@@ -89,8 +90,9 @@ Cancelling removes the staging directory. After a crash or `kill -9` the kernel 
 running import is left alone. The same edition is not imported twice into one place, whatever medium it comes from.
 
 Repair takes the installed edition from the medium, compares every needed file with the recorded checksum, and only then replaces the
-bad files one by one. A medium without that edition is refused. Other files in the installation stay. `airxonix.data` is checked and repaired like all
-others.
+bad files one by one. A medium without that edition is refused. Other files in the installation stay. `airxonix.data` is judged by its own
+checksum and format instead of the record, because the game may have made it again since. A repair replaces it when it cannot be used, or when it
+has no sounds and the medium does.
 
 If `airxonix.data` is missing, damaged or of an older version when the game starts, for example in an installation from an older version of this program,
 it is made again from the `program.exe` beside it.

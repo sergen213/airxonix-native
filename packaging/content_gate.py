@@ -87,6 +87,19 @@ def offsets(data, magic):
         at = data.find(magic, at + 1)
 
 
+# What the development-only runtime for the original program leaves in a stripped binary: type names, messages, names of the
+# Windows functions it provides. A shipped program contains none of it.
+REFERENCE_MARKERS = (b"3axy5guest", b"3axy5win32", b"3axy6proton", b"axy::guest", b"make_thunk", b"modify_ldt",
+                     b"cannot reserve guest memory", b"guest process fault", b"DirectDrawCreateEx")
+
+
+def reference_error(program):
+    for marker in REFERENCE_MARKERS:
+        if marker in program:
+            return f"contains the development-only runtime of the original program (\"{marker.decode()}\")"
+    return None
+
+
 def embedded_error(data, samples=()):
     """Looks for a 32-bit Windows program, Ogg Vorbis music, a photograph or a piece of an original file."""
     for at in offsets(data, b"MZ"):
@@ -182,8 +195,10 @@ def check(root, *, originals=(), hashes=None):
                 fail("not on the list of expected files")
             elif error := content_error(path, kind):
                 fail(error)
-            if relative.startswith("usr/bin/airxonix-") and (error := embedded_error(path.read_bytes(), samples)):
-                fail(error)
+            if relative.startswith("usr/bin/airxonix-"):
+                program = path.read_bytes()
+                if error := reference_error(program) or embedded_error(program, samples):
+                    fail(error)
     problems += licence_errors(root)
     if total > MAX_TOTAL:
         problems.append(f"{total} bytes in total, more than {MAX_TOTAL}")

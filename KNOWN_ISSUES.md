@@ -10,7 +10,7 @@
 - **Replays from the first development versions** (file version 1) still play, but cannot be checked for equality. If the start clock in their
   header is 65,536 or more, they may go another way than when they were recorded.
 - **OpenGL** has no ray tracing. On cards without ray tracing units it works in Vulkan, but slowly.
-- The editor is in English only.
+- The editor is in English only. Its pages for resources and original levels read `program.exe`, which the game itself does not need.
 
 ## Differences from the original
 

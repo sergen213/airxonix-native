@@ -24,6 +24,7 @@ Expected expected_files(const GameDescription& game, const fs::path& game_dir, c
     if (auto m = load_manifest(game_dir)) {
         out.from_manifest = true;
         out.files = std::move(m->files);
+        std::erase_if(out.files, [&](const FileEntry& f) { return is_derived(game, f.path); });
         exe = m->version.exe_sha256; // the one on disk may be the damaged file
     }
     if (const auto* known = release_by_exe(game, exe)) {
@@ -40,6 +41,11 @@ GameVersion version_of(const GameDescription& game, const fs::path& executable) 
     if (const auto* known = release_by_exe(game, hash->digest)) return {known->id, known->label, hash->digest, true};
     return {"unknown", std::format("{}, unknown edition ({} {}…)", game.title, game.executable, hash->digest.substr(0, 12)), hash->digest, false};
 }
+
+std::optional<Holds> read_derived(const GameDescription& game, const fs::path& game_dir) {
+    return game.derived && game.derived->read ? game.derived->read(game_dir) : std::nullopt;
+}
+bool is_derived(const GameDescription& game, std::string_view file) { return game.derived && ascii_lower(file) == ascii_lower(game.derived->path); }
 
 std::string edition_id(const GameVersion& v) { return v.supported ? v.id : "unknown-" + v.exe_sha256.substr(0, 12); }
 
@@ -69,7 +75,12 @@ std::string program_problem(const fs::path& path) {
 GameVersion Installer::identify(const fs::path& game_dir) const {
     try {
         const auto exe = resolve_nocase(game_dir, game_.executable);
-        return exe ? version_of(game_, *exe) : GameVersion{"unknown", "No " + game_.executable + " found", {}, false};
+        GameVersion found = exe ? version_of(game_, *exe) : GameVersion{"unknown", "No " + game_.executable + " found", {}, false};
+        if (found.supported) return found;
+        // Without the program, or with a damaged one, the edition is the one that the derived file came from.
+        const auto holds = read_derived(game_, game_dir);
+        const auto* release = holds ? release_by_exe(game_, holds->exe_sha256) : nullptr;
+        return release ? GameVersion{release->id, release->label, holds->exe_sha256, true} : found;
     } catch (const std::exception& e) {
         log::error(log::Cat::Installer, "identify {}: {}", game_dir.string(), e.what());
         return {"unknown", "Unreadable", {}, false};
@@ -115,8 +126,8 @@ Validation Installer::validate(const fs::path& game_dir, bool full_hash, const P
                 const int fd = ::open(path->c_str(), O_RDONLY | O_CLOEXEC);
                 if (fd < 0) { issue(Kind::Unreadable, std::strerror(errno)); continue; }
                 ::close(fd);
-                // identify() has hashed the executable anyway. Without this a changed one looks like another version.
-                if (!f.sha256.empty() && ascii_lower(f.path) == ascii_lower(game_.executable) && out.version.exe_sha256 != f.sha256) issue(Kind::Damaged, "the content differs from the original");
+                // Without this a changed executable looks like another version.
+                if (!f.sha256.empty() && ascii_lower(f.path) == ascii_lower(game_.executable) && version_of(game_, *path).exe_sha256 != f.sha256) issue(Kind::Damaged, "the content differs from the original");
                 continue;
             }
             uint64_t read = 0;
@@ -124,6 +135,23 @@ Validation Installer::validate(const fs::path& game_dir, bool full_hash, const P
             if (!hash) {
                 if (errno != ECANCELED) issue(Kind::Unreadable, std::strerror(errno));
             } else if (hash->digest != f.sha256) issue(Kind::Damaged, "the content differs from the original");
+        }
+        if (game_.derived && (full_hash || !out.issues.empty())) {
+            const auto& derived = *game_.derived;
+            const auto holds = read_derived(game_, game_dir);
+            const bool there = fs::exists(game_dir / derived.path, ec), program_gone = std::ranges::any_of(out.issues, &ValidationIssue::required);
+            for (auto& i : out.issues) {
+                const auto same = [&](const std::string& p) { return ascii_lower(p) == ascii_lower(i.file); };
+                const bool played = std::ranges::any_of(derived.played, [&](const std::string& p) { return matches(p, i.file); }), held = holds && std::ranges::any_of(holds->played, same);
+                i.harmless = i.file != kManifestName && (held || (!played && (holds || !i.required)));
+                if (!i.harmless) continue;
+                i.required = false;
+                if (i.kind == Kind::Missing) i.detail = "missing";
+            }
+            if (full_hash && there) {
+                ++out.checked_files;
+                if (!holds) out.issues.push_back({derived.path, Kind::Damaged, program_gone ? "unusable" : "unusable; the game makes it again at the next start", false, !program_gone});
+            }
         }
         out.ok = out.issues.empty() && !(cancel && *cancel);
     } catch (const std::exception& e) {
@@ -180,7 +208,7 @@ std::vector<Installation> Installer::list() const {
             for (const auto& d : dirs) add(d);
         }
         for (const auto& d : registry.directories)
-            if (resolve_nocase(d, game_.executable)) add(d);
+            if (resolve_nocase(d, game_.executable) || read_derived(game_, d)) add(d);
     } catch (const std::exception& e) {
         log::error(log::Cat::Installer, "listing installations: {}", e.what());
     }
@@ -192,7 +220,7 @@ Result Installer::register_directory(const fs::path& chosen) const {
         std::error_code ec;
         fs::path dir = fs::canonical(chosen, ec);
         if (ec || !fs::is_directory(dir, ec)) return {Error::NotFound, std::format("\"{}\" is not a directory.", chosen.string()), {}};
-        if (!is_game_dir(game_, dir)) {
+        if (!is_game_dir(game_, dir) && !read_derived(game_, dir)) {
             // Perhaps the directory above, or the data directory of an earlier import.
             const Tree tree = walk(dir, true, 4, 20'000);
             const Layout layout = plan_layout(game_, tree.files);
@@ -240,6 +268,7 @@ Result Installer::remove(const Installation& installation) const {
         // The record goes last: a removal that stops halfway can be repeated.
         std::vector<std::string> names;
         for (const auto& f : manifest->files) names.push_back(f.path);
+        if (game_.derived) names.push_back(game_.derived->path); // the game may have made it after the import
         names.emplace_back(kManifestName);
         std::vector<fs::path> parents;
         for (const auto& name : names) {

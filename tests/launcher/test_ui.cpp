@@ -85,6 +85,16 @@ TEST_F(Launcher, DamagedInstallationOffersRepairFromItsOwnMedia) {
     EXPECT_EQ(world.installer.repaired_from, world.paths.installs() / "original.iso");
     EXPECT_TRUE(QTest::qWaitFor([&] { return w.context().ready(); }));
 }
+TEST_F(Launcher, WithoutTheOriginalProgramItIsReadyToPlay) {
+    world.installer.bare = {world.install()};
+    auto& w = open();
+    EXPECT_EQ(w.page(), PlayPage);
+    EXPECT_EQ(w.context().state.condition(), Condition::Good);
+    for (const auto* label : page(w)->findChildren<QLabel*>()) EXPECT_FALSE(label->text().contains("missing")) << label->text().toStdString();
+    w.open_page(InstallationPage);
+    EXPECT_TRUE(banner(w).contains("Ready to play") && banner(w).contains("program.exe") && banner(w).contains("Repair")) << banner(w).toStdString();
+    EXPECT_TRUE(find<QAbstractButton>(w, "repair")->isEnabled());
+}
 TEST_F(Launcher, MissingMusicIsPlayableAndSaid) {
     world.installer.silent = {world.install()};
     fs::remove_all(world.installer.known[0].game_dir / "music");

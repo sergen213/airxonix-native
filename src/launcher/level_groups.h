@@ -7,7 +7,7 @@
 
 namespace airxonix {
 struct LevelGroup { std::string name; uint32_t levels = 0; }; // name: UTF-8, as the edition spells it
-// The groups of levels ("types of game") from the level table inside program.exe. Empty when it cannot be read.
+// The groups of levels ("types of game") from the level table in airxonix.data or, without it, in program.exe. Empty when it cannot be read.
 std::vector<LevelGroup> read_level_groups(const std::filesystem::path& game_dir);
 
 // Every edition writes text in this code page; control characters are left out.

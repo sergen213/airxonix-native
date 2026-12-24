@@ -2,7 +2,7 @@
 add_library(airxonix_media STATIC media.cpp)
 target_link_libraries(airxonix_media PUBLIC axy_installer PRIVATE airxonix_data)
 add_library(airxonix_profiles STATIC profiles.cpp level_groups.cpp)
-target_link_libraries(airxonix_profiles PUBLIC axy_installer PRIVATE airxonix_formats)
+target_link_libraries(airxonix_profiles PUBLIC axy_installer PRIVATE airxonix_formats airxonix_data)
 add_library(airxonix_import_cli STATIC ../app/import_cli.cpp)
 target_link_libraries(airxonix_import_cli PUBLIC airxonix_media airxonix_profiles airxonix_settings)
 

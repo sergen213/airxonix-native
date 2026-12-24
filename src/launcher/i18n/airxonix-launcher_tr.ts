@@ -758,6 +758,20 @@ The earlier folder is no longer there: %2</source>
         <translation>AirXonix 1.37&apos;nin bilinen sürümleri desteklenir. Oynamak için bunlardan birini içe aktar.</translation>
     </message>
     <message>
+        <source>The game does not need them to play. Pictures, sounds, texts and levels were taken over at the import.</source>
+        <translation>Oynamak için bunlara gerek yok. Resimler, sesler, metinler ve bölümler içe aktarırken alındı.</translation>
+    </message>
+    <message>
+        <source>Repair brings them back if you want them.</source>
+        <translation>İstersen Onar düğmesi onları geri getirir.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Ready to play. %n original files are gone or changed</source>
+        <translation>
+            <numerusform>Oynamaya hazır. %n özgün dosya eksik veya değişmiş</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Choose Repair to restore them. Saved games are not touched.</source>
         <translation>Geri getirmek için Onar&apos;ı seç. Kayıtlı oyunlara dokunulmaz.</translation>
     </message>
@@ -2322,10 +2336,6 @@ The earlier folder is no longer there: %2</source>
         <translation>Hoş geldin! Oyununu ekleyelim.</translation>
     </message>
     <message>
-        <source>You need your own copy of AirXonix. The files are copied once and stay on this computer; your original is only read. Windows and Wine are not needed.</source>
-        <translation>Kendi AirXonix kopyan gerekir. Dosyalar bir kez kopyalanır ve bu bilgisayarda kalır; aslı yalnızca okunur. Windows veya Wine gerekmez.</translation>
-    </message>
-    <message>
         <source>The game folder is no longer there</source>
         <translation>Oyun klasörü artık yok</translation>
     </message>
@@ -2544,6 +2554,10 @@ Bulunduğu sürücüyü bağlayıp yeniden başlat veya oyunu aşağıdan içe a
     <message>
         <source>another game</source>
         <translation>başka bir oyun</translation>
+    </message>
+    <message>
+        <source>You need your own copy of AirXonix. Its pictures, sounds, texts and levels are taken over once and stay on this computer; your original is only read.</source>
+        <translation>Kendi AirXonix kopyan gerekir. Resimleri, sesleri, metinleri ve bölümleri bir kez alınır ve bu bilgisayarda kalır; aslı yalnızca okunur.</translation>
     </message>
     <message>
         <source>Drop your AirXonix file or folder here, or choose it below</source>

@@ -121,7 +121,7 @@ void ImportWizard::mark_step(int step) {
 QWidget* ImportWizard::build_source() {
     const bool returning = context_.state.installation.has_value();
     auto* page = new Page(returning ? tr("Import the game") : tr("Welcome! Let's bring in your game."),
-                          tr("You need your own copy of AirXonix. The files are copied once and stay on this computer; your original is only read. Windows and Wine are not needed."));
+                          tr("You need your own copy of AirXonix. Its pictures, sounds, texts and levels are taken over once and stay on this computer; your original is only read."));
     source_banner_ = new Banner;
     source_banner_->setObjectName("banner");
     page->body->addWidget(source_banner_);

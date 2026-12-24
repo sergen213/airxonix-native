@@ -175,5 +175,17 @@ exit 1)");
         window.open_page(PlayPage);
         shot(window, "27-play-damaged");
     }
+    {
+        World world;
+        settings(world);
+        world.installer.bare = {world.install()};
+        MainWindow window(world.services());
+        window.resize(size);
+        window.show();
+        window.open_page(InstallationPage);
+        shot(window, "28-installation-without-programs");
+        window.open_page(PlayPage);
+        shot(window, "29-play-without-programs");
+    }
     return failures ? 1 : 0;
 }

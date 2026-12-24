@@ -10,8 +10,8 @@ enum class Route {
 };
 
 enum class Condition {
-    Good,
-    Playable,    // problems only in files the game starts without, for example the music
+    Good,        // also when files are gone that the game no longer needs, such as program.exe after the import
+    Playable,    // it starts, but something is missing in it, for example the music
     Damaged,     // files the game needs are missing or changed; an import of ours can be repaired
     Unsupported, // another version of the game
 };

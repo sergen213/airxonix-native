@@ -9,6 +9,7 @@
 #include "app/settings.h"
 #include "fixture.h"
 #include "installer/child.h"
+#include "launcher/level_groups.h"
 #include "launcher/media.h"
 #include "launcher/profiles.h"
 
@@ -149,6 +150,41 @@ TEST_F(Media, RealGameStartsWithoutTheFilesThatAreNotRequired) {
     ASSERT_TRUE(taken) << error;
     ASSERT_TRUE(airxonix::data::save(*taken, data / airxonix::data::kFileName, error)) << error;
     runs("data alone", [](const std::string& f) { return f.starts_with("music/"); });
+}
+
+// The real edition after the import: without its programs it is still the same edition, complete to play, and repairable.
+TEST_F(Media, RealImportStaysPlayableWithoutItsPrograms) {
+    const char* original = std::getenv("AIRXONIX_GAME_DIR");
+    if (!original) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
+    ASSERT_EQ(import_cli_main({"--import-dir", original}), code(ImportExit::Ok));
+    const Installer installer(airxonix::game_description(), paths);
+    const auto installation = installer.list().at(0);
+    const fs::path game = installation.game_dir;
+    ASSERT_TRUE(installation.version.supported);
+    const auto groups = airxonix::read_level_groups(game);
+    for (const char* f : {"program.exe", "AirXonix.exe", "music/29.mus"}) ASSERT_TRUE(fs::remove(game / f)) << f;
+    const auto v = installer.validate(game, false);
+    EXPECT_TRUE(v.plays_fully() && v.version.supported);
+    EXPECT_EQ(v.version.id, installation.version.id);
+    EXPECT_EQ(v.issues.size(), 3u);
+    EXPECT_TRUE(airxonix::has_music(game));
+    EXPECT_EQ(airxonix::read_level_groups(game).size(), groups.size());
+    EXPECT_EQ(import_cli_main({"--validate-assets", "--game-dir", game}), code(ImportExit::Ok));
+    EXPECT_EQ(import_cli_main({"--verify-installation", "--game-dir", game}), code(ImportExit::Invalid));
+    fs::remove(game / "music/03.mus");
+    EXPECT_FALSE(installer.validate(game, false).plays_fully());
+    const std::atomic<bool> cancel{false};
+    const auto fixed = installer.repair(installation, original, {}, cancel);
+    ASSERT_TRUE(fixed) << fixed.message;
+    EXPECT_TRUE(installer.validate(game, true).ok);
+    fs::remove(game / airxonix::data::kFileName);
+    std::string error;
+    ASSERT_TRUE(airxonix::data::load_installed(game, error)) << error; // as at the first start of an earlier import
+    EXPECT_TRUE(fs::exists(game / airxonix::data::kFileName));
+    EXPECT_TRUE(installer.validate(game, true).ok);
+    const auto removed = installer.remove(installation);
+    EXPECT_TRUE(removed && removed.message.empty()) << removed.message;
+    EXPECT_FALSE(fs::exists(game));
 }
 
 // ---- the user's media ------------------------------------------------------------------------------------------

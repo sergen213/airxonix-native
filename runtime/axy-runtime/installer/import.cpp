@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <format>
+#include <ranges>
 #include <fstream>
 #include <random>
 #include <set>
@@ -280,8 +281,9 @@ Manifest make_manifest(const Source& source, const Staged& staged, std::string i
     return m;
 }
 
-bool same_files(const std::vector<FileEntry>& a, const std::vector<FileEntry>& b) {
-    return std::ranges::equal(a, b, [](const FileEntry& x, const FileEntry& y) { return x.sha256 == y.sha256 && ascii_lower(x.path) == ascii_lower(y.path); });
+bool same_files(const GameDescription& game, const std::vector<FileEntry>& a, const std::vector<FileEntry>& b) { // as they came from the medium
+    const auto original = std::views::filter([&](const FileEntry& f) { return !is_derived(game, f.path); });
+    return std::ranges::equal(a | original, b | original, [](const FileEntry& x, const FileEntry& y) { return x.sha256 == y.sha256 && ascii_lower(x.path) == ascii_lower(y.path); });
 }
 
 Result already_imported(const Installer& installer, const fs::path& dir) {
@@ -330,7 +332,7 @@ Result import_into(const Job& job, const Source& source, const fs::path& root, s
     const std::string base = id;
     std::error_code ec;
     for (int n = 2; fs::exists(fs::symlink_status(root / id, ec)); ++n) {
-        if (const auto existing = load_manifest(root / id); existing && same_files(existing->files, staged.files)) return already_imported(job.installer, root / id);
+        if (const auto existing = load_manifest(root / id); existing && same_files(job.game, existing->files, staged.files)) return already_imported(job.installer, root / id);
         // The same release with other files, or a directory that is not ours: leave it alone and pick another name.
         id = std::format("{}-{}", base, n);
     }
@@ -421,9 +423,15 @@ Result repair_impl(const Job& job, const Installation& installation, const fs::p
         const Expected expected = expected_files(job.game, dir, found.version);
         for (const auto& i : found.issues) {
             job.log.line(std::format("bad: {} ({})", i.file, i.detail));
-            bad.push_back(*std::ranges::find(expected.files, i.file, &FileEntry::path));
+            if (!is_derived(job.game, i.file)) bad.push_back(*std::ranges::find(expected.files, i.file, &FileEntry::path));
         }
-        if (bad.empty()) return {Error::None, "All files are intact.", current};
+        if (bad.empty()) {
+            if (!job.game.derived || !job.game.derived->read || read_derived(job.game, dir)) return {Error::None, "All files are intact.", current};
+            std::string why;
+            if (!job.game.derived->make(dir, why)) return {current.version.supported ? Error::Io : Error::InvalidData, why, current};
+            job.log.line(std::format("made {} again", job.game.derived->path));
+            return {Error::None, "1 file(s) restored.", job.installer.describe(dir)};
+        }
     } else job.log.line("no usable import record: comparing every file with the source");
 
     std::error_code ec;
@@ -475,6 +483,16 @@ Result repair_impl(const Job& job, const Installation& installation, const fs::p
         if (auto f = replace_file(dir, fresh[i], bad[i].path)) return fail(std::move(*f));
         job.log.line(std::format("restored {}", bad[i].path));
         ++replaced;
+    }
+    // The staged one may know more: the game made its own while a file was missing, or by an older version.
+    if (const auto fresh_holds = manifest ? read_derived(job.game, staged.dir) : std::nullopt) {
+        const auto holds = read_derived(job.game, dir);
+        if (!holds || holds->played.size() < fresh_holds->played.size()) {
+            const std::string& name = job.game.derived->path;
+            if (auto f = replace_file(dir, staged.dir / name, name)) return fail(std::move(*f));
+            job.log.line(std::format("restored {}", name));
+            ++replaced;
+        }
     }
     bool record = !manifest;
     if (!manifest) manifest = make_manifest(source, staged, name);

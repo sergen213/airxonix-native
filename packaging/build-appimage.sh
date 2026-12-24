@@ -181,12 +181,14 @@ package() { # native|editor
 for product in "${products[@]}"; do package "$product"; done
 
 portable() { # the two directories in one, with one set of libraries
-    local name=AirXonix-$version-x86_64 folder=$build/portable product file
+    local name=AirXonix-$version-x86_64 folder=$build/portable list=usr/share/doc/airxonix-native/bundled-libraries.json product file
     rm -rf "$folder"
     mkdir -p "$folder/$name"
     for product in native editor; do
         while IFS= read -r file; do # what both have must be the same
-            if [[ -e $folder/$name/$file ]]; then
+            if [[ $file == "$list" ]]; then
+                continue # each image has its own; joined below
+            elif [[ -e $folder/$name/$file ]]; then
                 cmp -s "$build/AppDir-$product/$file" "$folder/$name/$file" || die "$file differs between the two images"
             else
                 mkdir -p "$folder/$name/$(dirname "$file")"
@@ -194,6 +196,17 @@ portable() { # the two directories in one, with one set of libraries
             fi
         done < <(cd "$build/AppDir-$product" && find usr \( -type f -o -type l \))
     done
+    python3 - "$build/AppDir-native/$list" "$build/AppDir-editor/$list" "$folder/$name/$list" <<'EOF' || die "the lists of libraries cannot be joined"
+import json, sys
+joined, other = (json.load(open(p)) for p in sys.argv[1:3])
+joined["from_host"] = sorted({*joined["from_host"], *other["from_host"]})
+for name, entry in other["packages"].items():
+    known = joined["packages"].setdefault(name, entry)
+    if {**known, "files": 0} != {**entry, "files": 0}:
+        sys.exit(f"{name} differs between the two images")
+    known["files"] = sorted({*known["files"], *entry["files"]})
+open(sys.argv[3], "w").write(json.dumps(joined, indent=2) + "\n")
+EOF
     install -m755 "$root/packaging/AppRun" "$folder/$name/airxonix"
     install -m755 "$root/packaging/AppRun-editor" "$folder/$name/airxonix-editor"
     rm -f "$out/$name.tar.xz" "$out/$name.tar.xz.sha256"

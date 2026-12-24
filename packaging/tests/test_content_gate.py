@@ -57,6 +57,14 @@ class ContentGate(unittest.TestCase):
         self.put("usr/bin/airxonix-probe", ELF)
         self.refused("usr/bin/airxonix-probe: not on the list")
 
+    def test_runtime_of_the_original_is_refused_in_every_program(self):
+        for program in ("native", "launcher", "editor", "trace", "render"):
+            for trace in (b"N3axy5guest12ThreadObjectE", b"modify_ldt failed (%s)", b"cannot reserve guest memory at"):
+                self.put(f"usr/bin/airxonix-{program}", ELF + trace + b"\0")
+                self.refused(f"usr/bin/airxonix-{program}: contains the development-only runtime")
+            self.put(f"usr/bin/airxonix-{program}", ELF + b"program.exe\0N3axy6render7BackendE\0")
+        self.assertEqual(self.problems(), [])
+
     def test_portable_archive_is_one_folder_and_checked_like_an_image(self):
         for name in ("airxonix", "airxonix-editor"):
             self.put(name, b"#!/bin/sh\n")

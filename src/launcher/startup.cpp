@@ -7,7 +7,7 @@ namespace airxonix::launcher {
 Condition condition_of(const installer::Validation& v) {
     if (std::ranges::any_of(v.issues, &installer::ValidationIssue::required)) return Condition::Damaged;
     if (!v.version.supported) return Condition::Unsupported;
-    return v.issues.empty() ? Condition::Good : Condition::Playable;
+    return v.plays_fully() ? Condition::Good : Condition::Playable;
 }
 
 installer::Installation describe_installation(const Services& services, const fs::path& dir, const installer::Validation& validation) {

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include "core/paths.h"
+#include "data/installed.h"
 #include "formats/pe.h"
 #include "game/profile_records.h"
 
@@ -22,6 +23,19 @@ constexpr std::array<uint16_t, 128> kUpperHalf{
     0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
 };
 
+std::optional<LevelTable> table_in_program(const fs::path& game_dir) {
+    const auto path = axy::resolve_nocase(game_dir, "program.exe");
+    if (!path) return std::nullopt;
+    std::ifstream in(*path, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+    std::string error;
+    const auto program = formats::read_pe({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()}, error);
+    const auto* resource = program ? program->find("BIN", "SOUNDINF") : nullptr;
+    if (!resource || resource->data.size() != sizeof(LevelTable)) return std::nullopt;
+    LevelTable table;
+    std::memcpy(&table, resource->data.data(), sizeof table);
+    return table;
+}
 } // namespace
 
 std::string from_windows_1250(std::string_view text) {
@@ -39,17 +53,11 @@ std::string from_windows_1250(std::string_view text) {
 
 std::vector<LevelGroup> read_level_groups(const fs::path& game_dir) {
     std::vector<LevelGroup> out;
-    const auto path = axy::resolve_nocase(game_dir, "program.exe");
-    if (!path) return out;
-    std::ifstream in(*path, std::ios::binary);
-    const std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
-    std::string error;
-    const auto program = formats::read_pe({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()}, error);
-    const auto* resource = program ? program->find("BIN", "SOUNDINF") : nullptr;
-    if (!resource || resource->data.size() != sizeof(LevelTable)) return out;
-    LevelTable table;
-    std::memcpy(&table, resource->data.data(), sizeof table);
-    if (table.mode_count > kModeCapacity) return out;
+    std::string ignored;
+    const auto data = data::load(game_dir / data::kFileName, ignored);
+    const auto found = data ? std::optional(data->levels) : table_in_program(game_dir);
+    if (!found || found->mode_count > kModeCapacity) return out;
+    const LevelTable& table = *found;
     for (uint32_t i = 0; i < table.mode_count; ++i) {
         std::string_view name(table.mode_names[i], kModeNameSize);
         name = name.substr(0, name.find('\0'));

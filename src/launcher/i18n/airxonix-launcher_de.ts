@@ -759,6 +759,21 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
         <translation>Unterstützt werden die bekannten Ausgaben von AirXonix 1.37. Importiere eine davon, um zu spielen.</translation>
     </message>
     <message>
+        <source>The game does not need them to play. Pictures, sounds, texts and levels were taken over at the import.</source>
+        <translation>Zum Spielen werden sie nicht gebraucht. Bilder, Geräusche, Texte und Level wurden beim Import übernommen.</translation>
+    </message>
+    <message>
+        <source>Repair brings them back if you want them.</source>
+        <translation>„Reparieren“ holt sie zurück, wenn du möchtest.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Ready to play. %n original files are gone or changed</source>
+        <translation>
+            <numerusform>Spielbereit. %n Originaldatei fehlt oder ist verändert</numerusform>
+            <numerusform>Spielbereit. %n Originaldateien fehlen oder sind verändert</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>Choose Repair to restore them. Saved games are not touched.</source>
         <translation>Wähle „Reparieren“, um sie wiederherzustellen. Spielstände bleiben unberührt.</translation>
     </message>
@@ -2329,10 +2344,6 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
         <translation>Willkommen! Holen wir dein Spiel herein.</translation>
     </message>
     <message>
-        <source>You need your own copy of AirXonix. The files are copied once and stay on this computer; your original is only read. Windows and Wine are not needed.</source>
-        <translation>Du brauchst dein eigenes AirXonix. Die Dateien werden einmal kopiert und bleiben auf diesem Computer; dein Original wird nur gelesen. Windows und Wine sind nicht nötig.</translation>
-    </message>
-    <message>
         <source>The game folder is no longer there</source>
         <translation>Der Spielordner ist nicht mehr vorhanden</translation>
     </message>
@@ -2552,6 +2563,10 @@ Schließe das Laufwerk an und starte neu oder importiere das Spiel unten.</trans
     <message>
         <source>another game</source>
         <translation>ein anderes Spiel</translation>
+    </message>
+    <message>
+        <source>You need your own copy of AirXonix. Its pictures, sounds, texts and levels are taken over once and stay on this computer; your original is only read.</source>
+        <translation>Du brauchst dein eigenes AirXonix. Bilder, Geräusche, Texte und Level werden einmal übernommen und bleiben auf diesem Computer; dein Original wird nur gelesen.</translation>
     </message>
     <message>
         <source>Drop your AirXonix file or folder here, or choose it below</source>

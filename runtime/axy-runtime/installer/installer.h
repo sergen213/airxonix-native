@@ -1,6 +1,7 @@
 #pragma once
 // Import of the user's own game media and management of the results. No UI, and nothing about a particular game:
 // everything specific comes in a GameDescription.
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -28,9 +29,16 @@ struct GameDescription {
     std::vector<std::string> saves;      // names the original game writes beside its executable; never part of an import
     std::vector<KnownRelease> releases;
     std::vector<SiblingGame> siblings;
-    // A file made from the others while they are still being staged; it is recorded, checked and repaired like them. When it cannot
-    // be made, for example from an unknown release, the import goes on without it.
-    struct Derived { std::string path; std::function<bool(const std::filesystem::path& game_dir, std::string& error)> make; };
+    // A file made from the others while they are still being staged. With it the game no longer needs the files it was made from.
+    // When it cannot be made, for example from an unknown release, the import goes on without it. The game may make it again
+    // later, so it is judged by what it holds and not by the digest in the import record.
+    struct Derived {
+        struct Holds { std::string exe_sha256; std::vector<std::string> played; }; // the release it was made from; the files of `played` that are in it
+        std::string path;
+        std::function<bool(const std::filesystem::path& game_dir, std::string& error)> make;
+        std::function<std::optional<Holds>(const std::filesystem::path& game_dir)> read; // nothing when it is missing or unusable
+        std::vector<std::string> played; // patterns: the original files that the game may read while it is played
+    };
     std::optional<Derived> derived;
     std::vector<std::pair<std::string, std::string>> consequences; // file and what its absence means, as in "missing, so there is no sound"
 };
@@ -75,8 +83,15 @@ struct MediaInfo {
     Error code = Error::None;
 };
 
-struct ValidationIssue { std::string file; enum class Kind { Missing, WrongSize, Damaged, Unreadable } kind; std::string detail; bool required = true; };
-struct Validation { bool ok = false; GameVersion version; std::vector<ValidationIssue> issues; uint64_t checked_files = 0; };
+// required: the game does not start. harmless: the player notices nothing.
+struct ValidationIssue { std::string file; enum class Kind { Missing, WrongSize, Damaged, Unreadable } kind; std::string detail; bool required = true, harmless = false; };
+struct Validation {
+    bool ok = false;                    // every file is as it was
+    GameVersion version;
+    std::vector<ValidationIssue> issues;
+    uint64_t checked_files = 0;
+    bool plays_fully() const { return std::ranges::all_of(issues, &ValidationIssue::harmless); }
+};
 
 struct Installation {
     std::string id;                    // directory name below Paths::installs(), or a hash of an external path

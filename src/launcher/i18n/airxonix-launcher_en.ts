@@ -28,6 +28,13 @@
         </translation>
     </message>
     <message numerus="yes">
+        <source>Ready to play. %n original files are gone or changed</source>
+        <translation>
+            <numerusform>Ready to play. %n original file is gone or changed</numerusform>
+            <numerusform>Ready to play. %n original files are gone or changed</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>%n files have a problem</source>
         <translation>
             <numerusform>%n file has a problem</numerusform>

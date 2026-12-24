@@ -89,7 +89,7 @@ public:
         connect(&context_, &Context::installation_changed, this, [this] { refresh(); });
         connect(&context_, &Context::busy_changed, this, [this] { refresh_buttons(); });
         refresh();
-        if (context_.state.route == Route::Repair || (context_.state.installation && context_.state.condition() == Condition::Playable)) show_validation(context_.state.validation);
+        if (context_.state.route == Route::Repair || (context_.state.installation && !context_.state.validation.issues.empty())) show_validation(context_.state.validation);
         else if (context_.state.switched && (!context_.state.missing.empty() || !context_.state.installation->managed))
             banner_->show_message(Tone::Info, tr("Using the copy found on this computer"), context_.state.missing.empty() ? qs(context_.state.installation->game_dir) : tr("%1\nThe earlier folder is no longer there: %2").arg(qs(context_.state.installation->game_dir), qs(context_.state.missing)));
     }
@@ -191,7 +191,7 @@ private:
         run_async(context_, this, [add = context_.services.installer.register_directory, dir] { return add(dir); }, [this](const installer::Result& r) {
             if (!r.installation) return banner_->show_message(Tone::Bad, error_headline(r.error), error_detail(r.error, r.message));
             context_.use_installation(*r.installation);
-            if (context_.state.condition() == Condition::Good) banner_->show_message(Tone::Good, tr("The launcher now uses this copy"), qs(r.installation->game_dir));
+            if (context_.state.validation.issues.empty() && context_.state.condition() == Condition::Good) banner_->show_message(Tone::Good, tr("The launcher now uses this copy"), qs(r.installation->game_dir));
             else show_validation(context_.state.validation);
         });
     }
@@ -206,6 +206,11 @@ private:
             using enum installer::ValidationIssue::Kind;
             const QString what = issue.kind == Missing ? tr("missing") : issue.kind == WrongSize ? tr("wrong size") : issue.kind == Damaged ? tr("damaged") : tr("unreadable");
             lines << QString("%1: %2").arg(QString::fromStdString(issue.file), what);
+        }
+        if (condition == Condition::Good) {
+            lines << tr("The game does not need them to play. Pictures, sounds, texts and levels were taken over at the import.");
+            if (context_.state.installation->managed) lines << tr("Repair brings them back if you want them.");
+            return banner_->show_message(Tone::Info, tr("Ready to play. %n original files are gone or changed", nullptr, int(v.issues.size())), lines.join('\n'));
         }
         const bool playable = condition == Condition::Playable;
         if (playable) lines << (context_.state.installation && !has_music(context_.state.installation->game_dir) ? tr("The game starts, but without music and sounds.") : tr("The game starts without them, but something may be missing in it."));

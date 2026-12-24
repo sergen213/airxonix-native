@@ -1,5 +1,6 @@
 #include "launcher/media.h"
 #include "data/installed.h"
+#include "formats/builds.h"
 
 namespace fs = std::filesystem;
 using namespace axy;
@@ -74,7 +75,24 @@ std::vector<installer::KnownRelease> releases() {
 constexpr std::string_view kSoundBank = "music/29.mus";
 } // namespace
 
-bool has_music(const fs::path& game_dir) { return resolve_nocase(game_dir, kSoundBank).has_value(); }
+namespace {
+using Holds = installer::GameDescription::Derived::Holds;
+std::optional<Holds> read_data(const fs::path& game_dir) {
+    std::string ignored;
+    const auto data = data::load(game_dir / data::kFileName, ignored);
+    const auto build = data ? std::ranges::find(all_builds(), data->edition, &Build::id) : all_builds().end();
+    if (build == all_builds().end()) return std::nullopt;
+    Holds holds{build->sha256, {}};
+    if (std::ranges::any_of(data->sounds->sounds, [](const auto& s) { return s && !s->empty(); })) holds.played.emplace_back(kSoundBank);
+    return holds;
+}
+} // namespace
+
+bool has_music(const fs::path& game_dir) {
+    if (resolve_nocase(game_dir, kSoundBank)) return true;
+    const auto holds = read_data(game_dir);
+    return holds && !holds->played.empty();
+}
 
 installer::GameDescription game_description() {
     installer::GameDescription g;
@@ -85,7 +103,7 @@ installer::GameDescription game_description() {
     g.executable = "program.exe";
     g.required = {"program.exe"};
     g.companions = {"AirXonix.exe", std::string(kSoundBank), "music/00.mus"};
-    g.derived = {data::kFileName, data::prepare};
+    g.derived = {data::kFileName, data::prepare, read_data, {"music/??.mus"}};
     g.saves = {"gameinf.bin", "hscore.bin", "setup.bin", "initlog.txt"};
     g.releases = releases();
     g.consequences = {{std::string(kSoundBank), "there are no sound effects"}};

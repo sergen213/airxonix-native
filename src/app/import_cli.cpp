@@ -213,9 +213,10 @@ std::optional<int> import_cli_main(const std::vector<std::string>& args) {
         printer.finish();
         if (g_cancel) { std::println(stderr, "Cancelled."); return int(ImportExit::Cancelled); }
         std::println("{}\n{}", target->game_dir.string(), v.version.label);
-        for (const auto& i : v.issues) std::println("  {}: {}{}", i.file, i.detail, i.required ? "" : " (the game starts without it)");
+        for (const auto& i : v.issues) std::println("  {}: {}{}", i.file, i.detail, i.required ? "" : i.harmless ? " (not needed to play)" : " (the game starts without it)");
         std::println("{} file(s) checked, {} problem(s).", v.checked_files, v.issues.size());
-        if (!v.ok) return int(ImportExit::Invalid);
+        // Verifying asks whether every file is as it was, validating whether the game can be played as it should be.
+        if (command == Command::Verify ? !v.ok : !v.plays_fully()) return int(ImportExit::Invalid);
         if (command == Command::Verify && !v.version.supported) { std::println("This version of the game has not been verified with this program."); return int(ImportExit::Unsupported); }
         return int(ImportExit::Ok);
     } catch (const std::exception& e) {

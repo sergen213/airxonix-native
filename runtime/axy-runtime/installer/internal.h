@@ -84,6 +84,9 @@ using LogFn = std::function<void(std::string_view)>;
 MaybeFailure extract_setup(const GameDescription&, const fs::path& setup, const fs::path& into, int lock_fd, const LogFn&, const ProgressFn&, const std::atomic<bool>* cancel, std::string_view only = {});
 
 GameVersion version_of(const GameDescription&, const fs::path& executable);
+using Holds = GameDescription::Derived::Holds;
+std::optional<Holds> read_derived(const GameDescription&, const fs::path& game_dir);
+bool is_derived(const GameDescription&, std::string_view file);
 // Why this cannot be a complete 32-bit Windows program; empty when it is one.
 std::string program_problem(const fs::path&);
 

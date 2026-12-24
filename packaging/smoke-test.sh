@@ -9,8 +9,9 @@
 #
 # Checks: content gate over the unpacked package, all libraries resolve, --version, --help, --runtime-info, the errors of an
 # import without usable media, the launcher or editor on Qt's offscreen platform, the programs that the editor starts, and the
-# bundled innoextract. With AIRXONIX_GAME_DIR=<your installed AirXonix> also 3000 steps of the game, and with AXY_MEDIA=<your installer, archive or disc
-# image> an import, a repair and a full verification with the bundled tools; without them these are reported as SKIPPED.
+# bundled innoextract. With AXY_MEDIA=<your installer, archive or disc image> an import, a repair and a full verification with the
+# bundled tools. With that or AIRXONIX_GAME_DIR=<your installed AirXonix> (which is then imported, and also played where it is)
+# program.exe and AirXonix.exe are deleted from the import, and a level is played for 3000 steps. What has no input is reported as SKIPPED.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 case ${1-} in -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;; esac
@@ -127,12 +128,25 @@ if [ -x "$app/usr/bin/airxonix-editor" ]; then
     grep -q "\"id\":7" "$work/output" && grep -q "\"ok\":false" "$work/output" || fail "airxonix-render did not answer"
     echo "ok       the programs that the editor starts answer"
 fi
+play() { expect 0 "levels_started 1" "$app/usr/bin/airxonix-native" --game-dir "$1" --save-dir "$work/save" --headless --autopilot 0 --steps 3000; }
 if [ -n "$game" ]; then
-    expect 0 "" "$app/usr/bin/airxonix-native" --game-dir "$game" --save-dir "$work/save" --headless --steps 3000
-    cat "$work/output"
-    echo "ok       3000 steps of the game"
+    play "$game"
+    echo "ok       3000 steps of the game where it is"
+fi
+installed=$(ls -d "$HOME"/.local/share/airxonix-native/installations/* 2>/dev/null || true)
+if [ -z "$installed" ] && [ -n "$game" ]; then
+    expect 0 "" "$app/usr/bin/airxonix-native" --import-dir "$game"
+    installed=$(ls -d "$HOME"/.local/share/airxonix-native/installations/*)
+fi
+if [ -n "$installed" ]; then
+    find "$installed" -iname "*.exe" -exec rm {} +
+    if find "$installed" -iname "*.exe" | grep .; then fail "a Windows program is left"; fi
+    expect 0 "program.exe: missing (not needed to play)" "$app/usr/bin/airxonix-native" --validate-assets --game-dir "$installed"
+    play "$installed"
+    grep "^levels_started" "$work/output"
+    echo "ok       3000 steps of the import without program.exe and AirXonix.exe"
 else
-    echo "SKIPPED  3000 steps of the game: AIRXONIX_GAME_DIR is not set"
+    echo "SKIPPED  the game: neither AIRXONIX_GAME_DIR nor AXY_MEDIA can be used with this package"
 fi
 '
 scratch=''

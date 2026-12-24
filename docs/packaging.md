@@ -31,7 +31,8 @@ The portable archive needs no installation and no FUSE: unpack it anywhere and s
 imported games in the same places as the AppImages.
 
 The programs contain the native game. Nothing in a package can load or run a Windows program: the development-only reference
-(`AXY_BUILD_REFERENCE`) is off in these builds, and the content gate accepts no other program names. The user's `program.exe` is only read, as a file.
+(`AXY_BUILD_REFERENCE`) is off in these builds, and the content gate refuses its programs and any trace of its runtime. The user's `program.exe` is
+only read, as a file, and may be deleted after the import.
 
 All also hold a menu entry, AppStream data, the icon, SDL3, libarchive, OpenSSL's libcrypto, Qt 6 with the Wayland, xcb and
 offscreen platforms, what these need, and all licence texts. innoextract is upstream's 1.9 binary with boost, lzma, bzip2 and
@@ -66,7 +67,8 @@ package would add libxml2 and a second copy of ICU for archive formats that no e
 - is not on the list of expected paths, or its content does not match its type (x86-64 ELF, text, project icon),
 - has a game or media extension, is larger than 48 MiB, or takes the total above 320 MiB,
 - has the name of a registration text or serial number; the packaging tools never open or hash such files,
-- is one of our programs and contains a 32-bit Windows program, Ogg Vorbis music, a JPEG picture or, when an extracted game is
+- is one of our programs and contains the runtime for the original program (type names, messages and Windows function names that
+  survive stripping; `REFERENCE_MARKERS`), a 32-bit Windows program, Ogg Vorbis music, a JPEG picture or, when an extracted game is
   available, a sample from one of its files.
 
 It also needs a licence for every bundled library. `check_repository.py` applies the same rules to the repository, where in
@@ -81,9 +83,10 @@ they would not be recognised. Refresh the hashes with
 
 `smoke-test.sh PACKAGE` runs the content gate over the unpacked AppImage or archive, then checks that all libraries resolve, `--version`,
 `--help`, `--runtime-info`, the errors for missing media, unsuitable media and AxySnake, innoextract, and that the launcher or
-editor starts on Qt's offscreen platform. In the editor image it also asks `airxonix-trace`, `airxonix-render` and `airxonix-native` for an answer. With `AIRXONIX_GAME_DIR` it also runs 3000 steps of your own game without a window, and with
-`AXY_MEDIA` it imports your own medium with the bundled tools, repairs a deleted file and verifies the result. Without them these two
-are reported as SKIPPED. `--engine podman|docker|bwrap` runs all of it in a clean Ubuntu 24.04 with only the libraries a desktop
+editor starts on Qt's offscreen platform. In the editor image it also asks `airxonix-trace`, `airxonix-render` and `airxonix-native` for an answer. With
+`AXY_MEDIA` it imports your own medium with the bundled tools, repairs a deleted file and verifies the result. With `AIRXONIX_GAME_DIR` it plays
+your installed game where it is, and imports it if `AXY_MEDIA` was not used. It then deletes `program.exe` and `AirXonix.exe` from the
+import and plays the first level for 3000 steps without a window. What has no input is reported as SKIPPED. `--engine podman|docker|bwrap` runs all of it in a clean Ubuntu 24.04 with only the libraries a desktop
 provides. The first start with the import wizard has to be tried by hand.
 
 ## Licences and source code

@@ -147,7 +147,8 @@ int self_test(const CommandLine& c, const fs::path& program) {
         const auto begin = Clock::now();
         const auto v = installer(c).validate(c.settings.game_dir, true);
         version = v.version.supported ? v.version.id : "";
-        add("resource_validation", v.ok ? "PASS" : "FAIL", v.ok ? std::format("{} files", v.checked_files) : v.issues.empty() ? "not a known release" : v.issues.front().file + ": " + v.issues.front().detail, std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
+        const std::string detail = !v.version.supported ? "not a known release" : v.issues.empty() ? std::format("{} files", v.checked_files) : v.issues.front().file + ": " + v.issues.front().detail;
+        add("resource_validation", v.version.supported && v.plays_fully() ? "PASS" : "FAIL", detail, std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
     } else add("resource_validation", "BLOCKED", "no AirXonix installation", 0);
 
     // --- renderer

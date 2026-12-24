@@ -58,7 +58,7 @@ Dynamic resolution (`graphics.dynamic_resolution`) lowers the scale of the scene
 ## Simulation
 
 Measured while this program still ran the original: about 0.5 ms per step of 8 ms without pictures (1 900 steps per second including the pilot
-that plays it). The native game has not been measured for this document yet; `--benchmark-simulation` does it. A step costs the same in every
+that plays it). The native game needs about the same: 1 881 steps per second including the pilot, on a busy machine (`--benchmark-simulation`). A step costs the same in every
 preset, because the game does not know about them.
 
 ## Measuring

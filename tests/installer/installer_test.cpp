@@ -765,6 +765,129 @@ TEST_F(InstallerTest, RemovesOnlyWhatWasImported) {
     ASSERT_TRUE(again && installer->remove(*again.installation)) << again.message;
     EXPECT_EQ(count(paths.installs()), 0u);
 }
+// ---- a file made from the others, with which the game no longer needs them ---------------------------------------
+class DerivedFile : public InstallerTest {
+protected:
+    // "made <digest of the program> [music]"
+    static std::optional<detail::Holds> read(const fs::path& game) {
+        std::error_code ec;
+        const std::string text = fs::exists(game / "made.bin", ec) ? get(game / "made.bin") : "";
+        if (!text.starts_with("made ") || text.size() < 69) return std::nullopt;
+        detail::Holds holds{text.substr(5, 64), {}};
+        if (text.ends_with(" music")) holds.played = {"music/0.mus"};
+        return holds;
+    }
+    static bool make(const fs::path& game, std::string& error) {
+        const auto program = detail::hash_file(game / "Worm.exe");
+        if (!program || !detail::release_by_exe(description(), program->digest)) { error = "no known program"; return false; }
+        put(game / "made.bin", "made " + program->digest + (fs::exists(game / "music/0.mus") ? " music" : ""));
+        return true;
+    }
+    void SetUp() override {
+        InstallerTest::SetUp();
+        auto g = description();
+        g.consequences = {{"music/0.mus", "there is no music"}};
+        plain.emplace(g, paths);
+        g.derived = {"made.bin", make, read, {"music/*"}};
+        installer.emplace(g, paths);
+        make_setup(setup, setup_files(), kTitle);
+    }
+    fs::path imported() {
+        const auto r = import(setup);
+        EXPECT_TRUE(r) << r.message;
+        installation = r.installation.value();
+        return installation.game_dir;
+    }
+    static constexpr std::array kPrograms{"Worm.exe", "engine.dll", "readme.htm", "music/0.mus"};
+    std::optional<Installer> plain; // the same without the derived file, as before it existed
+    Installation installation;
+};
+TEST_F(DerivedFile, TheGameNeedsNothingItWasMadeFrom) {
+    const fs::path game = imported();
+    EXPECT_TRUE(installer->validate(game, true).ok);
+    for (const char* f : kPrograms) fs::remove(game / f);
+    for (const bool full : {false, true}) {
+        const auto v = installer->validate(game, full);
+        EXPECT_FALSE(v.ok);
+        EXPECT_TRUE(v.plays_fully());
+        EXPECT_EQ(v.version.id, "worm-2.0");
+        EXPECT_TRUE(v.version.supported);
+        ASSERT_EQ(v.issues.size(), kPrograms.size());
+        for (const auto& i : v.issues) { EXPECT_FALSE(i.required) << i.file; EXPECT_EQ(i.detail, "missing") << i.file; }
+    }
+    const auto listed = installer->list();
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_TRUE(listed[0].version.supported);
+    const auto fixed = installer->repair(installation, setup, {}, cancel);
+    ASSERT_TRUE(fixed) << fixed.message;
+    EXPECT_TRUE(installer->validate(game, true).ok);
+    expect_files(game, game_files());
+}
+TEST_F(DerivedFile, ADamagedProgramIsAnIssueButNotItsEdition) {
+    const fs::path game = imported();
+    put(game / "Worm.exe", "damaged");
+    put(game / "engine.dll", std::string(50'000, 'x'));
+    const auto v = installer->validate(game, true);
+    EXPECT_EQ(v.issues.size(), 2u);
+    EXPECT_TRUE(v.plays_fully() && v.version.supported);
+    put(game / "made.bin", "damaged as well");
+    const auto broken = installer->validate(game, false);
+    EXPECT_FALSE(broken.version.supported || broken.plays_fully());
+    EXPECT_TRUE(broken.issues[0].required);
+    EXPECT_TRUE(installer->repair(installation, setup, {}, cancel));
+    EXPECT_TRUE(installer->validate(game, true).ok);
+}
+TEST_F(DerivedFile, MissingMusicIsHarmlessOnlyWhenItIsInside) {
+    auto silent = game_files();
+    silent.erase("music/0.mus");
+    make_setup(dir / "silent.exe", setup_files(silent), kTitle);
+    const auto r = import(dir / "silent.exe");
+    ASSERT_TRUE(r) << r.message;
+    const auto v = installer->validate(r.installation->game_dir, false);
+    ASSERT_EQ(v.issues.size(), 1u);
+    EXPECT_FALSE(v.plays_fully());
+    EXPECT_TRUE(v.issues[0].detail.contains("no music")) << v.issues[0].detail;
+    ASSERT_TRUE(installer->repair(*r.installation, setup, {}, cancel)); // brings the music and the file that holds it
+    fs::remove(r.installation->game_dir / "music/0.mus");
+    EXPECT_TRUE(installer->validate(r.installation->game_dir, false).plays_fully());
+}
+TEST_F(DerivedFile, AnImportFromBeforeItExistedIsIntactAndRemovedCompletely) {
+    const auto r = plain->import_media(setup, {}, {}, cancel);
+    ASSERT_TRUE(r) << r.message;
+    const fs::path game = r.installation->game_dir;
+    ASSERT_FALSE(fs::exists(game / "made.bin"));
+    EXPECT_TRUE(installer->validate(game, true).ok);
+    EXPECT_EQ(import(setup).error, Error::AlreadyImported);
+    std::string error;
+    ASSERT_TRUE(make(game, error)); // the first start
+    EXPECT_TRUE(installer->validate(game, true).ok);
+    EXPECT_EQ(import(setup).error, Error::AlreadyImported);
+    const auto removed = installer->remove(*r.installation);
+    EXPECT_TRUE(removed && removed.message.empty()) << removed.message;
+    EXPECT_EQ(count(paths.installs()), 0u);
+}
+TEST_F(DerivedFile, IsMadeAgainWhenItCannotBeUsed) {
+    const fs::path game = imported();
+    put(game / "made.bin", "of another version");
+    EXPECT_TRUE(installer->validate(game, false).ok); // the next start makes it
+    const auto v = installer->validate(game, true);
+    ASSERT_EQ(v.issues.size(), 1u);
+    EXPECT_EQ(v.issues[0].file, "made.bin");
+    EXPECT_TRUE(v.plays_fully());
+    EXPECT_TRUE(installer->repair(installation, setup, {}, cancel));
+    EXPECT_TRUE(read(game));
+    EXPECT_TRUE(installer->validate(game, true).ok);
+}
+TEST_F(DerivedFile, AFolderWithoutTheProgramCanBeRegistered) {
+    const fs::path game = imported();
+    fs::create_directories(dir / "moved");
+    fs::copy_file(game / "made.bin", dir / "moved/made.bin");
+    const auto r = installer->register_directory(dir / "moved");
+    ASSERT_TRUE(r) << r.message;
+    EXPECT_EQ(r.installation->version.id, "worm-2.0");
+    EXPECT_EQ(installer->list().size(), 2u);
+}
+
 TEST_F(InstallerTest, RemovingAFolderUsedInPlaceOnlyForgetsIt) {
     for (const auto& [name, content] : game_files()) put(dir / "own" / name, content);
     const auto added = installer->register_directory(dir / "own");

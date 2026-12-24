@@ -25,7 +25,7 @@ struct FakeInstaller {
     std::string import_message, failing_edition; // empty: every edition fails
     std::atomic<bool> hold = false;         // import waits here until released or cancelled
     std::atomic<bool> saw_cancel = false;
-    std::vector<fs::path> damaged, unsupported, silent; // silent: only the music is missing
+    std::vector<fs::path> damaged, unsupported, silent, bare; // silent: only the music is missing; bare: only the original programs are
     std::vector<fs::path> discs, removed;
     fs::path default_root, import_root, repaired_from;
     int full_checks = 0;
@@ -100,6 +100,7 @@ struct FakeInstaller {
             v.version.supported = !std::ranges::contains(unsupported, dir);
             if (std::ranges::contains(damaged, dir)) v.issues = {{"program.exe", Kind::Damaged, {}}, {"AirXonix.exe", Kind::Missing, {}, false}};
             if (std::ranges::contains(silent, dir)) v.issues = {{"music/29.mus", Kind::Missing, {}, false}};
+            if (std::ranges::contains(bare, dir)) v.issues = {{"program.exe", Kind::Missing, {}, false, true}, {"AirXonix.exe", Kind::Missing, {}, false, true}};
             v.ok = v.issues.empty();
             return v;
         };
