@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <new>
 #include "gfx/frame_io.h"
 #include "renderer/backend.h"
 #include "renderer/texture_cache.h"
@@ -10,13 +11,21 @@
 
 using namespace axy::render;
 namespace gfx = axy::gfx;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete" // new and delete below are a pair, which GCC cannot see after inlining
+#endif
 namespace { std::atomic<bool> g_count_allocations{false}; std::atomic<int> g_allocations{0}; }
 void* operator new(size_t n) {
     if (g_count_allocations) ++g_allocations;
     if (void* p = std::malloc(n ? n : 1)) return p;
     throw std::bad_alloc();
 }
+void* operator new(size_t n, const std::nothrow_t&) noexcept {
+    if (g_count_allocations) ++g_allocations;
+    return std::malloc(n ? n : 1);
+}
 void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void operator delete(void* p, size_t) noexcept { std::free(p); }
 namespace {
 struct Difference { double mean = 0, over8 = 0; int worst = 0; }; // 0..255 per channel; share of pixels off by more than 8
@@ -441,7 +450,8 @@ TEST_P(Drawing, ShadowsNeitherSpeckleNorDetach) {
     }
 }
 TEST_P(Drawing, SpheresDarkenTheirContactLikeRaysDo) {
-    const Board b = board({{0.02f, kBallRadius, 0}});
+    Board b = board({{0.02f, kBallRadius, 0}});
+    b.scene.sun_color = {};                     // ambient light alone, which is all that occlusion may touch
     Options o = plain_light();
     o.shadows = Level::Off; o.contact_shadows = false; o.aa = AntiAliasing::Off;
     o.ambient_occlusion = Level::High;
@@ -449,7 +459,8 @@ TEST_P(Drawing, SpheresDarkenTheirContactLikeRaysDo) {
     o.ambient_occlusion = Level::Off;
     const auto without = draw(b.scene, o, 1280, 960);
     const Pixel near = project(*b.scene.current, {0.0245f, 0, -0.003f}, 1280, 960), far = project(*b.scene.current, {0.07f, 0, -0.05f}, 1280, 960);
-    EXPECT_LT(brightness(with, near.x, near.y, 1), brightness(without, near.x, near.y, 1) - 3);
+    std::printf("beside the ball: %.1f with occlusion, %.1f without\n", brightness(with, near.x, near.y, 1), brightness(without, near.x, near.y, 1));
+    EXPECT_LT(brightness(with, near.x, near.y, 1), brightness(without, near.x, near.y, 1) * 0.85);
     EXPECT_NEAR(brightness(with, far.x, far.y), brightness(without, far.x, far.y), 1);
 }
 TEST_P(Drawing, PolishedGroundMirrorsWhatStandsOnIt) {

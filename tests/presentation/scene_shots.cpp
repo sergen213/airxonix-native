@@ -184,6 +184,7 @@ int main(int argc, char** argv) {
             else if (file.ends_with(".txt")) list_draws(*current, scene, file);
             else if (file.ends_with(".ref.png")) ok = save_png(gfx::rasterize(*current, width, height), file);
             else { gfx::Image image; ok = renderer->capture(scene, nullptr, width, height, image, error) && save_png(image, file); }
+            if (renderer && renderer->stats().gpu_ms > 0) std::printf("gpu %.2f ms in a picture before\n", renderer->stats().gpu_ms);
             if (!ok) { std::fprintf(stderr, "could not write %s: %s\n", file.c_str(), error.c_str()); ++failures; }
         }
         for (const auto& [first, prefix] : strips) if (step == first || step == first + 1) for (int i = 1; i <= 5; ++i) {

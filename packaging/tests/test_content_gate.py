@@ -49,6 +49,13 @@ class ContentGate(unittest.TestCase):
     def test_clean_tree_passes(self):
         self.assertEqual(self.problems(), [])
 
+    def test_every_program_of_both_images_is_expected_and_others_are_not(self):
+        for program in ("native", "launcher", "editor", "trace", "render"):
+            self.put(f"usr/bin/airxonix-{program}", ELF)
+        self.assertEqual(self.problems(), [])
+        self.put("usr/bin/airxonix-probe", ELF)
+        self.refused("usr/bin/airxonix-probe: not on the list")
+
     def test_original_under_an_expected_name(self):
         self.put("usr/lib/libsound.so.1", ORIGINAL)
         self.refused("libsound.so.1: is an original game file")

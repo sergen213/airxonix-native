@@ -1,0 +1,39 @@
+# steps of 7 ms; a lowered requirement ends the last level of the group
+# saved game: 0 7 4 1234
+clock 60000
+key 120 d 1
+key 124 d 0
+key 280 d 1
+key 284 d 0
+key 440 d 1
+key 444 d 0
+dt 600 7
+poke 1247 577e50 c8
+key 1247 26 1
+key 1307 26 0
+key 1307 27 1
+key 1437 27 0
+key 1457 28 1
+key 1497 28 0
+key 1497 25 1
+key 1587 25 0
+key 1607 25 1
+key 1627 25 0
+key 1627 26 1
+key 1757 26 0
+key 1777 28 1
+key 1797 28 0
+key 1797 27 1
+key 1927 27 0
+key 1927 28 1
+key 2177 28 0
+key 2197 27 1
+key 2377 27 0
+key 2377 28 1
+key 2507 28 0
+key 2527 28 1
+key 2777 28 0
+key 2777 25 1
+key 3027 25 0
+draw 2 0
+stop 4547

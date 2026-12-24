@@ -1,0 +1,31 @@
+# death by the own trail, pause, menu during play, saving
+# saved game: 0 1
+clock 60000
+key 120 d 1
+key 124 d 0
+key 280 d 1
+key 284 d 0
+key 440 d 1
+key 444 d 0
+key 1195 26 1
+key 1293 26 0
+key 1293 27 1
+key 1297 27 0
+key 1327 28 1
+key 1331 28 0
+key 1369 25 1
+key 1373 25 0
+key 2015 50 1
+key 2019 50 0
+key 2165 20 1
+key 2169 20 0
+key 2315 1b 1
+key 2319 1b 0
+key 2435 28 1
+key 2439 28 0
+key 2475 d 1
+key 2479 d 0
+key 2715 d 1
+key 2719 d 0
+draw 2 0
+stop 3515

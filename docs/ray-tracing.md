@@ -15,7 +15,7 @@ Both run the same shader source (`shaders/trace.glsl`). The GTX 1080 Ti has no r
 
 - Objects that keep their shape: one bottom-level structure per mesh content, built once, shared by all instances. A territory mesh gets a new one only when its content changes; test `OnlyChangedMeshesGetNewStructures` counts 0 builds for a still scene and 1 after one mesh changed.
 - Deforming objects: one structure per object from interpolated positions, refitted every frame, rebuilt every 48 frames.
-- The top level is rebuilt every frame: below 100 instances that costs less than keeping a refitted one good.
+- The top level is rebuilt every frame; it has fewer than 100 instances. Moving a rigid object changes only its transformation there.
 - Masks separate objects, spheres, ground and surroundings.
 
 ## Spheres and planes

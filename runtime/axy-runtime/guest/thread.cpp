@@ -1,4 +1,5 @@
 #include "core/log.h"
+#include "guest/immortal.h"
 #include "guest/internal.h"
 #include "guest/sync.h"
 #include <array>
@@ -27,7 +28,8 @@ thread_local Thread* t_thread = nullptr;
 thread_local uint32_t t_host_error = 0;
 std::atomic<uint32_t> g_next_id{0x100};
 std::mutex g_ldt_mutex;
-std::vector<int> g_ldt_free;
+Immortal<std::vector<int>> g_ldt_free_storage;
+auto& g_ldt_free = g_ldt_free_storage.value;
 int g_ldt_next = 0;
 addr g_peb = 0;
 bool g_trace = false;
@@ -59,7 +61,8 @@ addr make_long_trampoline(void (*fn)()) { // 64-bit: movabs r11, fn; jmp r11
 }
 
 std::mutex g_live_mutex;
-std::vector<Thread*> g_live;
+Immortal<std::vector<Thread*>> g_live_storage;
+auto& g_live = g_live_storage.value;
 
 bool attach(Thread* t) {
     t->teb = alloc_pages(0x10000);

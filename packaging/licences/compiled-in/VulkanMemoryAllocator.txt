@@ -1,5 +1,5 @@
 Vulkan Memory Allocator, https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
-Compiled into airxonix-native.
+Compiled into airxonix-native and airxonix-render.
 
 Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved.
 

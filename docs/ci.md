@@ -13,6 +13,9 @@ waits for approval of the `release` environment. **That environment must be crea
 settings first; without them GitHub does not ask.** It also needs release notes in `docs/release-notes/<tag>.md` without a
 `DRAFT` line. A person reads the draft and publishes it.
 
+The sanitizer job runs OpenGL on Mesa's software driver with `.github/lsan-drivers.supp`, which hides leak reports from Mesa's and LLVM's
+libraries. The file explains where they come from and what else it hides.
+
 Tests that need the game, a GPU or a display are skipped there. They are run on a developer's computer with
 `scripts/test.sh --game DIR`.
 
@@ -24,5 +27,6 @@ The same checks at home:
 scripts/build.sh -- -DAXY_WERROR=ON
 scripts/build.sh --clang -- -DAXY_WERROR=ON
 python3 packaging/check_repository.py
-shellcheck --severity=warning packaging/*.sh packaging/container/*.sh packaging/AppRun* scripts/*.sh
+shellcheck --severity=warning packaging/*.sh packaging/container/*.sh packaging/AppRun* scripts/*.sh scripts/tests/*.sh
+LSAN_OPTIONS="suppressions=$PWD/.github/lsan-drivers.supp:print_suppressions=0" LIBGL_ALWAYS_SOFTWARE=1 scripts/build.sh --preset linux-asan
 ```

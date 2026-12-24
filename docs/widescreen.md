@@ -10,6 +10,8 @@ game never see the width: the field, speeds and collisions are the same bytes.
 |---|---|
 | Digits and "Level:" of the counter panel | The engine lays them out in 40 columns, which grow with the width. Each quad gets its 4:3 width back and keeps its distance to its own corner. |
 | Heart and clock | The engine keeps them square by enlarging both directions. They shrink in both. |
+| Size of the counters | `graphics.counter_scale` (0.75 to 2) enlarges each one towards its own corner, in Classic too; it stops before the left and the right ones meet. |
+| Black plates behind the counters | Stay in Classic. In Enhanced `graphics.clean_counters` cuts digits, words and pictures out of the game's own page (brightness becomes opacity), at three times the size and on a soft dark outline (`src/presentation/counters.cpp`). Only what a frame shows is prepared, so the wider words of the translated builds work as well. If a page cannot be read, the plates stay. |
 | Text pages (choice of the game, saved games, scores, help) | One page of 4:3 in the middle; 3D objects beside the text are in the middle already. |
 | Pattern behind text pages | Fills the width and repeats more often. A single picture would lose its top and bottom instead of being stretched. |
 | Main menu, options | Buttons and title stay in the middle. The publisher's picture moves with the lower right corner. Floor and sky go on to both sides. |

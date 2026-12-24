@@ -7,6 +7,7 @@
 #include <ucontext.h>
 #include <vector>
 #include "core/log.h"
+#include "guest/immortal.h"
 #include "guest/internal.h"
 
 namespace axy::guest {
@@ -23,7 +24,7 @@ struct Snapshot {
 };
 namespace {
 struct Participant { std::function<std::any()> save; std::function<void(const std::any&)> restore; };
-std::vector<Participant>& participants() { static std::vector<Participant> p; return p; }
+std::vector<Participant>& participants() { static Immortal<std::vector<Participant>> p; return p.value; }
 
 std::atomic<bool> g_hold{false};
 std::atomic<int> g_parked{0};
@@ -88,7 +89,8 @@ __attribute__((noinline)) std::shared_ptr<Snapshot> take_snapshot(bool& resumed,
     Thread* t = current();
     if (!t || !t->is_main) { error = "not on the game's main thread"; return nullptr; }
     // The raw pointer lives on the copied stack; ownership does not, so that a resume cannot release it twice.
-    static std::shared_ptr<Snapshot> owner;
+    static Immortal<std::shared_ptr<Snapshot>> owner_storage;
+    auto& owner = owner_storage.value;
     owner = std::make_shared<Snapshot>();
     Snapshot* volatile s = owner.get();
     if (Hold h; !h.ok) { Hold::release(); owner.reset(); error = "the sound thread did not pause"; return nullptr; }

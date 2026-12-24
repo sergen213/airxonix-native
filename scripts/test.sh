@@ -30,8 +30,9 @@ deps=$PWD/build/deps
 [[ ! -x $deps/cmake/bin/cmake ]] || PATH=$deps/cmake/bin:$PATH
 build=${build:-build/$preset$clang}
 [[ -f $build/CTestTestfile.cmake ]] || { echo "test: $build has no tests; run scripts/build.sh first" >&2; exit 1; }
-unset AIRXONIX_GAME_DIR AXY_MEDIA_DIR DISPLAY WAYLAND_DISPLAY
-[[ -z $game ]] || export AIRXONIX_GAME_DIR=$game
+unset AIRXONIX_GAME_DIR DISPLAY WAYLAND_DISPLAY
+# With --game, AIRXONIX_GAMES_DIR (a folder with several editions) and AXY_MEDIA_DIR (your media) are used as well when set.
+if [[ -n $game ]]; then export AIRXONIX_GAME_DIR=$game; else unset AIRXONIX_GAMES_DIR AXY_MEDIA_DIR; fi
 export SDL_AUDIO_DRIVER=dummy SDL_VIDEO_DRIVER=offscreen QT_QPA_PLATFORM=offscreen
 ((slow)) || extra=(--label-exclude slow "${extra[@]}")
 ctest --test-dir "$build" --output-on-failure --parallel "$jobs" "${extra[@]}"

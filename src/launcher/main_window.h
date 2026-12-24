@@ -12,6 +12,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(Services);
+    ~MainWindow() override;
 
     Context& context() { return context_; }
     GameRunner& game() { return game_; }

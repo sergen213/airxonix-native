@@ -12,7 +12,7 @@ Evidence levels: see `simulation-analysis.md`.
 | 1, 2 | number of soft and hard balls |
 | 3, 4 | mine speed (cells per second) and number |
 | 5, 6 | chaser and digger speed, 0 = not present |
-| 7 | not read by the simulation |
+| 7 | not read by the simulation; holds a number between 0 and 127 without visible order |
 | 8 – 12 | obstacle shape: 0 none, 1 rectangle, 2 circle |
 | 13 – 17, 18 – 22 | obstacle centre x, z |
 | 23 – 27 | obstacle half size or radius |
@@ -178,4 +178,3 @@ runs instead and the score is returned.
 ## Open
 
 - The exact picture and length of the scripted sequences: see the documents on program flow.
-- Whether the level table of every mode uses digger and chaser was not looked up here.

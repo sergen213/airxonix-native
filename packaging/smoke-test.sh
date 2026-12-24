@@ -8,8 +8,8 @@
 # build-in-container.sh.
 #
 # Checks: content gate over the unpacked image, all libraries resolve, --version, --help, --runtime-info, the errors of an
-# import without usable media, the launcher or editor on Qt's offscreen platform, and the bundled innoextract. With
-# AIRXONIX_GAME_DIR=<your installed AirXonix> also 3000 steps of the game, and with AXY_MEDIA=<your installer, archive or disc
+# import without usable media, the launcher or editor on Qt's offscreen platform, the programs that the editor starts, and the
+# bundled innoextract. With AIRXONIX_GAME_DIR=<your installed AirXonix> also 3000 steps of the game, and with AXY_MEDIA=<your installer, archive or disc
 # image> an import, a repair and a full verification with the bundled tools; without them these are reported as SKIPPED.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -110,6 +110,13 @@ if [ -x "$app/usr/bin/airxonix-editor" ]; then
     echo "ok       --version from the image file"
     stays_up "$app/AppRun"
     echo "ok       the editor starts (offscreen)"
+    for helper in trace render native; do expect 0 "airxonix-$helper" "$app/usr/bin/airxonix-$helper" --help; done
+    expect 1 "airxonix-trace" "$app/usr/bin/airxonix-trace" --game "$work/no game" --save "$work/trace"
+    # The graphics page talks to this program line by line. No graphics card is needed to refuse a file that is not there.
+    echo "{\"id\":7,\"frame\":\"$work/none.frame\",\"height\":240,\"picture\":\"$work/none\"}" >"$work/request"
+    "$app/usr/bin/airxonix-render" <"$work/request" >"$work/output" 2>&1 || fail "airxonix-render left with an error"
+    grep -q "\"id\":7" "$work/output" && grep -q "\"ok\":false" "$work/output" || fail "airxonix-render did not answer"
+    echo "ok       the programs that the editor starts answer"
 fi
 if [ -n "$game" ]; then
     expect 0 "" "$app/usr/bin/airxonix-native" --game-dir "$game" --save-dir "$work/save" --headless --steps 3000

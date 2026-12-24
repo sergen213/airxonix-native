@@ -20,7 +20,7 @@ int main(void) {
     wl_registry_add_listener(wl_display_get_registry(display), &listener, NULL);
     wl_display_roundtrip(display);
     if (!input) { fprintf(stderr, "the compositor offers no fake input\n"); return 1; }
-    org_kde_kwin_fake_input_authenticate(input, "pizza2-native tests", "automated tests");
+    org_kde_kwin_fake_input_authenticate(input, "airxonix-native tests", "automated tests");
     char line[256], op[16], word[16];
     while (fgets(line, sizeof line, stdin)) {
         double a = 0, b = 0;

@@ -1,4 +1,5 @@
 #include "core/log.h"
+#include "guest/immortal.h"
 #include "guest/internal.h"
 #include <algorithm>
 #include <cctype>
@@ -11,8 +12,10 @@
 namespace axy::guest {
 namespace {
 struct ExportKey { std::string dll, name; auto operator<=>(const ExportKey&) const = default; };
-std::map<ExportKey, addr> g_exports;
-std::deque<Module> g_modules; // stable addresses; the main module is first
+Immortal<std::map<ExportKey, addr>> g_exports_storage;
+auto& g_exports = g_exports_storage.value;
+Immortal<std::deque<Module>> g_modules_storage;
+auto& g_modules = g_modules_storage.value; // stable addresses; the main module is first
 
 std::string norm(std::string_view dll) {
     std::string s(dll);
@@ -146,7 +149,8 @@ std::optional<Module> load_module(const std::filesystem::path& path, bool is_dll
                 if (!target && native) target = module_export(*native, by_ordinal ? "" : name, *names & 0xffff);
                 if (!target) {
                     // Unknown imports only matter if they are called.
-                    static std::deque<std::string> names_kept;
+                    static Immortal<std::deque<std::string>> names_storage; // the thunks point into it
+                    auto& names_kept = names_storage.value;
                     log::debug(log::Cat::Compat, "{} imports unimplemented {}!{}", m.name, dll, name);
                     target = make_thunk(names_kept.emplace_back(dll + "!" + name).c_str(), &missing_import, 0);
                 }

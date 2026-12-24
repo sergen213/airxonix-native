@@ -1,0 +1,10 @@
+# from the start of the program through the menus into level 1, all pictures drawn
+clock 60000
+dt 0 8
+shot 100 menu
+key 120 d 1
+key 124 d 0
+key 280 d 1
+key 284 d 0
+shot 1200 level
+stop 1400

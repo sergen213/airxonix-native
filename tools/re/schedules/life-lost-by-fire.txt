@@ -1,0 +1,53 @@
+# two captures, a trail set on fire, a lost life, three more captures
+# saved game: 0 1
+clock 60000
+key 120 d 1
+key 124 d 0
+key 280 d 1
+key 284 d 0
+key 440 d 1
+key 444 d 0
+key 1168 26 1
+key 1188 26 0
+key 1188 25 1
+key 1278 25 0
+key 1278 26 1
+key 1528 26 0
+key 1528 27 1
+key 1568 27 0
+key 1588 28 1
+key 1648 28 0
+key 1648 25 1
+key 1778 25 0
+key 1818 28 1
+key 1858 28 0
+key 1858 27 1
+key 1988 27 0
+key 1988 28 1
+key 2078 28 0
+key 2618 26 1
+key 2678 26 0
+key 2678 25 1
+key 2768 25 0
+key 2768 26 1
+key 2828 26 0
+key 2848 27 1
+key 3098 27 0
+key 3098 28 1
+key 3118 28 0
+key 3678 25 1
+key 3928 25 0
+shot 1500 s1-play
+shot 2020 s1-trail
+shot 2200 s1-lost
+shot 3900 s1-later
+draw 2 0
+draw 1497 1
+draw 1503 0
+draw 2017 1
+draw 2023 0
+draw 2197 1
+draw 2203 0
+draw 3897 1
+draw 3903 0
+stop 4048

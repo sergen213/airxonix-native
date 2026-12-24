@@ -1,5 +1,5 @@
 OpenGL, EGL and Vulkan API headers, https://github.com/KhronosGroup
-Their constants and declarations are compiled into airxonix-native.
+Their constants and declarations are compiled into airxonix-native and airxonix-render.
 
 GL/glcorearb.h            Copyright 2013-2026 The Khronos Group Inc.   MIT licence, below
 EGL/egl.h, EGL/eglext.h   Copyright 2013-2020 The Khronos Group Inc.   Apache License 2.0, see Apache-2.0.txt

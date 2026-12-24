@@ -5,6 +5,9 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$root/.local"
 stop="$root/.local/gpu.stop"
+# A command that already has its turn may call this script again.
+[ -z "${AIRXONIX_GPU_TURN:-}" ] || exec "$@"
+export AIRXONIX_GPU_TURN=1
 exec 9>"$root/.local/gpu.lock"
 flock 9
 if [ -e "$stop" ]; then echo "GPU work is stopped: $(cat "$stop")" >&2; exit 75; fi

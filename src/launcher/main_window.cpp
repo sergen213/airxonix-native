@@ -109,6 +109,12 @@ MainWindow::MainWindow(Services services) : context_(std::move(services)), game_
     else leave_wizard();
 }
 
+// The pages, the wizard and open dialogs use the context until their last focus and hide events. Left to ~QWidget they
+// would get those after the members of this class are gone.
+MainWindow::~MainWindow() {
+    for (const QPointer<QWidget> child : findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) delete child;
+}
+
 void MainWindow::apply_look() {
     language_ = context_.settings.get().launcher_language;
     theme_ = context_.settings.get().launcher_theme;

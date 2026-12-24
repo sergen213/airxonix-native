@@ -118,10 +118,7 @@ public:
     void present(std::shared_ptr<gfx::Frame>) override {
         ++step_;
         if (step_ == 1) {
-            proton::SoundMap map;
-            if (!fill_sound_map(map)) { fail("the sound code of this build is not where it is expected"); return; }
-            if (!audio::scene_connected()) proton::install_sound(map);
-            r_.connected = audio::scene_connected();
+            r_.connected = audio::scene_connected();             // start_game() has done it
             proton::set_sound_output(output_);
         }
         if (job_ == Job::Compare) std::this_thread::sleep_for(std::chrono::milliseconds(8));

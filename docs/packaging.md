@@ -24,7 +24,7 @@ uncommitted changes. `--help` lists the options of each script.
 | Image | Programs |
 |---|---|
 | `AirXonix-Native-<version>-x86_64.AppImage` | `airxonix-launcher`, `airxonix-native`, `innoextract` |
-| `AirXonix-Editor-<version>-x86_64.AppImage` | `airxonix-editor`, and `airxonix-trace` and `airxonix-native`, which it starts to record animations and to try a level |
+| `AirXonix-Editor-<version>-x86_64.AppImage` | `airxonix-editor`, and the programs it starts: `airxonix-trace` runs the game for its pages, `airxonix-render` draws with the graphics card, `airxonix-native` plays a level |
 
 Both also hold a menu entry, AppStream data, the icon, SDL3, libarchive, OpenSSL's libcrypto, Qt 6 with the Wayland, xcb and
 offscreen platforms, what these need, and all licence texts. innoextract is upstream's 1.9 binary with boost, lzma, bzip2 and
@@ -74,7 +74,7 @@ they would not be recognised. Refresh the hashes with
 
 `smoke-test.sh IMAGE` runs the content gate over the unpacked image, then checks that all libraries resolve, `--version`,
 `--help`, `--runtime-info`, the errors for missing media, unsuitable media and AxySnake, innoextract, and that the launcher or
-editor starts on Qt's offscreen platform. With `AIRXONIX_GAME_DIR` it also runs 3000 steps of your own game without a window, and with
+editor starts on Qt's offscreen platform. In the editor image it also asks `airxonix-trace`, `airxonix-render` and `airxonix-native` for an answer. With `AIRXONIX_GAME_DIR` it also runs 3000 steps of your own game without a window, and with
 `AXY_MEDIA` it imports your own medium with the bundled tools, repairs a deleted file and verifies the result. Without them these two
 are reported as SKIPPED. `--engine podman|docker|bwrap` runs all of it in a clean Ubuntu 24.04 with only the libraries a desktop
 provides. The first start with the import wizard has to be tried by hand.

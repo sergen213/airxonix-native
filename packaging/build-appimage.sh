@@ -84,7 +84,7 @@ if [[ -z $bin_dir ]]; then
     for product in "${products[@]}"; do
         case $product in
             native) targets+=(airxonix-native airxonix-launcher) ;;
-            editor) targets+=(airxonix-editor airxonix-trace airxonix-native) ;;
+            editor) targets+=(airxonix-editor airxonix-trace airxonix-render airxonix-native) ;;
         esac
     done
     cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DAXY_BUILD_TESTS=OFF "${cmake_args[@]}"
@@ -101,8 +101,8 @@ package() { # native|editor
     case $product in
         native) programs=(airxonix-native airxonix-launcher) desktop=airxonix-native apprun=AppRun
             app_id=io.github.sergen213.AirXonixNative title=AirXonix-Native ;;
-        # The editor starts the other two to record animations and to try a level.
-        editor) programs=(airxonix-editor airxonix-trace airxonix-native) desktop=airxonix-editor apprun=AppRun-editor
+        # The editor looks beside itself for the others: they run the game for its pages, draw with the graphics card and try a level.
+        editor) programs=(airxonix-editor airxonix-trace airxonix-render airxonix-native) desktop=airxonix-editor apprun=AppRun-editor
             app_id=io.github.sergen213.AirXonixEditor title=AirXonix-Editor ;;
     esac
     local appdir=$build/AppDir-$product name=$title-$version-x86_64.AppImage program file

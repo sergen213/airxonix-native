@@ -6,12 +6,15 @@ used in `src/game/field_state.h`.
 Evidence levels used in this and the five documents below:
 
 - **code**: read in the instructions (default when nothing is said);
-- **measured**: the original function was run natively in a small 32-bit harness, with sound, drawing and the scripted sequences
-  replaced by empty functions and a step length chosen by the test;
+- **measured**: the original function was run natively and gave this value. The measurements are now tests that call the program's own
+  functions in every build (`tests/original/test_rules.cpp`);
 - **inferred**: follows from the code, but was not run;
 - **unverified**: open.
 
-Nothing here was compared with a run on Windows.
+**Compared with the original under Wine:** 37 000 steps with a controlled clock and 4 000 with a real one are equal bit for bit, with captures,
+fire, deaths by fire, own trail, mine or chaser and time, hard balls, digger, all six bonuses, the end of a level and of a group (`reference-baseline.md`).
+That proves that the native runtime runs the program as Wine does. It does not prove each sentence here; those rest on the levels above.
+A real Windows computer was not used.
 
 | Document | Subject |
 |---|---|

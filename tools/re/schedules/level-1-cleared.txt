@@ -1,0 +1,116 @@
+# a complete level 1, fourteen captures, and the start of level 2
+# saved game: 0 1
+clock 60000
+key 120 d 1
+key 124 d 0
+key 280 d 1
+key 284 d 0
+key 440 d 1
+key 444 d 0
+key 1168 27 1
+key 1298 27 0
+key 1298 26 1
+key 1388 26 0
+key 1388 25 1
+key 1568 25 0
+key 1568 28 1
+key 1628 28 0
+key 1648 26 1
+key 1668 26 0
+key 1668 25 1
+key 1708 25 0
+key 1708 26 1
+key 1838 26 0
+key 1838 25 1
+key 1898 25 0
+key 1918 27 1
+key 1978 27 0
+key 1978 28 1
+key 2158 28 0
+key 2158 25 1
+key 2178 25 0
+key 2178 26 1
+key 2428 26 0
+key 2448 25 1
+key 2488 25 0
+key 2488 28 1
+key 2528 28 0
+key 2528 25 1
+key 2778 25 0
+key 2798 27 1
+key 2928 27 0
+key 2928 28 1
+key 2948 28 0
+key 2948 27 1
+key 3078 27 0
+key 3098 25 1
+key 3158 25 0
+key 3158 28 1
+key 3198 28 0
+key 3198 27 1
+key 3258 27 0
+key 3278 25 1
+key 3368 25 0
+key 3368 26 1
+key 3548 26 0
+key 3568 28 1
+key 3698 28 0
+key 3698 25 1
+key 3828 25 0
+key 3848 27 1
+key 3978 27 0
+key 3978 28 1
+key 4228 28 0
+key 4248 26 1
+key 4428 26 0
+key 4428 27 1
+key 4678 27 0
+key 4698 27 1
+key 4738 27 0
+key 4738 28 1
+key 4758 28 0
+key 4758 27 1
+key 5008 27 0
+key 5028 28 1
+key 5118 28 0
+key 5118 25 1
+key 5368 25 0
+key 5368 28 1
+key 5498 28 0
+key 5518 25 1
+key 5538 25 0
+key 5538 26 1
+key 5628 26 0
+key 5628 27 1
+key 5878 27 0
+key 5898 26 1
+key 5938 26 0
+key 5938 25 1
+key 6028 25 0
+key 6028 26 1
+key 6088 26 0
+key 6108 28 1
+key 6198 28 0
+key 6218 25 1
+key 6238 25 0
+key 6238 26 1
+key 6488 26 0
+key 6488 27 1
+key 6618 27 0
+key 6638 25 1
+key 6818 25 0
+key 6818 28 1
+key 7068 28 0
+key 7068 25 1
+key 7088 25 0
+shot 400 title-back
+shot 7200 clear
+shot 7650 title2
+draw 2 0
+draw 397 1
+draw 403 0
+draw 7197 1
+draw 7203 0
+draw 7647 1
+draw 7653 0
+stop 7808

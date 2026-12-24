@@ -1,0 +1,11 @@
+# Leak reports of Mesa's OpenGL driver, for the sanitizer job in workflows/ci.yml. Only the driver's own libraries belong here.
+#
+# The renderer keeps its EGL display for the life of the process (opengl/context.cpp), because EGL counts no users and another
+# part of the program may use the same display. Mesa then forgets the display at exit without freeing what hangs on it: the
+# screen, compiled shaders and LLVM's data. Checked on 24 December 2026 with Mesa 26.3.3 and llvmpipe: with eglTerminate() at
+# exit the same tests report no leak at all.
+#
+# These lines also hide a texture or buffer that we forget to delete, because the driver allocates it.
+leak:libEGL_mesa.so
+leak:libgallium
+leak:libLLVM

@@ -19,7 +19,6 @@ constexpr float kChaserLow = 0.026f, kChaserSinkRate = 0.00004f;
 constexpr float kDiggerShortestRun = 12.8f;                    // cells the digger goes before it may choose a new direction
 constexpr float kDiggerLow = 3.2f, kDiggerHigh = 60.8f;        // it turns there
 constexpr float kGroundSpeedUp = 0.0013f;                      // cells per ms of speed per ms of step, for each cell on filled ground
-constexpr int kRestartsOfAGame = 5;
 
 enum Direction : int { West, North, East, South, Stay }; // in the order of the key codes: left, up, right, down
 constexpr Cell kStep[] = {{-1, 0}, {0, 1}, {1, 0}, {0, -1}, {0, 0}};

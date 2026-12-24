@@ -16,7 +16,7 @@
  *   poke <step> <address hex> <value hex>   writes 32 bits, for example to bring the end of the time closer
  *   draw <step> <1|0>             0: Direct3D's draw calls and vertex buffer locks do nothing, which is ten times faster and leaves
  *                                 the program itself alone;
- *                                 switch on two steps before a picture, off two steps after it
+ *                                 switch on at least one step before a picture
  *   shot <step> <name>            picture of the window: <prefix><name>.bmp
  *   dump <step> <name>           all writable data of the program: <prefix><name>.data
  *   stop <step>
@@ -40,6 +40,7 @@ static DWORD g_pid;
 static FILE *g_log, *g_text;
 static const char* g_prefix;
 static uint8_t* g_data;
+static const char* g_shot;            /* picture to take before the program goes on */
 
 static int peek(uint32_t at, void* to, uint32_t n) { SIZE_T got = 0; return ReadProcessMemory(g_process, (void*)(uintptr_t)at, to, n, &got) && got == n; }
 static uint32_t word(uint32_t at) { uint32_t v = 0; peek(at, &v, 4); return v; }
@@ -66,7 +67,7 @@ static int read_schedule(const char* path) {
         if (!strcmp(what, "dt") && sscanf(line, "%*s %u %u", &e.step, &e.a) == 2) e.what = DT;
         else if (!strcmp(what, "key") && sscanf(line, "%*s %u %x %u", &e.step, &e.a, &e.b) == 3) e.what = KEY;
         else if (!strcmp(what, "poke") && sscanf(line, "%*s %u %x %x", &e.step, &e.a, &e.b) == 3) e.what = POKE;
-        else if (!strcmp(what, "shot") && sscanf(line, "%*s %u %63s", &e.step, e.name) == 2) { e.what = SHOT; ++e.step; }   /* the window shows each picture one flip late */
+        else if (!strcmp(what, "shot") && sscanf(line, "%*s %u %63s", &e.step, e.name) == 2) e.what = SHOT;
         else if (!strcmp(what, "draw") && sscanf(line, "%*s %u %u", &e.step, &e.a) == 2) e.what = DRAW;
         else if (!strcmp(what, "dump") && sscanf(line, "%*s %u %63s", &e.step, e.name) == 2) e.what = DUMP;
         else if (!strcmp(what, "stop") && sscanf(line, "%*s %u", &e.step) == 1) e.what = STOP;
@@ -130,7 +131,6 @@ static void picture(const char* name) {
     const HWND w = (HWND)(uintptr_t)word(WINDOW);
     RECT r;
     GetClientRect(w, &r);
-    Sleep(150);                                           /* let the window system show the picture */
     const HDC from = GetDC(0), to = CreateCompatibleDC(from);
     POINT corner = {0, 0};
     ClientToScreen(w, &corner);
@@ -146,7 +146,7 @@ static void picture(const char* name) {
     FILE* f = fopen(path, "wb");
     if (f) { fwrite(&h, sizeof h, 1, f); fwrite(&info.bmiHeader, sizeof info.bmiHeader, 1, f); fwrite(pixels, bytes, 1, f); fclose(f); }
     DeleteDC(to); DeleteObject(b); ReleaseDC(0, from);
-    say("picture %s, %ld x %ld, of step %u", name, r.right, r.bottom, g_step - 1);
+    say("picture %s, %ld x %ld, of step %u", name, r.right, r.bottom, g_step);
 }
 
 static void after_picture(uint32_t return_address) {
@@ -165,7 +165,7 @@ static void after_picture(uint32_t return_address) {
         const struct Entry* e = &g_entries[g_next];
         if (e->what == DT) g_dt = e->a;
         if (e->what == POKE) poke(e->a, &e->b, 4);
-        if (e->what == SHOT) picture(e->name);
+        if (e->what == SHOT) g_shot = e->name;
         if (e->what == DRAW) draw(e->a != 0);
         if (e->what == DUMP) {
             char path[600];
@@ -261,6 +261,13 @@ int main(int argc, char** argv) {
                 after_picture(back);
             }
         }
+        if (g_shot) SuspendThread(g_main);
         ContinueDebugEvent(e.dwProcessId, e.dwThreadId, answer);
+        if (g_shot) {                                      /* Direct3D presents from a thread of its own, which stood still until now */
+            Sleep(300);
+            picture(g_shot);
+            g_shot = 0;
+            ResumeThread(g_main);
+        }
     }
 }

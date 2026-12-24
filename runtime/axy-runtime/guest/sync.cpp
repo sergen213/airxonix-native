@@ -1,12 +1,14 @@
 #include "guest/sync.h"
 #include "guest/guest.h"
+#include "guest/immortal.h"
 #include <condition_variable>
 #include <utility>
 
 namespace axy::guest {
 namespace {
 std::mutex g_wait_mutex;
-std::condition_variable g_wait_cv;
+Immortal<std::condition_variable> g_wait_cv_storage;
+auto& g_wait_cv = g_wait_cv_storage.value; // its destructor would wait for threads that still wait
 } // namespace
 
 void EventObject::set() { { std::lock_guard l(g_wait_mutex); set_ = true; } g_wait_cv.notify_all(); }
@@ -48,7 +50,7 @@ Object* HandleTable::get(uint32_t h) {
     slots_[i]->retain();
     return slots_[i];
 }
-HandleTable& handles() { static HandleTable t; return t; }
+HandleTable& handles() { static Immortal<HandleTable> t; return t.value; }
 
 uint32_t wait_objects(std::span<const uint32_t> hs, bool all, uint32_t timeout_ms) {
     std::vector<std::unique_ptr<Object, void (*)(Object*)>> objects;

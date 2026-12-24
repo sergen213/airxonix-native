@@ -478,6 +478,22 @@ TEST_P(Rules, AFinishedLevelPaysTimeAndSurplus) {
         p.other_loop = [](uint32_t loop) { equal("level cleared", loop, kLevelClearReturn); equal("score", number(kScore), expected); Player::finish(); };
     });
 }
+TEST_P(Rules, ADeathInTheWinningStepCostsTheLifeFirst) {
+    run([](Player& p) {
+        p.level.soft_ball_count = 1;
+        p.in_play = [](int step) {
+            put_ball(0, 10.5f, 40.5f, 0, 0.0001f);
+            if (step == 0) number(kRequiredCells) = 1500;
+            if (step == 5) Player::press(kVkUp, true);
+            if (number(kPercent) >= 100) number(kPlayerDied) = 1;
+        };
+        p.other_loop = [](uint32_t loop) {
+            static bool dying = false;
+            if (loop == kLifeLostReturn) dying = true;
+            else { equal("level cleared after the sequence", loop, kLevelClearReturn); equal("a life was lost before", dying, 1); equal("lives", number(kLives), 2); Player::finish(); }
+        };
+    });
+}
 TEST_P(Rules, ABonusUnderThePlayerIsCollected) {
     run([](Player& p) {
         p.level.soft_ball_count = 1;

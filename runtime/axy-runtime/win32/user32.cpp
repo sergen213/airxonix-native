@@ -109,7 +109,18 @@ uint32_t WaitMessage() {
     while (!q.fresh && q.sent.empty() && !q.quit && !has_exited()) g_cv.wait_for(k, std::chrono::milliseconds(100));
     return 1;
 }
-uint32_t TranslateMessage(const Msg* m) { return m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN; } // characters come from post_text
+// Printable characters come from post_text; here are the control characters that keys stand for, next in the queue as on Windows.
+uint32_t TranslateMessage(const Msg* m) {
+    if (m->message == WM_KEYDOWN && (m->wparam == 8 || m->wparam == 9 || m->wparam == 13 || m->wparam == 27)) {
+        Msg character = *m;
+        character.message = WM_CHAR;
+        std::lock_guard k(g_mutex);
+        Queue& q = g_queues[g_window.thread];
+        q.posted.push_front(character);
+        q.fresh = true;
+    }
+    return m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN;
+}
 uint32_t DispatchMessageA(const Msg* m) {
     const uint32_t r = m->hwnd ? call_proc(m->hwnd, m->message, m->wparam, m->lparam) : 0;
     return r;
@@ -351,8 +362,6 @@ void post_key(uint32_t vk, uint32_t scan, bool extended, bool down, bool repeat)
     const bool sys = alt || vk == 0x12;
     const uint32_t l = 1 | (scan & 0xff) << 16 | uint32_t(extended) << 24 | uint32_t(alt) << 29 | uint32_t(repeat || !down) << 30 | uint32_t(!down) << 31;
     post({g_hwnd, (sys ? WM_SYSKEYDOWN : WM_KEYDOWN) + (down ? 0u : 1u), vk, l, now_ms(), g_mouse_x, g_mouse_y});
-    // Control characters are not text input, but TranslateMessage would have produced them.
-    if (down && !sys && (vk == 8 || vk == 9 || vk == 13 || vk == 27)) post({g_hwnd, WM_CHAR, vk, l, now_ms(), g_mouse_x, g_mouse_y});
 }
 void post_text(std::string_view utf8) {
     for (const char c : to_cp1252(utf8)) if (uint8_t(c) >= 32) post({g_hwnd, WM_CHAR, uint8_t(c), 1, now_ms(), g_mouse_x, g_mouse_y});

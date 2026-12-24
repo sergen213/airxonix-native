@@ -111,7 +111,7 @@ struct FakeInstaller {
             if (i.managed) fs::remove_all(i.game_dir);
             return {installer::Error::None, {}, i};
         };
-        a.with_saves = [this](const fs::path& source, const std::string&, const std::function<void(const fs::path&)>& use, const std::atomic<bool>&) -> installer::Result {
+        a.with_saves = [](const fs::path& source, const std::string&, const std::function<void(const fs::path&)>& use, const std::atomic<bool>&) -> installer::Result {
             const TempDir saves;
             put(saves.path / "gameinf.bin", game_info(7));
             put(saves.path / "hscore.bin", high_scores({{"ADA", 500}}));

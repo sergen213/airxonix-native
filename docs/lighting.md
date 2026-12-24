@@ -29,4 +29,9 @@ and device follow it, balls, mines and the trail stay visible as in the original
 
 ## Mirrors and spheres
 
-The scene names two horizontal planes (floor and tops) and one sphere per ball for reflections and exact shadows.
+The scene names three horizontal planes (floor, tops, and the plane below the field) and one sphere per ball for reflections and exact shadows.
+
+## Between two steps
+
+`src/presentation/motion.cpp` gives the places. Balls and mines go through the point where they turned around, the device through the
+middle of the cell in which it turned; its rotor and lamps keep their place around it. Nothing glides across a cut or to a new start.

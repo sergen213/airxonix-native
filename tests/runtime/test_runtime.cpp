@@ -2,7 +2,9 @@
 #include "guest/guest.h"
 #include "guest/internal.h"
 #include "guest/sync.h"
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <thread>
 #include <vector>
@@ -41,6 +43,21 @@ uint32_t host_long_double(uint32_t n) { volatile long double one = 1; g_host_thi
 TEST(Runtime, ThreadParameterAndTeb) {
     // mov eax,[esp+4]; add eax,1; mov ecx,fs:[18h]; cmp ecx,fs:[18h]; ret 4
     EXPECT_EQ(run({0x8b, 0x44, 0x24, 0x04, 0x83, 0xc0, 0x01, 0x64, 0x8b, 0x0d, 0x18, 0, 0, 0, 0xc2, 4, 0}, 41), 42u);
+}
+// exit() destroys statics while detached guest threads still end, wait or start. A function in .fini_array runs after those
+// destructors, so sleeping there keeps the process in the state that a thread otherwise meets only now and then.
+std::atomic<bool> g_linger{false};
+__attribute__((destructor)) void linger_after_static_destructors() { if (g_linger) std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
+TEST(RuntimeDeathTest, GuestThreadsMayOutliveMain) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        init_memory();
+        g_linger = true;
+        std::atomic<int> rounds{0};
+        std::thread([&rounds] { for (;; ++rounds) run({0xc2, 4, 0}); }).detach(); // ret 4
+        while (rounds < 20) std::this_thread::yield();
+        std::exit(0);
+    }, testing::ExitedWithCode(0), "");
 }
 TEST(Runtime, X87StartsWith53BitPrecision) {
     // sub esp,4; fnstcw [esp]; movzx eax,word [esp]; add esp,4; ret 4

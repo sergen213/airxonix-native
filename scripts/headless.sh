@@ -54,7 +54,7 @@ if [ -n "${AXY_HEADLESS_ID:-}" ]; then
 fi
 if ! command -v kwin_wayland >/dev/null || ! command -v dbus-run-session >/dev/null; then
     echo "headless: kwin_wayland or dbus-run-session is missing, using SDL's offscreen driver" >&2
-    exec env -u DISPLAY -u WAYLAND_DISPLAY AXY_HEADLESS_ID=offscreen SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy "$@"
+    exec env -u DISPLAY -u WAYLAND_DISPLAY AXY_HEADLESS_ID=offscreen SDL_VIDEO_DRIVER=offscreen SDL_VIDEODRIVER=offscreen SDL_AUDIO_DRIVER=dummy SDL_AUDIODRIVER=dummy "$@"
 fi
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/axy-headless.XXXXXX") || die "no temporary directory"
@@ -116,7 +116,9 @@ if [ ! -f "$dir/env" ]; then
     die "the private KWin did not start"
 fi
 . "$dir/env"
-export WAYLAND_DISPLAY=axy-headless SDL_VIDEODRIVER=$driver SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-dummy}
+# SDL prefers the names with the second underscore; a caller may have set them for tests without a window.
+export WAYLAND_DISPLAY=axy-headless SDL_VIDEO_DRIVER=$driver SDL_VIDEODRIVER=$driver
+export SDL_AUDIO_DRIVER=${SDL_AUDIO_DRIVER:-${SDL_AUDIODRIVER:-dummy}}
 export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-wayland} XDG_SESSION_TYPE=wayland
 [ "$driver" = x11 ] && XDG_SESSION_TYPE=x11
 

@@ -12,7 +12,7 @@ same run gives the same picture.
 | Bounce | speed changed sign | a few sparks away from the wall |
 | Broken cell (hard ball, digger) | cell no longer filled | a puff of dust, at most three per step; the original's crumbs become solid pieces |
 | Pick-up | bonus gone near the device | sparks and a ring in its colour |
-| Mine lands | height reaches 0 | dust and a ring |
+| Mine lands | height reaches 0 | dust, chips of the ground and a ring |
 | Trail touched | flag in the state | sparks |
 | Life lost, not by time | flag in the state | flash and a ring, beside the original's shock wave |
 

@@ -25,7 +25,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 HASHES = HERE / "original-files.sha256"
 APP_ID = r"io\.github\.sergen213\.AirXonix(Native|Editor)"
-OWN = r"airxonix-(native|launcher|editor|trace)"
+OWN = r"airxonix-(native|launcher|editor|trace|render)"
 MAX_FILE = 48 << 20
 MAX_TOTAL = 320 << 20
 

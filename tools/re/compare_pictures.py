@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares pictures of the original (reference_log.c, .bmp) with native ones of the same step (airxonix-reference-replay --pictures, .ppm).
 
-compare_pictures.py <folder with bmp> <folder with ppm> [--sheet <folder>]
+compare_pictures.py <folder with bmp> [folder with ppm] [--sheet <folder>]      one folder: both lie side by side, as reference-suite.sh leaves them
 
 For each picture found in both: mean difference of the colour channels (0-255), share of pixels off by more than 32, mean colour
 difference (native minus original), and the shift of the native picture, in steps of a quarter pixel, at which the difference is
@@ -33,12 +33,12 @@ def difference(a, b):
 def main():
     args = [a for a in sys.argv[1:] if a != "--sheet"]
     sheet = Path(args.pop()) if "--sheet" in sys.argv else None
-    if len(args) != 2:
+    if len(args) not in (1, 2):
         sys.exit(__doc__)
     print(f"{'picture':16} {'mean':>6} {'>32':>7} {'native - original':>22}   best shift {'mean':>6} {'>32':>7}")
     steps = [i / 4 for i in range(-4, 5)]
     for original in sorted(Path(args[0]).rglob("*.bmp")):
-        native = Path(args[1]) / (original.stem + ".ppm")
+        native = original.with_suffix(".ppm") if len(args) == 1 else Path(args[1]) / (original.stem + ".ppm")
         if not native.exists():
             continue
         a, b = load(original), load(native)

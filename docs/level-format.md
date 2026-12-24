@@ -95,7 +95,7 @@ The program checks **nothing**. A level editor must:
 | room for every ball: a cell from 4 to 59 in x and z, no filled cell of rows and columns 1 to 62 nearer than 4 cells, other balls at least 5 cells away | the search for a place never ends and the program hangs |
 | at least one ball | not tried; the enclosed area is defined by the balls and the digger |
 
-The search for places is random. The tightest original level has 2 063 cells where a first ball fits, so stay far from the minimum.
+The consequences in this table were read in the code, not tried. The search for places is random. The tightest original level has 2 063 cells where a first ball fits, so stay far from the minimum.
 The capacities 16 and 8 follow from the distance to the next variable; no original level has more than 8 balls or 6 mines.
 
 Recommended for an editor: ball and mine speeds up to 18, chaser up to 14, digger up to 15 as in the original. Higher values are read,

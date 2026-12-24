@@ -1,0 +1,17 @@
+# the time runs out twice, a mine in between, game over
+# saved game: 0 1
+clock 60000
+key 120 d 1
+key 124 d 0
+key 280 d 1
+key 284 d 0
+key 440 d 1
+key 444 d 0
+poke 1268 577e64 2ee0
+poke 3288 577e64 190
+poke 3288 577e60 1
+shot 4300 s4-over
+draw 2 0
+draw 4297 1
+draw 4303 0
+stop 4588

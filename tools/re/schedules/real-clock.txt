@@ -1,0 +1,62 @@
+# the clock of the computer instead of a controlled one
+# saved game: 0 4 5
+draw 2 0
+key 400 d 1
+key 404 d 0
+key 800 d 1
+key 804 d 0
+key 1200 d 1
+key 1204 d 0
+key 2300 26 1
+key 2420 26 0
+key 2422 27 1
+draw 2600 1
+key 2622 27 0
+key 2632 26 1
+key 2662 26 0
+key 2664 26 1
+draw 2700 0
+key 2864 26 0
+key 2904 28 1
+key 2934 28 0
+key 2936 27 1
+key 3056 27 0
+key 3066 26 1
+key 3096 26 0
+key 3106 26 1
+key 3136 26 0
+key 3176 28 1
+draw 3200 1
+draw 3260 0
+key 3296 28 0
+key 3298 26 1
+key 3418 26 0
+key 3428 27 1
+key 3548 27 0
+key 3550 27 1
+key 3670 27 0
+key 3710 25 1
+key 3770 25 0
+key 3772 26 1
+key 3972 26 0
+key 3982 26 1
+draw 4000 1
+draw 4100 0
+key 4102 26 0
+key 4104 28 1
+key 4224 28 0
+key 4264 26 1
+key 4464 26 0
+key 4474 27 1
+key 4594 27 0
+key 4604 25 1
+key 4664 25 0
+key 4666 28 1
+key 4786 28 0
+key 4788 26 1
+key 4818 26 0
+key 4828 27 1
+key 4948 27 0
+key 4988 27 1
+key 5188 27 0
+stop 5400

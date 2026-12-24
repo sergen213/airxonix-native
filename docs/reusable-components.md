@@ -34,13 +34,13 @@ repository yet.
 | 10 | Workflow checks | iron-john-hawk-native `a907edf` and `68dffb7`, `.github/workflows/{ci,appimage,release}.yml` | GPL-3.0 | GitHub Actions | These workflows pass on GitHub ([run](https://github.com/sergen213/iron-john-hawk-native/actions/runs/51540454982)); those we inherited failed there. Adds actionlint and one `SHA256SUMS` that the release compares strictly | Names. Keep our `UBSAN_OPTIONS`, which the source lacks. See "Inherited failures" |
 | 11 | Update from the launcher | golazo99 `78052d0f60`, `launcher/src/updates.cpp` | GPL-3.0 | Qt Network, not bundled now | There is no update at all now. It finds the newest version without GitHub's limited API, checks SHA-256 and replaces the AppImage in one step | Only if the owner wants it; adds a library to the package |
 
-**Inherited failures.** The first runs of axysnake-native `5aeaf5a` on GitHub show what this repository probably inherits:
+**Inherited failures.** The first runs of axysnake-native `5aeaf5a` on GitHub show what this repository inherited, and what became of it:
 
 | Run | Failure |
 |---|---|
-| [CI](https://github.com/sergen213/axysnake-native/actions/runs/51537836932), Clang | `Runtime.ThreadParameterAndTeb` crashed. It passed in the sanitizer build. Cause unknown |
-| same, sanitizers | 16 renderer tests on OpenGL fail because of leak reports with Mesa's software driver and LLVM in their call stacks. Probably the driver, not proven |
-| [AppImage](https://github.com/sergen213/axysnake-native/actions/runs/51537836981) | The image was built and passed its smoke test; then the source package failed because musl.libc.org could not be reached. A second address or a retry would help |
+| [CI](https://github.com/sergen213/axysnake-native/actions/runs/51537836932), Clang | `Runtime.ThreadParameterAndTeb` crashed. Found and fixed here: detached guest threads used the page allocator's map after `exit()` had destroyed it (`guest/immortal.h`) |
+| same, sanitizers | 16 renderer tests on OpenGL fail because of leak reports with Mesa's software driver and LLVM in their call stacks. Confirmed: they come from the EGL display that is deliberately kept open; suppressed for the driver libraries only |
+| [AppImage](https://github.com/sergen213/axysnake-native/actions/runs/51537836981) | The image was built and passed its smoke test; then the source package failed because musl.libc.org could not be reached. `packaging/sources.json` now has two mirrors with the same checksum |
 
 Later, if measurements ask for it:
 

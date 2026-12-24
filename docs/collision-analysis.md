@@ -15,6 +15,7 @@ level record and the slow bonus change them.
 
 A ball or the digger never touches the player itself; there is no such test in the program. The names digger and chaser are ours.
 The help text of the game shows device, soft ball, hard ball and mine, not these two.
+They appear only in the groups Modern, Hard and Extreme: the chaser in 26 levels, the digger in 26, both in 8 (level table of the program).
 
 All speeds are multiplied by `enemy_speed_factor` (1, after the slow bonus 0.3), except the first move of the digger after a turn.
 

@@ -1,4 +1,5 @@
 #include "core/log.h"
+#include "guest/immortal.h"
 #include "guest/internal.h"
 #include <algorithm>
 #include <bit>
@@ -14,7 +15,8 @@ bool g_ready = false;
 addr g_code_next = kCodeBase;
 
 // Page allocator: free ranges keyed by start, coalesced on release.
-std::map<addr, uint32_t> g_free_pages;
+Immortal<std::map<addr, uint32_t>> g_free_pages_storage;
+auto& g_free_pages = g_free_pages_storage.value;
 
 // Heap: a 16-byte header before every block, free lists per size class. Blocks above kLarge get their own pages.
 struct Header { uint32_t size, cls; uint32_t magic; uint32_t next; };

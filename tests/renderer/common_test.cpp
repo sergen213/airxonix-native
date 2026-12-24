@@ -96,7 +96,7 @@ TEST(Meshes, SameContentIsProcessedOnce) {
     EXPECT_TRUE(store.live().empty());
 }
 
-// The snake's body near its greatest length: while it grows or shrinks, every picture can bring a longer or shorter index list.
+// A long body whose length changes: while it grows or shrinks, every picture can bring a longer or shorter index list.
 TEST(Meshes, AChangingLongBodyDoesNotFillTheIndexBuffer) {
     constexpr uint32_t kRow = 37, kIndexBuffer = 6u << 20;
     MeshStore store;
