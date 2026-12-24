@@ -1,5 +1,8 @@
 # Pictures: the original against the native Classic picture
 
+**"Native" means here the original program in our Linux runtime**, now the development-only reference. The rewritten game gives that reference's Classic picture triangle by triangle
+(`port-status.md`), so the numbers hold for it as well, except for the dark border at the edge, which it does not draw.
+
 Pictures of the same step from the original under Wine and from the native version, 640 x 480. Because the state is equal bit for bit (`reference-baseline.md`),
 objects, camera and light are the same, and every difference comes from drawing. The outermost three pixels are left out.
 

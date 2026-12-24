@@ -2,6 +2,9 @@
 
 You need your own copy of AirXonix. The import copies it once; the original is only read. Wine and Windows are not needed.
 
+The native game does not run anything of it. While importing, pictures, sounds, texts and levels are taken out of `program.exe` and `music/29.mus` into one file,
+`airxonix.data`. That file and the music are all the game needs. `program.exe` stays in the imported folder to recognise, check and repair the installation.
+
 ## What can be imported
 
 | Kind | Formats |
@@ -27,9 +30,9 @@ directory. The file `program.exe` decides which edition a copy is.
 | `airxonix-1.37-milka-bs`, `-hr`, `-sr`, `-sl` | Bosnian, Croatian, Serbian, Slovenian, Milka CD |
 
 Any other complete `program.exe` is imported as an unknown edition, `unknown-<start of its SHA-256>`. It is kept apart from all others and marked
-as not supported. An incomplete one is refused.
+as not supported: its data cannot be taken out, so it gets no `airxonix.data` and cannot be started. An incomplete one is refused.
 
-A known edition with missing or changed files is imported too, and the files are named. Without `music/29.mus` the game starts, but without any sound.
+A known edition with missing or changed files is imported too, and the files are named. Without `music/29.mus` there are no sound effects.
 
 ## Damaged media
 
@@ -39,7 +42,8 @@ imported and the message names a file that could not be read. One damaged setup 
 ## Saved games
 
 Saved games beside an installed copy (`setup.bin`, `gameinf.bin`, `hscore.bin`) never become part of the installation. The import says that they are
-there; `--with-saves` copies them into the active profile. An existing profile is backed up first.
+there; `--with-saves` copies them into the active profile. An existing profile is backed up first. The game uses `gameinf.bin` and `hscore.bin`;
+`setup.bin` belongs to the original's start dialog and is only kept.
 
 ## Files that are never touched
 
@@ -68,7 +72,7 @@ damaged, 8 intact but not a supported edition, 9 another game, 10 several editio
 
 | Place | Content |
 |---|---|
-| `$XDG_DATA_HOME/airxonix-native/installations/<edition>/` | the game and `manifest.json` |
+| `$XDG_DATA_HOME/airxonix-native/installations/<edition>/` | the files of the original, `airxonix.data` and `manifest.json` |
 | `$XDG_DATA_HOME/airxonix-native/installations.json` | other import destinations and folders used in place |
 | `$XDG_DATA_HOME/airxonix-native/profiles/<name>/` | saved games and scores; never inside an installation |
 | `$XDG_STATE_HOME/airxonix-native/logs/import-*.log` | one log for each import |
@@ -77,14 +81,21 @@ damaged, 8 intact but not a supported edition, 9 another game, 10 several editio
 
 1. A directory `airxonix.staging-<random>` is made beside the destination and locked for as long as the import runs.
 2. The media is unpacked there. Names that lead outside, links and devices make the import stop.
-3. Every file is hashed and flushed to disk, and the manifest is written.
-4. One rename makes the finished directory visible. An existing directory is never replaced.
+3. Every file is hashed. `airxonix.data` is made from the unpacked files and hashed as well.
+4. Everything is flushed to disk, and the manifest with all files and checksums is written.
+5. One rename makes the finished directory visible. An existing directory is never replaced.
 
 Cancelling removes the staging directory. After a crash or `kill -9` the kernel releases the lock, and the next start removes the directory; a
 running import is left alone. The same edition is not imported twice into one place, whatever medium it comes from.
 
 Repair takes the installed edition from the medium, compares every needed file with the recorded checksum, and only then replaces the
-bad files one by one. A medium without that edition is refused. Other files in the installation stay.
+bad files one by one. A medium without that edition is refused. Other files in the installation stay. `airxonix.data` is checked and repaired like all
+others.
+
+If `airxonix.data` is missing, damaged or of an older version when the game starts, for example in an installation from an older version of this program,
+it is made again from the `program.exe` beside it.
+
+A folder used in place is never written to. It gets no `airxonix.data`; its `program.exe` is read at every start instead, and must stay there.
 
 Removing an installation deletes the files listed in its manifest. Files that you added stay. A folder used in place is only taken off the list.
 

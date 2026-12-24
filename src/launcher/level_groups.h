@@ -1,5 +1,5 @@
 #pragma once
-// What the launcher shows about an installed edition without running it. No Qt and no guest code.
+// What the launcher shows about an installed edition without running it. No Qt and no game code.
 #include <filesystem>
 #include <string>
 #include <string_view>

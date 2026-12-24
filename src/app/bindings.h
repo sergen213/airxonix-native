@@ -1,5 +1,5 @@
 #pragma once
-// Everything a key or a controller button can be assigned to. No SDL and no guest code: the launcher uses it as well.
+// Everything a key or a controller button can be assigned to. No SDL and no game code: the launcher uses it as well.
 #include <array>
 #include <cstdint>
 #include <optional>

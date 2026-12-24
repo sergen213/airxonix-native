@@ -1,6 +1,6 @@
 # Executables
 
-Six builds of `program.exe` are known, all AirXonix 1.37. `src/game/builds.*` has one row for each and is the only place that knows their addresses.
+Six builds of `program.exe` are known, all AirXonix 1.37. `src/formats/builds.*` has one row for each and translates addresses between them; `src/data/text_places.*` knows where each keeps its texts.
 
 | Build | Folder of the edition | Linked (UTC) | Bytes | SHA-256 (start) |
 |---|---|---|---|---|
@@ -42,7 +42,7 @@ The tables are segments with a constant distance: 6 for Greenstreet, 110 to 141 
 
 Made with `tools/re/build_address_map.py` from the user's own files and a list of function starts of the reference build:
 
-    build_address_map.py --starts <list> --write src/game/builds.cpp --check
+    build_address_map.py --starts <list> --source src/formats/builds.cpp --write src/formats/builds.cpp --check
 
 How it works: functions are paired in link order by their masked code, instructions are aligned inside each pair, and variables follow from the operands of aligned instructions. Pairs contradicted by other uses are dropped.
 `--check` reads the finished tables and compares them with the files:
@@ -61,6 +61,6 @@ The unknown starts are small functions of the C and Direct3DX libraries, plus 0x
 Limits: the end of a variable that is only used through its first address is inferred from where the next known variable begins. Return addresses take precedence where code was inserted directly behind a call, so the first changed
 instruction there is not reachable. Some instructions inside a segment differ in a number (text columns, picture coordinates): the place is right, the content is not the same.
 
-All six builds were run without a window in our runtime from the menu to the end of a game. Return addresses translated back in all five others matched the draw catalogue without exception.
+All six builds were run without a window in the reference runtime from the menu to the end of a game. Return addresses translated back in all five others matched the draw catalogue without exception.
 
 Other versions (1.36, 1.45) were not available. An unknown `program.exe` is refused.

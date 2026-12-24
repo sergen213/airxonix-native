@@ -70,13 +70,16 @@ step length.
 
 The menus use another clock (0x40E6F0): the last frame time alone, at most 100 ms, without the speed factor.
 
-## What this means for the host
+## What the native game does with it
 
-- Feed the guest with a clock that advances by a fixed, even number of milliseconds per step and draw between two steps.
+The engine's clock (`src/engine/clock.h`) calculates as above, but it has no source of time of its own: `Game::step` is told the length of the last picture.
+The application always says the same number (`game.step_ms`, even, 6 to 20, 8 by default) and draws between two steps.
+
 - 8 ms (125 steps per second) gives whole steps at the default speed option. With option 0 it becomes 6 instead of 6.4, 94 percent of
   the nominal speed. 10 ms gives exactly 8, and with the default 10. Every even value from 6 upwards keeps balls and player in proportion
   at factor 1.
 - An odd result, for example 7 ms from 8 ms at factor 0.9, makes balls and mines 14 percent faster than the rest. That is original
   behaviour, but it is a reason to keep the speed option at its default in recorded comparisons.
-- A step below 6 ms never ends in `FrameClock` if the simulated clock advances only once per picture (inferred).
-- Changing the step length changes the start of the player and the random sequence. It belongs into the header of a replay.
+- Like the original, the native clock counts at least 6 ms for a picture, so a shorter step would not be one. It is not offered.
+- Changing the step length changes the start of the player and the random sequence. It is therefore in the header of a replay, together with the start of
+  the clock, on which the first random numbers depend. Version 1 replays with a start of 65,536 or more may diverge (`replay-system.md`).

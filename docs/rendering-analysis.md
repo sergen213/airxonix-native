@@ -1,12 +1,12 @@
 # How AirXonix draws
 
-AirXonix 1.37, Milka English build; other builds through `src/game/builds.*`. Names of addresses are those of `src/game/model_state.h`
-and `src/game/field_state.h`. **code** = read from the machine code, **run** = seen in recorded frames of the running program.
+AirXonix 1.37, Milka English build; other builds through `src/formats/builds.*`. Names of addresses are those of `src/reference/model_state.h`
+and `src/reference/field_state.h`. **code** = read from the machine code, **run** = seen in recorded frames of the running program.
 What the engine does below this level is in `directx-analysis.md`.
 
 ## Principle
 
-- Every screen is a loop with one `RenderBegin` and one `RenderEnd`. The 18 return addresses of `RenderEnd` tell which screen runs (`kScreenSites` in `src/game/flow_state.h`).
+- Every screen is a loop with one `RenderBegin` and one `RenderEnd`. The 18 return addresses of `RenderEnd` tell which screen runs (`kScreenSites` in `src/reference/flow_state.h`).
 - All models are assembled once at the start from spheres, spun outlines and plates, with fewer corners if "high-quality objects" is off. There are no model files. (code)
 - A model has model vertices, a turned copy and a lit draw list (`GuestObject`). Two ways lead to the draw list: `TransformObject` (matrix, then light) or
   `RotateObjectX/Y/Z` followed by `LightObject`. The second way is used for the player's rotor, the chaser, the rising signs, "pause", "game over" and "level".
@@ -372,7 +372,7 @@ Notes on the catalogue:
 
 ## Verified and open
 
-- Frames of eleven headless runs (six builds; menus, play, trail, death, game over, pause, game menu, cleared level, end of a group; chaser, digger and the end of a level were forced by writing to guest memory)
+- Frames of eleven headless runs (six builds; menus, play, trail, death, game over, pause, game menu, cleared level, end of a group; chaser, digger and the end of a level were forced by writing to the original's memory)
   were compared with the catalogue: no unknown caller, no difference in page size, depth or blend state.
 - Not seen in a run: 0x410D81, 0x4111C1 (saved-game cursors), 0x412D9A, 0x4140AE, 0x41BDE2, 0x41BE1C, 0x41C39A, 0x41CCDB, 0x41D843, 0x41DF30 and the calls that are not recorded (`ProcessFon`, the inner call of `ProcessBlk`). They are read from the code.
 - Pictures were made by the reference rasteriser, not by a graphics card or by the original under Windows.

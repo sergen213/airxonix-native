@@ -6,7 +6,7 @@
 #include <functional>
 #include <map>
 #include <string>
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include "presentation/autopilot.h"
 
 namespace airxonix::reference {

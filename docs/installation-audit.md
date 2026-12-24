@@ -60,13 +60,13 @@ picture. The Greenstreet edition alone has `license.txt` and four Scandinavian h
 
 | Files | Purpose | Without them |
 |---|---|---|
-| `program.exe` | game, engine, pictures, levels and sound index in one file | nothing to start; the only required file |
-| `music/29.mus` | bank with all sound effects, 8-bit samples without a header | with sound on, the original program crashes at its first sound (0x40a317, Milka English; seen in the native host, not tried on Windows). The host switches the sound off instead: the game runs, but has neither effects nor music |
+| `program.exe` | game, engine, pictures, levels and sound index in one file | nothing to import; the only required file. After the import the native game plays from `airxonix.data` |
+| `music/29.mus` | bank with all sound effects, 8-bit samples without a header | with sound on, the original program crashes at its first sound (0x40a317, Milka English; seen in the reference, not tried on Windows). The native game has no sound effects then |
 | `music/00.mus` … `09.mus` | music, stored the same way | the game runs without music |
 | `AirXonix.exe` | small starter for `program.exe` | not used by the native program |
 | `readme*.htm`, `eng.gif`, `hlp.ico`, `license.txt` | help and licence | not used by the native program |
 
-This was tried with Milka English in `airxonix-probe`: menu and first level, 6000 steps, once with only `program.exe` and `music/29.mus`, once with only
+This was tried with the original, Milka English, in what is now `airxonix-original-probe`: menu and first level, 6000 steps, once with only `program.exe` and `music/29.mus`, once with only
 `program.exe` and the sound off. Everything is imported all the same, so that the copy is complete.
 
 ## `program.exe`

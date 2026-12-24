@@ -7,8 +7,8 @@
 #include <map>
 #include <thread>
 #include "core/log.h"
-#include "game/adapter.h"
-#include "game/state_hash.h"
+#include "reference/adapter.h"
+#include "reference/state_hash.h"
 #include "gfx/frame_io.h"
 #include "gfx/reference.h"
 #include "guest/guest.h"
@@ -72,7 +72,7 @@ struct Host final : win32::Host {
     int message_box(std::string_view t, std::string_view, uint32_t) override { std::printf("message box: %.*s\n", int(t.size()), t.data()); return 1; }
 };
 } // namespace
-// airxonix-probe <game> <save> <last tick> [shot:<tick>:<file.ppm> | key:<tick>:<vk>[:<ticks held>] | snap:<tick>:<steps> | hash:<every> | dump:<tick>:<file with the game's writable data>]...
+// airxonix-original-probe <game> <save> <last tick> [shot:<tick>:<file.ppm> | key:<tick>:<vk>[:<ticks held>] | snap:<tick>:<steps> | hash:<every> | dump:<tick>:<file with the game's writable data>]...
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
     if (const char* l = std::getenv("PROBE_LOG")) log::set_level(l);

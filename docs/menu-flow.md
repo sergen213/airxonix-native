@@ -1,6 +1,6 @@
 # Program flow, screens and menus
 
-Reference build (Milka English). Addresses are guest addresses, structures and constants are in `src/game/flow_state.h`.
+Reference build (Milka English). Addresses are those of the original program; structures are in `src/game/profile_records.h`, constants in `src/reference/flow_state.h`.
 Play itself is in `gameplay-analysis.md` and `input-analysis.md`.
 
 **How it was checked.** *Code* = read in the instructions. *Run* = seen in a headless run of the original program with 8 ms per
@@ -144,11 +144,13 @@ What is only in memory while a screen is open, and when it is written:
 Run: ending the process while a name is typed, after Enter, or during the fade-out loses the score. Ending it in the options loses the
 changes. The engine's message loop ignores the end message of its window, so closing the window writes nothing either (code).
 
-A host that is asked to quit should therefore let the game walk out first: send Escape in options, controls, save and load; on the
-high-score screen send Enter for the name and then Escape (an empty name is refused; there Escape alone gives up the entry); wait until the return address has changed; then stop. During play nothing is
+An application that is asked to quit should therefore let the game walk out first (`Session::let_the_game_save`): send Escape in options, controls, save and load; on the
+high-score screen send Enter for the name and then Escape (an empty name is refused; there Escape alone gives up the entry); wait until another screen is shown; then stop. During play nothing is
 pending except the running game itself, which the original also loses.
 
 ## Registration, as far as it can be seen
+
+This is about the original. The native game has no registration.
 
 - `check_registration` (0x413170) runs once at the start. It was recognised, named and left alone.
 - No screen asks for a name or code or shows a notice. The start dialog of all six builds has no such field, and no build contains such a

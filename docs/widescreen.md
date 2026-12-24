@@ -1,8 +1,8 @@
 # Wide pictures
 
-The engine calculates a 4:3 view. The runtime widens the field of view sideways and leaves the vertical one alone, so the field has the
+The original calculates a 4:3 view. The native engine (`Canvas::Shape::aspect`) widens the field of view sideways and leaves the vertical one alone, so the field has the
 same size and the same place at every aspect ratio and nothing of it is cut off; only surroundings are added at the sides. Rules of the
-game never see the width: the field, speeds and collisions are the same bytes.
+game never see the width: the field, speeds and collisions are the same.
 
 `src/presentation/hud.cpp` and `backdrop.cpp` put the rest in order once per finished frame. At 4:3 they change nothing. They work for Classic and Enhanced alike.
 

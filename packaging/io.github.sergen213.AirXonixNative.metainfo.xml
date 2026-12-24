@@ -4,12 +4,12 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <name>AirXonix Native</name>
-  <summary>Run your own copy of AirXonix without Wine</summary>
+  <summary>AirXonix as a native Linux game, for owners of the original</summary>
   <description>
     <p>
-      A native Linux host for AirXonix 1.37, the 3D game by AxySoft in which you cut off pieces of the field while balls and
-      mines hunt you. It runs the program from your own copy of the game and replaces the Windows services it needs with native
-      ones.
+      AirXonix 1.37, the 3D game by AxySoft in which you cut off pieces of the field while balls and mines hunt you, written
+      anew for Linux. It plays exactly like the original, in the original picture or an enhanced one. Pictures, sounds, texts
+      and levels are taken from your own copy of the game once, at the import.
     </p>
     <p>
       No game files are included. You need the CD or an image of it, the installer, an archive, or an installed copy of the

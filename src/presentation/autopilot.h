@@ -17,7 +17,7 @@ public:
     ~Autopilot();
     Autopilot(Autopilot&&) noexcept;
     Autopilot& operator=(Autopilot&&) noexcept;
-    // Once per simulation step on the guest thread; returns the key changes of this step.
+    // Once per simulation step on the game thread; returns the key changes of this step.
     std::vector<AutoKey> update(const GameState&, uint64_t step);
     bool mode_refused() const { return refused_; }    // the menu does not offer the mode
     void set_steering(bool on) { steering_ = on; }    // off: walks through the menus but leaves the player where he is

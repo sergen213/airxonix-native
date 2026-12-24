@@ -7,7 +7,7 @@
 #include <string_view>
 #include <type_traits>
 #include <vector>
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include "game/game.h"
 
 namespace airxonix::reference {

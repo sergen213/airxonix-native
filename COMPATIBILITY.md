@@ -1,6 +1,8 @@
 # Compatibility
 
-**Verified** = observed in a run or a test, last at commit `e57f35f`. **Implemented** = built, but the last proof needs something that was not available.
+The game is native C++; the original serves only as the judge during development (`docs/port-status.md`).
+
+**Verified** = observed in a run or a test, last for the native game that contains nothing of the original program. **Implemented** = built, but the last proof needs something that was not available.
 
 ## Editions
 
@@ -15,13 +17,13 @@
 
 | Feature | Status | How it was checked | Known deviations | Source |
 |---|---|---|---|---|
-| Movement, trail, fire, capture, percent, score, lives, timer | verified | ten recordings against the original under Wine, about 41 000 steps, bit for bit equal; tests of the measured rules | none found | the user's `program.exe` |
+| Movement, trail, fire, capture, percent, score, lives, timer | verified | every function compared with the original over real play, whole games in lockstep, ten recordings equal to the last bit | a trail over 512 cells no longer damages other data | `src/game`, `docs/port-status.md` |
 | Balls, mines, digger, chaser, ball-to-ball contact | verified | the same | none found | the same |
-| Six bonuses | verified | the same, all placed in the player's way | the surprise's random choice is the original's | the same |
+| Six bonuses | verified | the same, all placed in the player's way | none found | the same |
 | Five modes, 82 levels, progression, end of a mode | verified | played by the program itself, `docs/level-compatibility.md` | none found | `src/presentation/autopilot.cpp` |
-| Menus, options, controls, help, saving, loading, high scores | verified | walked through by key presses, compared with Wine in part | none found | `docs/menu-flow.md` |
-| Classic picture | verified | mean difference to the reference rasteriser 0.03 of 255; to Wine 2.2 to 2.7, because the original draws in 16 bits | 24-bit colour | `runtime/axy-runtime/win32/ddraw7.cpp` |
-| Sound effects, music, positions | verified by numbers | levels, times and loop points equal the original's mixer in all editions | not judged by ear | `runtime/axy-runtime/audio` |
+| Menus, options, controls, help, saving, loading, high scores | verified | key tours in lockstep with the original in all six editions, files compared byte by byte | none found | `src/game/flow_menus.cpp` |
+| Classic picture | verified | every triangle equal to the original's, to the last bit; the renderer differs from the reference rasteriser by 0.03 of 255 on average | 24-bit colour; the original draws in 16 bits | `src/engine/canvas.cpp` |
+| Sound effects, music, positions | verified by numbers | 12 million bytes equal to the original's mixer in every edition | not judged by ear | `src/engine/sound.cpp`, `src/app/sound_output.cpp` |
 | Speed of the game | verified | simulated clock with an even step | the original loses up to 4 % at 60 pictures per second | `docs/timing-analysis.md` |
 | Saves and scores of the original | verified | same files, same bytes | exchange with a Windows installation not tried | `docs/save-compatibility.md` |
 
@@ -29,7 +31,7 @@
 
 | Feature | Status | How it was checked | Remaining |
 |---|---|---|---|
-| Without Wine or Proton | verified | the package contains neither | – |
+| Without Wine, Proton or the original program | verified | the native game plays with `program.exe` deleted after the import; the binaries contain no loader for it | – |
 | Vulkan 1.3 | verified on NVIDIA 580 | 86 renderer tests, validation layers without messages | AMD, Intel |
 | OpenGL 4.5 | verified on NVIDIA 580 and Mesa's software driver | the same tests | AMD, Intel |
 | Wayland, X11 | verified in a private KWin | real key events, window size and mode changes | other desktops |

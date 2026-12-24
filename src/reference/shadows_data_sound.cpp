@@ -326,7 +326,7 @@ void shadow_data_sound(Shadows& s) {
         c.equal("right", ours.right, original<int>(kRightVolume));
     });
     const auto add = [&](const char* name, uint32_t address, auto native) {
-        s.add(name, address, native, {.picture = false, .models = false, .ignored = {"canvas."}});  // nothing here draws
+        s.add(name, address, native, {.picture = false, .models = false, .picture_details = {}, .ignored = {"canvas."}});  // nothing here draws
     };
     add("SndPlay", kPlayPlain, [](Call& c) { c.game.sound.play(c.integer(0)); });
     add("Play3DSound", kPlayPlaced, [](Call& c) { c.game.sound.play_at(c.integer(0), c.vector(1), c.number(4)); });

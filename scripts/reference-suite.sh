@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Records the schedules of tools/re/schedules with the original program under Wine and compares each with the native runtime.
+# Records the schedules of tools/re/schedules with the original program under Wine and compares each with the original program in
+# our own runtime, the development-only reference (AXY_BUILD_REFERENCE). airxonix-lockstep compares that with the native game.
 #
 #   scripts/reference-suite.sh <folder with program.exe, Milka English> <build folder> [name...]
 #

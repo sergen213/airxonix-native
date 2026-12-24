@@ -64,7 +64,7 @@ which is left out.
   leave no such pixels.
 - The original's mixer limits the sum of all sounds with a table that ends at six times the full level, and reads on behind
   it when more meet. The native mixer stays at the limit. In the comparison (12 million bytes) no sum went that far.
-- Without `music/29.mus` the original crashes at its first sound. The native game is silent.
+- Without `music/29.mus` the original crashes at its first sound. The native game has no sound effects.
 - After a piece of music has faded out, the next one waits until the original's sound thread has woken, 0 to 40 ms by the real
   clock. The native game waits 40 ms of game time.
 - After the last level of a group, the original fades with a rate it never sets. The native game uses 0.

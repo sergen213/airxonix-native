@@ -3,7 +3,7 @@
 #
 # Usage: scripts/build.sh [options] [-- extra CMake configure arguments]
 #   --preset NAME   linux-release (default), linux-debug, linux-relwithdebinfo, linux-asan, linux-ubsan, linux-tsan,
-#                   linux-profile
+#                   linux-profile, linux-reference (also the development-only comparison with the original)
 #   --clang         build with Clang, in build/<preset>-clang
 #   --no-test       do not run the tests (scripts/test.sh runs them later, also with your own game)
 #   --jobs N        parallel jobs

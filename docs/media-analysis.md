@@ -44,4 +44,4 @@ twice). None of it is needed.
 
 ## Needed from elsewhere
 
-Nothing. DirectX is replaced by the runtime, and pictures, sounds, music and levels are all in the installed files.
+Nothing. The native game does not use DirectX, and pictures, sounds, music and levels are all in the installed files.

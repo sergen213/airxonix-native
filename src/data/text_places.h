@@ -3,7 +3,7 @@
 // words stay in the user's file.
 #include <array>
 #include <cstdint>
-#include "game/builds.h"
+#include "formats/builds.h"
 
 namespace airxonix::data {
 struct TextPlace {

@@ -3,6 +3,9 @@
 State of 2026-12-24, before the presentation of AirXonix was finished. **Basis**: *code* = read in the original program or in this
 repository; *sibling* = works in axysnake-native, which uses the same engine; *open* = has to be tried with this game.
 
+This judgement was made while the original program still ran inside ours. Since the game was rewritten (decision 0 in
+[architecture-decisions.md](architecture-decisions.md)), that runtime is only the development reference, and the game needs no `modify_ldt`.
+
 ## What the original gives us
 
 | Property of the original | Consequence | Basis |

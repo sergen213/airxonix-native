@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include "engine/panel.h"
 #include "engine/text.h"
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include "guest/guest.h"
 #include "reference/watch.h"
 

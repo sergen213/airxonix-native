@@ -11,7 +11,7 @@
 #include "formats/pack.h"
 #include "formats/pe.h"
 #include "formats/saves.h"
-#include "game/builds.h"
+#include "formats/builds.h"
 #include "game/levels.h"
 
 namespace airxonix::formats {

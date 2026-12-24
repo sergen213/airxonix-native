@@ -43,7 +43,7 @@ The resource language is Russian (1049) or English (1033) in the English builds 
 
 | Identifier | Values |
 |---|---|
-| executable | `Build::id` in `src/game/builds.h`, by SHA-256 of `program.exe` |
+| executable | `Build::id` in `src/formats/builds.h`, by SHA-256 of `program.exe` |
 | resource revision | follows from the executable: all resources except sound and music are inside it |
 | level data revision | one for all |
 | sound and music revision | one for all |

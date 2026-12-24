@@ -23,8 +23,8 @@ struct Replay {
     int mode = -1, level = 0, score = 0;                                  // of the session's last state
     std::string profile;
     std::string custom_level;                                             // text of the level that was played instead of the first one
-    // The player's options and high scores at the start: both change what happens. setup.bin is left out on purpose: it
-    // has a private part, and the engine's settings are given by this program.
+    // The player's options and high scores at the start: both change what happens. The game reads no other file of the
+    // profile; a setup.bin taken over from the original has a private part and must never get in here.
     static constexpr const char* kFiles[] = {"gameinf.bin", "hscore.bin"};
     std::map<std::string, std::string> files;                             // name -> contents
     std::vector<ReplayEvent> events;

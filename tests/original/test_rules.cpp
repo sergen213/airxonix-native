@@ -16,10 +16,10 @@
 #include <unistd.h>
 #include <vector>
 #include "builds_under_test.h"
-#include "game/adapter.h"
-#include "game/field_state.h"
-#include "game/flow_state.h"
-#include "game/state_hash.h"
+#include "reference/adapter.h"
+#include "reference/field_state.h"
+#include "reference/flow_state.h"
+#include "reference/state_hash.h"
 #include "guest/guest.h"
 
 using namespace axy;

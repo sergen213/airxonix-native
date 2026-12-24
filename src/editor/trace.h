@@ -1,5 +1,5 @@
 #pragma once
-// What the original did step by step, for the simulation page: JSON lines, the first one a header, then one line per step. Written by
+// What the game did step by step, for the simulation page: JSON lines, the first one a header, then one line per step. Written by
 // airxonix-trace into a file or, while the game runs, to its output. Places are fractional cells, see game/levels.h.
 #include <array>
 #include <filesystem>

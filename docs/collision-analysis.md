@@ -124,4 +124,4 @@ All of them compare squared distances with "less than".
 
 `play_level` runs with the x87 unit at 24-bit precision (`SetFpuSinglePrecision`, called before every round). Sums and products are
 rounded to single precision, conversions to whole numbers cut the fraction except where noted. A reimplementation has to do the
-same; the runtime of this project avoids the question by running the original code.
+same; how the native game does it is explained in `src/engine/numbers.h`.

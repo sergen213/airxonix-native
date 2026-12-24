@@ -12,7 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "game/field_state.h"
+#include "reference/field_state.h"
 #include "game/profile_records.h"
 
 namespace airxonix {

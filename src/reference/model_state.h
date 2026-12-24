@@ -11,7 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "game/field_state.h"
+#include "reference/field_state.h"
 
 namespace airxonix {
 

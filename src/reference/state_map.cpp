@@ -2,8 +2,8 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
-#include "game/flow_state.h"
-#include "game/model_state.h"
+#include "reference/flow_state.h"
+#include "reference/model_state.h"
 #include "guest/guest.h"
 #include "reference/engine_access.h"
 #include "reference/model_map.h"

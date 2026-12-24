@@ -24,7 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {compiler: gcc, options: ''}
+          # Also what only developers build: the reference in src/reference and the tests around it.
+          - {compiler: gcc with the reference, options: --preset linux-reference}
           - {compiler: clang, options: --clang}
     steps:
       - run: pacman -Syu --noconfirm --needed git clang

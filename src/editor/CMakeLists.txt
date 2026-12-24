@@ -8,7 +8,7 @@ add_library(airxonix_trace STATIC trace.cpp)
 target_link_libraries(airxonix_trace PUBLIC airxonix_levels axy_gfx PRIVATE nlohmann_json::nlohmann_json)
 add_library(airxonix_moment STATIC moment.cpp)
 target_link_libraries(airxonix_moment PUBLIC airxonix_presentation axy_gfx)
-# Runs the original without a window for the pages that need live data; its own process, because the game needs fixed addresses.
+# Runs the game without a window for the pages that need live data; its own process, so that the editor stays responsive.
 add_executable(airxonix-trace trace_main.cpp)
 target_link_libraries(airxonix-trace PRIVATE airxonix_trace airxonix_moment airxonix_session)
 # Draws with the graphics card for the graphics page; its own process, because a driver may fail.

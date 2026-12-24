@@ -21,7 +21,7 @@ Without `--game-dir` it uses the installation chosen in the launcher.
 
 Views zoom with the wheel and move by dragging; a double click fits them again.
 
-*Start the game*, *Take from the game* and *Check in the game* run your copy of the game in the background, without window and sound (`airxonix-trace`).
+*Start the game*, *Take from the game* and *Check in the game* run the game in the background, without window and sound (`airxonix-trace`).
 They use a save directory of their own, so profiles and high scores are not touched.
 
 ## Making a level
@@ -33,7 +33,7 @@ They use a save directory of their own, so profiles and high scores are not touc
 3. With Select, drag over cells to choose an area, then copy, cut and paste it. Undo goes back to the last opening of the file.
 4. Set numbers, time, goal, first bonuses and pictures on the right.
 5. Read the list below the map. A click shows the place. A level with errors cannot be started, because some of them would make the game hang.
-6. *Check in the game* (F6) starts the level in the original in the background and shows its picture. *Playtest* (F5) starts the game with the level in practice mode.
+6. *Check in the game* (F6) starts the level in the game in the background and shows its picture. *Playtest* (F5) starts the game with the level in practice mode.
 7. Save. Levels are kept in `~/.local/share/airxonix-native/levels`. *Package* puts several into one `.axxpack` file.
 
 To play a level later: `airxonix-native --custom-level FILE`. **Choose any mode in the game's own menu; its first level is yours.** The levels after it are the
@@ -143,5 +143,5 @@ Recordings and frame files contain data of your copy of the game: keep them to y
 
 ## How a level gets into the game
 
-The original program sets the round up itself. While it does so, its first level is replaced (`src/game/level_install.cpp`): the record is put in the place of the first row of the level table for that
-moment only; cells, places of balls, time, goal, start and first bonuses are written where the program has just written its own values. This works in all six known builds.
+The game sets the round up as always, with your level in place of the first one of the chosen group (`Game::custom_level`). What a level record of the original cannot hold, that is drawn cells, places of balls,
+time, goal, start and first bonuses, is put into the round while it is set up (`src/game/custom_round.cpp`). This works with the data of all six known editions; nothing in your installation is changed.

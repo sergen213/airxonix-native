@@ -4,7 +4,7 @@
 #include <functional>
 #include <string>
 #include "audio/scene.h"
-#include "game/builds.h"
+#include "formats/builds.h"
 #include "proton/proton.h"
 #include "win32/host.h"
 

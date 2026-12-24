@@ -19,9 +19,9 @@
 #include <unistd.h>
 #include "builds_under_test.h"
 #include "core/paths.h"
-#include "game/adapter.h"
-#include "game/flow_state.h"
-#include "game/state_hash.h"
+#include "reference/adapter.h"
+#include "reference/flow_state.h"
+#include "reference/state_hash.h"
 #include "gfx/reference.h"
 #include "guest/guest.h"
 #include "guest/snapshot.h"

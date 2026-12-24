@@ -1,7 +1,7 @@
 # Level data
 
 Source: resource `SOUNDINF`, type `BIN`, 7 332 bytes, in every `program.exe`. The name is misleading; it holds the level table.
-Reference build: Milka English. Structures: `LevelTable` in `src/game/flow_state.h`, `LevelRecord` in `src/game/field_state.h`.
+Reference build: Milka English. Structures: `LevelTable` in `src/game/profile_records.h`, `LevelRecord` in `src/game/records.h`.
 
 **Evidence.** Code: the only writer is `load_level_table` (0x420F60), the only reader of a record is `start_round` (0x417190).
 Data: a parser went over the resource of all six builds; every byte belongs to a field below.
@@ -68,7 +68,7 @@ ball speed × (soft + 1.5 × hard) + 0.7 × mine speed × mine count + 3 × (cha
 
 ## Using a level of one's own
 
-The table is ordinary writable memory, loaded once at the start and only read afterwards. `start_round` reads the record at
+In the original; how the native game does it is in `level-editor.md`. The table is ordinary writable memory, loaded once at the start and only read afterwards. `start_round` reads the record at
 `level_table + 28 × (first_level_indexes[group] + level − 1)` before each start of a level, also after Backspace, loading and Ctrl+R.
 
 1. After the start of the program (first picture of the main menu or later) write 28 bytes over an entry.

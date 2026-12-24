@@ -4,7 +4,7 @@ Three GitHub Actions workflows in `.github/workflows`. None of them has or needs
 
 | Workflow | Started by | Does |
 |---|---|---|
-| `ci.yml` | push to `main`, pull request, by hand | builds with GCC and Clang on Arch Linux with warnings as errors, public tests, address and undefined-behaviour sanitizers; ShellCheck, packaging tests, `check_repository.py`, menu entries and AppStream data |
+| `ci.yml` | push to `main`, pull request, by hand | builds with GCC and Clang on Arch Linux with warnings as errors, public tests, address and undefined-behaviour sanitizers; ShellCheck, packaging tests, `check_repository.py`, menu entries and AppStream data. The GCC job uses the preset `linux-reference`, so the development-only comparison with the original is built too; the Clang job builds what players get |
 | `appimage.yml` | push to `main`, by hand | `build-in-container.sh`, `smoke-test.sh` in a clean Ubuntu, source archives; keeps the result as a workflow artifact |
 | `release.yml` | **only by hand** | the two above, checks the files again, then creates a **draft** release |
 
@@ -16,15 +16,15 @@ settings first; without them GitHub does not ask.** It also needs release notes 
 The sanitizer job runs OpenGL on Mesa's software driver with `.github/lsan-drivers.supp`, which hides leak reports from Mesa's and LLVM's
 libraries. The file explains where they come from and what else it hides.
 
-Tests that need the game, a GPU or a display are skipped there. They are run on a developer's computer with
-`scripts/test.sh --game DIR`.
+Tests that need the game, a GPU or a display are skipped there, also every comparison with the original. They are run on a developer's computer
+with `scripts/test.sh --game DIR`, see [testing.md](testing.md).
 
 The workflows have not run on GitHub in this repository yet.
 
 The same checks at home:
 
 ```sh
-scripts/build.sh -- -DAXY_WERROR=ON
+scripts/build.sh --preset linux-reference -- -DAXY_WERROR=ON
 scripts/build.sh --clang -- -DAXY_WERROR=ON
 python3 packaging/check_repository.py
 shellcheck --severity=warning packaging/*.sh packaging/container/*.sh packaging/AppRun* scripts/*.sh scripts/tests/*.sh

@@ -1,7 +1,7 @@
 # Level compatibility
 
-What a real run of every level showed. The program `tests/game_runs/level_tour.cpp` drives the user's own copy without a window:
-the autopilot (`src/presentation/autopilot.cpp`) plays through key presses, and the tour checks what the original program does in each step.
+What a real run of every level showed. The program `tests/game_runs/level_tour.cpp` drives the native game with the data of the user's own copy, without a
+window: the autopilot (`src/presentation/autopilot.cpp`) plays through key presses, and the tour checks what the game does in each step.
 
     AIRXONIX_GAME_DIR=<folder with program.exe> airxonix-level-tour --markdown table.md --json table.json
     … --play-through 0,1,2,3,4      plays the modes from level 1 to the end
@@ -10,6 +10,9 @@ the autopilot (`src/presentation/autopilot.cpp`) plays through key presses, and 
 The full tour takes about five minutes. No GPU and no sound output is used.
 
 ## Result
+
+**These results were recorded on 24 December 2026, when the program still ran the original.** The tour has driven the native game since; its results are not in
+this document yet. That the native game does the same as the original is checked separately, see `port-status.md`.
 
 | Build | Levels visited | Cleared by play | Checks |
 |---|---|---|---|
@@ -51,8 +54,8 @@ one lost on purpose. "Time left" belongs to the last game.
 
 ## How the levels are reached
 
-The tour writes the variables the game itself uses to resume a saved game (mode, level, score 0, 3 lives) and asks to leave the round. The
-level table is not changed. The play-through needs none of this.
+The tour fills in the progress the game itself uses to resume a saved game (mode, level, score 0, 3 lives) and asks to leave the round
+(`tests/game_runs/travel.h`). The level table is not changed. The play-through needs none of this.
 
 ## Limits
 

@@ -23,9 +23,9 @@
 #include <thread>
 #include <vector>
 #include "core/log.h"
-#include "game/adapter.h"
-#include "game/field_state.h"
-#include "game/flow_state.h"
+#include "reference/adapter.h"
+#include "reference/field_state.h"
+#include "reference/flow_state.h"
 #include "gfx/reference.h"
 #include "guest/guest.h"
 #include "reference_format.h"

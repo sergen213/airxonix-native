@@ -1,8 +1,10 @@
 # Development only: the original program as the judge of the native game. No shipped program links it.
-option(AXY_BUILD_REFERENCE "Build the comparison of the native game with the original" ON)
 if(NOT AXY_BUILD_REFERENCE)
     return()
 endif()
+# The running original: files, addresses, dialogs, state.
+add_library(airxonix_game STATIC adapter.cpp state_hash.cpp)
+target_link_libraries(airxonix_game PUBLIC airxonix_builds airxonix_levels axy_proton)
 # Of the presentation only the files that describe a game and play it.
 add_library(airxonix_reference STATIC
     ../presentation/snapshot.cpp ../presentation/observe.cpp ../presentation/autopilot.cpp
@@ -15,7 +17,5 @@ add_executable(airxonix-original-probe original_probe.cpp)
 target_link_libraries(airxonix-original-probe PRIVATE airxonix_game)
 add_executable(airxonix-lockstep lockstep_main.cpp)
 target_link_libraries(airxonix-lockstep PRIVATE airxonix_reference)
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/canvas_stream_main.cpp)
-    add_executable(airxonix-canvas-stream canvas_stream_main.cpp)
-    target_link_libraries(airxonix-canvas-stream PRIVATE airxonix_reference)
-endif()
+add_executable(airxonix-canvas-stream canvas_stream_main.cpp)
+target_link_libraries(airxonix-canvas-stream PRIVATE airxonix_reference)

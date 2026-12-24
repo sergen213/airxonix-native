@@ -12,8 +12,9 @@ repository yet.
 
 | Source | Files | Licence | Purpose | Adaptation for AirXonix |
 |---|---|---|---|---|
-| axysnake-native `5aeaf5a` | `runtime/axy-runtime/{core,guest,win32,audio}` | GPL-3.0 | Runs 32-bit code in a 64-bit process; Windows functions in C++ | Hooks inside the executable instead of an import table |
-| same | `runtime/axy-runtime/{gfx,proton}` | GPL-3.0 | Records every picture twice, see [architecture-decisions.md](architecture-decisions.md) | Engine addresses of AirXonix; integer angles; other object header |
+| axysnake-native `5aeaf5a` | `runtime/axy-runtime/{core,audio}` | GPL-3.0 | Log, paths and files; mixer | Clean and Headphones outputs fed by the native game |
+| same | `runtime/axy-runtime/gfx` | GPL-3.0 | Describes every picture twice, see [architecture-decisions.md](architecture-decisions.md); reference rasteriser | Filled in by the native engine |
+| same | `runtime/axy-runtime/{guest,win32,proton}` | GPL-3.0 | Runs 32-bit code in a 64-bit process; Windows functions in C++. **Development-only reference**, not in the game | Hooks inside the executable instead of an import table; engine addresses of AirXonix; integer angles; other object header |
 | same | `runtime/axy-runtime/renderer` | GPL-3.0; FSR 1 and SMAA inside are MIT | Vulkan and OpenGL renderer | Surfaces and lights of this game |
 | same | `runtime/axy-runtime/installer` | GPL-3.0 | Import with staging, checksums and repair | Files and releases of this game |
 | same | `src/{app,launcher,editor}`, `packaging` | GPL-3.0 | Window, launcher, editor, AppImage | Texts, controls, level format |
@@ -66,5 +67,5 @@ Later, if measurements ask for it:
 | Replays and ghosts | citroen-c4-robot-linux `c05095e9df`, `src/game/Ghost.hpp`; toyota-trafik-oyunu `src/app/diagnostics.cpp` | Input replay with state hashes, and ghosts, exist. The ghost needs this game's craft and field instead of a snake trail |
 | Texture enlargement | kabus22-linux `native/texture_pack.cpp`; an unpublished sibling's compute shader | Edge-directed, returns to the average of each original texel, cached by checksum. No AI model needed |
 | Upscaling | FSR 3 in golazo99, joan-native and others; FidelityFX-CACAO for occlusion | FSR 1 and TAA run on both backends. FSR 3 brings binary shaders, Vulkan only, and more delay with generated pictures |
-| Spatial sound | golazo99 `audio/src/mixer.cpp` (OpenAL) | The original mixes in its own code; a second mixer would change it |
+| Spatial sound | golazo99 `audio/src/mixer.cpp` (OpenAL) | The original's own mix is rewritten exactly, and Clean and Headphones have a mixer that follows its formulas; OpenAL would sound different |
 | AppImage | openunderworld and others | Container build, content gate, licence and source collection exist |

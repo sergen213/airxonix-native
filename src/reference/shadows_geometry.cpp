@@ -1,6 +1,6 @@
 // Matrices, turning and lighting, the sine table, and every function that builds models.
 #include <format>
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include "game/models.h"
 #include "reference/model_map.h"
 #include "reference/shadows.h"

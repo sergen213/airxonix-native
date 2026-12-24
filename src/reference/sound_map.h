@@ -1,6 +1,6 @@
 #pragma once
 // Where the engine keeps its sound in AirXonix 1.37, for proton::install_sound. Reference addresses; see builds.h.
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include "proton/sound.h"
 
 namespace airxonix {

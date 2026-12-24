@@ -10,7 +10,7 @@
 #include "data/game_data.h"
 #include "data/text_places.h"
 #include "formats/pe.h"
-#include "game/builds.h"
+#include "formats/builds.h"
 
 namespace airxonix::data {
 namespace {

@@ -30,6 +30,9 @@ uncommitted changes. `--help` lists the options of each script.
 The portable archive needs no installation and no FUSE: unpack it anywhere and start `airxonix` or `airxonix-editor`. It keeps settings and
 imported games in the same places as the AppImages.
 
+The programs contain the native game. Nothing in a package can load or run a Windows program: the development-only reference
+(`AXY_BUILD_REFERENCE`) is off in these builds, and the content gate accepts no other program names. The user's `program.exe` is only read, as a file.
+
 All also hold a menu entry, AppStream data, the icon, SDL3, libarchive, OpenSSL's libcrypto, Qt 6 with the Wayland, xcb and
 offscreen platforms, what these need, and all licence texts. innoextract is upstream's 1.9 binary with boost, lzma, bzip2 and
 zlib linked in; it needs only glibc 2.6 and lies beside the programs, where the importer looks first.
@@ -111,4 +114,3 @@ are for local use.
 |---|---|
 | "Cannot mount AppImage" | Install fuse3, or set `APPIMAGE_EXTRACT_AND_RUN=1` |
 | "version `GLIBC_…` not found" | The image was built directly on a newer system; use the container image |
-| `modify_ldt` error | The kernel or a sandbox blocks 32-bit code segments, which the game needs |

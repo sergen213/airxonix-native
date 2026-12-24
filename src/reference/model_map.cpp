@@ -3,7 +3,7 @@
 #include <cstring>
 #include <format>
 #include <map>
-#include "game/model_state.h"
+#include "reference/model_state.h"
 #include "guest/guest.h"
 
 namespace airxonix::reference {

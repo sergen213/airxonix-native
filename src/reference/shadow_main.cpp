@@ -5,7 +5,7 @@
 #include <vector>
 #include "data/music_files.h"
 #include "core/log.h"
-#include "game/state_hash.h"
+#include "reference/state_hash.h"
 #include "reference/original_player.h"
 #include "reference/play_arguments.h"
 #include "reference/shadows.h"

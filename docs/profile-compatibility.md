@@ -20,16 +20,19 @@ Formats and the moments at which the files are written are in `save-compatibilit
 
 ## The native program
 
-A profile is a directory with one such set of files. The original save code works in it and does not know about profiles.
+A profile is a directory with `gameinf.bin` and `hscore.bin` in the original's format. The game reads and writes these two and does not know about profiles.
 
 | Path below `$XDG_DATA_HOME/airxonix-native/` | Content |
 |---|---|
-| `profiles/<name>/` | `gameinf.bin`, `hscore.bin`, `setup.bin` and the engine's log |
+| `profiles/<name>/` | `gameinf.bin` and `hscore.bin`, each with its version before as `.bak` |
 | `profiles/<name>-practice/` | the same for practice sessions, so they never touch progress or scores |
 | `profile-backups/<name>-<UTC time>[-reason].zip` | backups; practice files are below `practice/` |
 
 A name has at most 60 bytes, must not start with a dot, dash or space, not end with a space or with `-practice`, and must be usable as a file
 name on Windows too.
+
+A profile can also hold a `setup.bin`, taken over from the original or written by a development version that still ran it, and from the latter a
+`registry.ini`. The game no longer reads either. What they decided is fixed (high quality) or belongs to this program's own settings.
 
 ## Taking over original files
 
@@ -50,11 +53,11 @@ name on Windows too.
 | One running game per profile | the program reads the files once at the start and writes them whole; two programs would undo each other's changes |
 | Let the game leave its screen before stopping it | see "Leaving without losing data" in `menu-flow.md` |
 | Practice, custom levels and checkpoints use the practice directory | a changed level or a restored checkpoint would otherwise produce a normal high score |
-| Do not add data to the three files | they are complete images without a version; own data goes into separate files |
-| Treat `setup.bin` and backups as private | they contain the registration block |
+| Do not add data to the original's files | they are complete images without a version; own data goes into separate files |
+| Treat `setup.bin` and backups as private | a `setup.bin` of the original contains the registration block |
 
-A custom level written over an original record leaves no trace in a saved game: the slot stores only group and level. Loaded in a normal session
-it continues in the original level of that number.
+A custom level takes the place of the first level of a group and leaves no trace in a saved game: the slot stores only group and level. Loaded in a
+normal session it continues in the original level of that number.
 
 Files in a profile stay the same through repairs, new imports, and changes of graphics or controller settings, because they are outside the
 installation.

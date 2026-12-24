@@ -2,8 +2,8 @@
 #include "reference/original_state.h"
 #include <algorithm>
 #include <cmath>
-#include "game/adapter.h"
-#include "game/flow_state.h"
+#include "reference/adapter.h"
+#include "reference/flow_state.h"
 #include "guest/guest.h"
 
 namespace airxonix {

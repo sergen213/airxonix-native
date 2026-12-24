@@ -22,10 +22,16 @@ ctest --preset linux-release --label-exclude slow
 | Preset | Use |
 |---|---|
 | `linux-release`, `linux-debug`, `linux-relwithdebinfo` | ordinary builds |
-| `linux-asan`, `linux-ubsan`, `linux-tsan` | sanitizers. Code that runs the original program may not work under them |
+| `linux-asan`, `linux-ubsan`, `linux-tsan` | sanitizers |
 | `linux-profile` | optimised, with frame pointers for `perf` |
+| `linux-reference` | development only: `linux-release` with `AXY_BUILD_REFERENCE=ON` |
 
-CMake options: `AXY_BUILD_TESTS`, `AXY_BUILD_LAUNCHER`, `AXY_BUILD_EDITOR` (all on; the last two need Qt), `AXY_WERROR` (off).
+CMake options: `AXY_BUILD_TESTS`, `AXY_BUILD_LAUNCHER`, `AXY_BUILD_EDITOR` (all on; the last two need Qt), `AXY_WERROR` (off),
+`AXY_BUILD_REFERENCE` (off).
+
+`AXY_BUILD_REFERENCE=ON` also builds what runs the original program beside the native game and compares them: the programs in `src/reference`,
+the parts of the runtime they need, `airxonix-reference-replay`, and their tests. Nobody needs it to play, and nothing of it is installed or packaged. It
+only works where the kernel allows 32-bit code segments (`modify_ldt`), and may not work together with sanitizers. How to use it: [testing.md](testing.md).
 
 ## Requirements
 
@@ -35,7 +41,7 @@ Linux on x86-64, CMake 3.28, Ninja, and a compiler with C++26 mode: GCC 14 or ne
 |---|---|
 | SDL 3.2 | window, input, sound |
 | Qt 6.5: Widgets, Svg, Concurrent, Linguist tools | launcher and editor |
-| libarchive, OpenSSL (Crypto), nlohmann-json | import, checksums, manifests, replays |
+| libarchive, OpenSSL (Crypto), nlohmann-json | import, checksums, manifests, custom levels, replays |
 | Vulkan headers, Vulkan Memory Allocator, `glslc` or `glslangValidator` | renderer and its shaders |
 | SPIRV-Tools (optional) | `spirv-val` checks every compiled shader |
 | libpng (optional) | `axy-frame-view`, a development tool |

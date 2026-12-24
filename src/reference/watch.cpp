@@ -1,5 +1,5 @@
 #include "reference/watch.h"
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include "reference/engine_access.h"
 #include "reference/model_map.h"
 #include "reference/picture.h"

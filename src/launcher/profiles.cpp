@@ -8,7 +8,7 @@
 #include "core/atomic_file.h"
 #include "core/log.h"
 #include "core/paths.h"
-#include "game/flow_state.h"
+#include "game/profile_records.h"
 #include "installer/archive.h"
 #include "launcher/level_groups.h"
 

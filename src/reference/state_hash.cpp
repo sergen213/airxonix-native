@@ -1,5 +1,5 @@
-#include "game/state_hash.h"
-#include "game/adapter.h"
+#include "reference/state_hash.h"
+#include "reference/adapter.h"
 #include "guest/guest.h"
 
 namespace airxonix {

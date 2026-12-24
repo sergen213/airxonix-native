@@ -1,5 +1,6 @@
 #pragma once
-// Player profiles: directories with the files the original game writes (gameinf.bin, hscore.bin, setup.bin ...).
+// Player profiles: directories with gameinf.bin and hscore.bin, in the format of the original. A setup.bin taken over from the
+// original is kept, but the native game does not read it.
 // No Qt; the game links this too. A profile's practice sessions live beside it in "<name>-practice".
 #include <array>
 #include <cstdint>

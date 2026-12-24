@@ -1,19 +1,19 @@
 # airxonix-native
 
-Plays your own copy of **AirXonix 1.37** (AxySoft, 2001-2002) natively on 64-bit Linux, without Wine or Proton, with an optional
+**AirXonix 1.37** (AxySoft, 2001-2002) as a native game for 64-bit Linux, without Wine or Proton, with an optional
 enhanced picture up to ray tracing. An unofficial, non-commercial project; not affiliated with AxySoft.
 
-**State of the native port.** The game is being rewritten as native source code, function by function. This version still runs the
-original program from your copy; [docs/port-status.md](docs/port-status.md) counts what is rewritten and proven equal. When the last
-function is done, the program from your copy will only be read once, at import, for its pictures, sounds, texts and levels.
+**The game is rewritten completely, and it plays like the original:** every function of the game and its engine was compared
+with the original during real play, down to the last bit ([docs/port-status.md](docs/port-status.md)).
 
-**This repository contains no part of the game.** You need the original CD, a disc image, an installer, an archive of one, or an
-installed copy.
+**You need your own copy of the original**, because this repository contains no part of it: the CD, a disc image, an installer, an
+archive of one, or an installed copy. The import takes pictures, sounds, texts and levels out of its `program.exe` once. After
+that the file is not needed to play; it stays in the imported folder for checks and repair. The music stays in its own files.
 
 ## What it does
 
-- Runs the original program itself, directly on the processor. All Windows functions it needs are native Linux code
-  (`runtime/axy-runtime`). Rules, levels, timing and sound are therefore the original's, not an imitation.
+- The same rules, levels, timing and sound as the original, down to its random numbers. The few deliberate differences are
+  [listed](docs/port-status.md#differences-on-purpose).
 - Shows the original picture (**Classic**) or an enhanced one: high resolution, real wide screen, solid field with soft shadows,
   round balls, light from trail, bonuses and lamps, reflections, optional ray tracing.
 - Pictures are independent of the simulation: any refresh rate, same game, same speed.
@@ -48,8 +48,8 @@ airxonix-native --help
 
 ## Requirements
 
-64-bit x86 processor; Vulkan 1.3 or OpenGL 4.5; Wayland or X11. Ray tracing needs a device with ray queries or ray tracing pipelines.
-The memory below 4 GiB must be usable (`vm.mmap_min_addr` at most 65536, the default everywhere).
+Linux on a 64-bit x86 processor, the only kind it is built and tested on; Vulkan 1.3 or OpenGL 4.5; Wayland or X11. Ray tracing
+needs a device with ray queries or ray tracing pipelines.
 
 ## Build
 
@@ -67,6 +67,6 @@ Details: [docs/building.md](docs/building.md), tests: [docs/testing.md](docs/tes
 | State and gaps | [COMPATIBILITY](COMPATIBILITY.md), [KNOWN_ISSUES](KNOWN_ISSUES.md), [TEST_RESULTS](TEST_RESULTS.md), [PERFORMANCE](PERFORMANCE.md), [ROADMAP](ROADMAP.md) |
 | How it works | [decisions](docs/architecture-decisions.md), [timing](docs/timing-analysis.md), [renderer](docs/renderer.md), [replays](docs/replay-system.md) |
 | The original game | [gameplay](docs/gameplay-analysis.md), [territory capture](docs/territory-capture.md), [collisions](docs/collision-analysis.md), [menus](docs/menu-flow.md), [levels](docs/level-format.md), [resources](docs/resource-formats.md), [engine](docs/engine-analysis.md) |
-| Names of all functions and variables | [symbols](docs/symbols.md) |
+| The native game against the original | [state of the port](docs/port-status.md), [tests](docs/testing.md), [names of all functions and variables](docs/symbols.md) |
 
 Licence: GPL-3.0-or-later for this project's code. AirXonix is the property of its authors.

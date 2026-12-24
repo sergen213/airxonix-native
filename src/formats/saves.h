@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 #include "formats/reader.h"
-#include "game/flow_state.h"
+#include "game/profile_records.h"
 
 namespace airxonix::formats {
 // gameinf.bin: options, keys and saved games. `check` lists values the game's own menus cannot produce.

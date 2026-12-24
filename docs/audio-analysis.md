@@ -86,24 +86,25 @@ Ctrl+M during play changes the track (0x417800). During play and in the scene af
 - 0 and 1 are the same sample, 5 and 14 too, 49 and 50 too. No call with 50 exists.
 - `levl` and `game` are played 2 000 samples shorter than stored (0x4098A0).
 - Spoken comments (24 not included) follow the option "speech". Several variants take turns: life lost 39, 43, 44, 52; level complete 45, 46, 47, 51; level start 41, 42; broken cells 27 to 30.
-- Mines sound at most every 50 ms and broken cells at most every 20 ms by the Windows clock (`GetTickCount`), not by the step length. A host with a simulated clock keeps this in step by itself.
+- Mines sound at most every 50 ms and broken cells at most every 20 ms by the Windows clock (`GetTickCount`), not by the step length. The native game uses its own clock for it, which moves by the step length.
 - Events come from the calls (code). They were not compared by ear with the original.
 
 ## This application
 
-The original mixer always runs, so the game behaves the same whatever is heard. What reaches the device is a choice:
+The native game only reports sounds, volumes and places (`src/engine/sound.h`); it never hears what becomes of them, so it behaves the same whatever is heard.
+`src/app/sound_output.h` makes them audible in two ways that always run side by side. What reaches the device is a choice:
 
 | Output | What is heard |
 |---|---|
-| Original | the original mixer's buffer, 22 050 Hz and 8 bits, through SDL 3, unchanged |
+| Original | the original's mix, rewritten (`OriginalMixer`), 22 050 Hz and 8 bits, through SDL 3 |
 | Clean | the same sounds, mixed again at the device's own rate in 32-bit float |
 | Headphones | Clean, with a computed head in place of the left and right level |
 
 ### How Clean works
 
-`runtime/axy-runtime/proton/sound.cpp` follows the engine's calls (addresses for AirXonix: `src/game/sound_map.h`) and gives them to the mixer in `runtime/axy-runtime/audio/scene.cpp`.
+`SceneSound` in `src/app/sound_output.cpp` hands the game's sounds to the mixer in `runtime/axy-runtime/audio/scene.cpp`.
 
-- Single sounds are events with a time. Loops and music are a state, read from the engine's own tables once per picture. Fast play therefore cannot pile anything up: at most 64 single sounds at once, at most four starts of the same sound within 20 ms, nothing that is more than 250 ms late. The original has no such limits.
+- Single sounds are events with a time. Loops and music are a state, read from the engine's sound board once per picture. Fast play therefore cannot pile anything up: at most 64 single sounds at once, at most four starts of the same sound within 20 ms, nothing that is more than 250 ms late. The original has no such limits.
 - Levels follow the engine's formula, including its highest level (85 of 64), but are not rounded to whole levels.
 - The recordings hold frequencies up to 11 025 Hz. The original's output repeats them mirrored above that; Clean does not (more than 50 dB lower at the tested tones).
 - Loops and music continue at their end with their beginning, without a gap. Sounds begin, end and pause with short fades of 0.5 to 8 ms.
@@ -116,13 +117,16 @@ A sound with a place reaches the far ear later (up to 0.66 ms, a head with a rad
 
 ### Volumes, pause and devices
 
-Separate volumes for music and effects change the engine's two variables, because the original's mix cannot be separated afterwards; Clean reads the same variables. See `src/game/adapter.cpp`.
+The application's separate volumes for music and effects are multiplied into the game's own before mixing, in both ways (`SliderVolumes`). The options of the game are not changed by them.
 
-The output can be changed while the game runs; it fades out and in again within about 20 ms. SDL follows the system's default device. If a chosen device disappears, the default one takes over, and the chosen one is used again when it returns. After going back to a snapshot, loops and music continue where the engine has them, and single sounds where they were.
+The output can be changed while the game runs; it fades out and in again within about 20 ms. SDL follows the system's default device. If a chosen device disappears, the default one takes over, and the chosen one is used again when it returns. After going back to a checkpoint, loops and music go on where they were at that time.
 
 ### Evidence
 
-Run on 24 December 2026, all six builds, SDL's dummy driver (`tests/audio/original_test.cpp`):
+The native mix was compared with the original's as part of the port: 12 million bytes without a difference (`port-status.md`). `tests/native/test_sound.cpp` tests both ways with
+made-up sounds.
+
+Clean against the original's own mixer, run on 24 December 2026 in the reference, all six builds, SDL's dummy driver (`tests/audio/original_test.cpp`):
 
 - For ten calls (without a place, left, right, far, behind, too near, a loop at two places, music) every sample that the original's mixer added is explained by one whole level. The level given to Clean differs by at most the rounding: half a level for sounds with a place, less than one for the others, which the original cuts.
 - Music and loops: the position given to Clean is the one in the original's buffer. Single sounds: distances agree within the original's 40 ms steps.

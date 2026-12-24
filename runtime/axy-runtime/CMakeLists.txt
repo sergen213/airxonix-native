@@ -1,6 +1,9 @@
 # Shared runtime for AxySoft's Proton games. No target here may know a particular game.
-foreach(module core gfx guest audio win32 proton installer renderer)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${module}/CMakeLists.txt)
-        add_subdirectory(${module})
-    endif()
+set(modules core gfx audio installer renderer)
+# Runs an original Windows program inside a Linux process. Development only: the judge of a native game.
+if(AXY_BUILD_REFERENCE)
+    list(APPEND modules guest win32 proton)
+endif()
+foreach(module ${modules})
+    add_subdirectory(${module})
 endforeach()

@@ -1,6 +1,7 @@
 # Roadmap
 
-Everything the specification asks for is built except what is listed here. State per feature: `COMPATIBILITY.md`.
+The game is completely native (`docs/port-status.md`). Everything else the specification asks for is built except what is listed here.
+State per feature: `COMPATIBILITY.md`.
 
 ## Needs hardware or people that were not available
 

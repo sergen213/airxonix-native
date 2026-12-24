@@ -59,6 +59,15 @@ Samples: unsigned 8 bit, mono, 22 050 Hz, no header, silence 0x80. Numbers and e
 
 The whole file is one stream of the same kind of samples and repeats without a gap. Lengths from 12.0 s (`00.mus`) to 44.6 s (`08.mus`).
 
+## The native game's own data file
+
+The import writes what the game needs from `program.exe` and `29.mus` into `airxonix.data`, beside the folder `music`: edition, pictures, sound effects, level table,
+texts and the shape of the character set. The music stays in its own files. The file contains data of the game and must not be passed on.
+
+It begins with a header of 44 bytes: eight bytes `AXDATA` CR LF, a u32 format version, and the SHA-256 of everything behind the header. A file with another version or a wrong
+checksum is not used, but made again (`media-import.md`). The rest is described in code only: `transfer()` in `src/data/game_data.cpp` is reader and writer in
+one, `src/data/game_data.h` has the structures, and `src/data/extract.cpp` takes them out of the original's files.
+
 ## Reading safely
 
 `src/formats` has read-only readers with bounds checks for the packs, the index and the program file. A record that is too small, too large or has an odd width must be rejected: the original trusts all three.

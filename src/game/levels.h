@@ -1,6 +1,6 @@
 #pragma once
-// Levels as data: the campaign in the user's program.exe, and user-authored levels with their own file format. No guest code
-// here, so tools can use it alone; only install_custom_level() and its neighbours (level_install.cpp) need the runtime.
+// Levels as data: the campaign in the user's program.exe, and user-authored levels with their own file format. How a custom
+// level gets into the game: custom_round.h.
 #include <array>
 #include <bitset>
 #include <filesystem>
@@ -10,8 +10,8 @@
 #include <string_view>
 #include <vector>
 #include "formats/pe.h"
-#include "game/field_state.h"
-#include "game/flow_state.h"
+#include "game/profile_records.h"
+#include "game/records.h"
 
 namespace airxonix {
 // ---- places on the field -----------------------------------------------------------------------------
@@ -120,12 +120,4 @@ std::vector<Problem> validate(const CustomLevel&); // errors first
 bool playable(std::span<const Problem>);        // no errors
 // True when the ground at the start is that of an original level, or everything the record says is.
 bool copies_original(const CustomLevel&, std::span<const LevelRecord> originals);
-
-// ---- in the running game (level_install.cpp) ------------------------------------------------------------
-// Makes the original load `level` in place of the first level of whichever mode the player starts. Menus and everything else
-// stay the game's own; later levels of the mode are the original ones. Call after start_game(). False when the level has
-// errors (some would hang the game) or the game's code is not as expected. Calling again replaces the level.
-bool install_custom_level(const CustomLevel& level, std::string& error);
-void remove_custom_level();
-bool custom_level_active();                     // the round being played is the installed level
 } // namespace airxonix

@@ -7,7 +7,7 @@
 #include <map>
 #include <string>
 #include "core/paths.h"
-#include "game/builds.h"
+#include "formats/builds.h"
 
 namespace airxonix::test {
 inline const std::map<std::string, std::filesystem::path>& games() {

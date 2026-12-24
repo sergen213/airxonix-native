@@ -17,6 +17,6 @@ CounterStyle counter_style(const Settings&);     // clean only in Enhanced
 void set_counter_style(CounterStyle);
 CounterStyle current_counter_style();
 
-// Guest thread, on a finished frame of a level whose counters stand in their corners already. The default style changes nothing.
+// Game thread, on a finished frame of a level whose counters stand in their corners already. The default style changes nothing.
 void restyle_counters(gfx::Frame&, CounterStyle);
 } // namespace airxonix

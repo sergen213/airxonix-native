@@ -141,7 +141,7 @@ CounterStyle current_counter_style() { return style_now.load(std::memory_order_r
 
 void restyle_counters(gfx::Frame& f, CounterStyle style) {
     if (style == CounterStyle{}) return;
-    static CleanGlyphs glyphs;                     // guest main thread only
+    static CleanGlyphs glyphs;                     // game thread only
     const float scale = style.scale == 1 ? 1 : fitting_scale(f, style.scale), width = float(f.width), height = float(f.height);
     for (gfx::TlDraw& d : f.tl_draws) {
         if (!is_panel(f, d)) continue;

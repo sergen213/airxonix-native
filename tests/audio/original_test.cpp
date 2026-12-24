@@ -12,9 +12,9 @@
 #include <unistd.h>
 #include "../original/builds_under_test.h"
 #include "audio/scene.h"
-#include "game/adapter.h"
-#include "game/sound_map.h"
-#include "game/state_hash.h"
+#include "reference/adapter.h"
+#include "reference/sound_map.h"
+#include "reference/state_hash.h"
 #include "guest/guest.h"
 #include "guest/snapshot.h"
 

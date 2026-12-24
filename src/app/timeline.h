@@ -1,5 +1,5 @@
 #pragma once
-// Hands frames from the guest thread to the presenting thread and decides when the next simulation step may begin.
+// Hands frames from the game thread to the presenting thread and decides when the next simulation step may begin.
 // Steps start on an even wall-clock grid; pictures are shown one step (plus the time a step takes) later, so that there
 // are always two finished steps to interpolate between.
 #include <array>
@@ -15,7 +15,7 @@ public:
     using Clock = std::chrono::steady_clock;
     explicit Timeline(int step_ms) : step_(std::chrono::milliseconds(step_ms)) {}
 
-    // Guest thread: publishes the step and waits until the next one is due. False when the application is closing.
+    // Game thread: publishes the step and waits until the next one is due. False when the application is closing.
     bool submit(axy::gfx::FramePtr);
 
     struct View { axy::gfx::FramePtr previous, current; float alpha = 1; };
@@ -26,8 +26,8 @@ public:
     void set_speed(double);              // 1 = real time; replays use 0.25 .. 8
     void step_once();                    // while paused
     void set_unlimited(bool);            // no waiting at all: fast-forward, tests, benchmarks
-    void close();                        // releases the guest thread
-    void on_frame(std::function<void()>); // called on the guest thread after each publication
+    void close();                        // releases the game thread
+    void on_frame(std::function<void()>); // called on the game thread after each publication
 
     uint64_t steps() const;
     double compute_ms() const;           // smoothed duration of a simulation step

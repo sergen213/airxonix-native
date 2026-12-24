@@ -2,7 +2,7 @@
 """Writes a gameinf.bin whose first saved game starts any level: make_saved_game.py <file> <mode> <level> [lives] [score]
 
 mode 0 to 4 as in the choice of the game, level from 1. All options are the program's defaults, and the choice stands on "load game", so
-Enter three times leads into the level. The layout is GameOptions in src/game/flow_state.h.
+Enter three times leads into the level. The layout is GameOptions in src/game/profile_records.h.
 """
 import struct
 import sys

@@ -1,4 +1,4 @@
-#include "game/adapter.h"
+#include "reference/adapter.h"
 #include <algorithm>
 #include <any>
 #include <atomic>
@@ -7,7 +7,7 @@
 #include <utility>
 #include "core/log.h"
 #include "core/paths.h"
-#include "game/sound_map.h"
+#include "reference/sound_map.h"
 #include "guest/guest.h"
 #include "guest/snapshot.h"
 

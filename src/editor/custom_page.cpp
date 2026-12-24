@@ -187,7 +187,7 @@ private:
         action("Save as…", QKeySequence::SaveAs, [this] { save(true); });
         bar->addSeparator();
         check_ = action("Check in the game", QKeySequence("F6"), [this] { check_in_game(); });
-        check_->setToolTip("Runs the original without window and sound, starts this level in it and shows its picture (F6)");
+        check_->setToolTip("Runs the game without window and sound, starts this level in it and shows its picture (F6)");
         playtest_ = action("Playtest", QKeySequence("F5"), [this] { playtest(); });
         playtest_->setToolTip("Starts the game with this level in practice mode (F5)");
         return both;
@@ -492,7 +492,7 @@ private:
             view->set_picture(image.convertToFormat(QImage::Format_RGBA8888));
             auto* dialog = new QDialog(this);
             dialog->setAttribute(Qt::WA_DeleteOnClose);
-            dialog->setWindowTitle("In the original game, at the first step of play");
+            dialog->setWindowTitle("In the game, at the first step of play");
             (new QVBoxLayout(dialog))->addWidget(view);
             dialog->resize(900, 700);
             dialog->show();

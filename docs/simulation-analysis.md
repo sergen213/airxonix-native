@@ -1,7 +1,7 @@
 # Simulation analysis
 
-AirXonix 1.37, reference build Milka English. Addresses are guest addresses of that build; the same names are saved in zword and
-used in `src/game/field_state.h`.
+AirXonix 1.37, reference build Milka English. Addresses are those of that build; the same names are saved in zword and
+used in `src/reference/field_state.h`.
 
 Evidence levels used in this and the five documents below:
 
@@ -13,7 +13,7 @@ Evidence levels used in this and the five documents below:
 
 **Compared with the original under Wine:** 37 000 steps with a controlled clock and 4 000 with a real one are equal bit for bit, with captures,
 fire, deaths by fire, own trail, mine or chaser and time, hard balls, digger, all six bonuses, the end of a level and of a group (`reference-baseline.md`).
-That proves that the native runtime runs the program as Wine does. It does not prove each sentence here; those rest on the levels above.
+That proves that the reference runtime runs the program as Wine does. The native game was then compared with the program in that runtime (`port-status.md`). It does not prove each sentence here; those rest on the levels above.
 A real Windows computer was not used.
 
 | Document | Subject |
@@ -65,8 +65,8 @@ interpolation. The scripted parts have loops of their own that call the same upd
 
 Consequences:
 
-- Rows 16 to 19 belong to the simulation although they stand in the drawing part. A host must let `RenderBegin` succeed exactly
-  once per step, or percent, fire, chaser and digger stand still while the rest goes on.
+- Rows 16 to 19 belong to the simulation although they stand in the drawing part. Whoever runs the original must let `RenderBegin` succeed exactly
+  once per step, or percent, fire, chaser and digger stand still while the rest goes on. In the native game they are ordinary parts of a step.
 - The percentage used in row 2 is the one of the step before.
 - A death flag is handled before the percentage. Time over or a mine in the step that reaches 100 percent costs the life first;
   with the last life the game is over in spite of 100 percent.
@@ -113,7 +113,8 @@ changes the random sequence. The remaining life of the trail burst (`burst_time_
 the death sequence makes a new burst.
 
 Three values of play are locals of `play_level` and in no global: the milliseconds since the last score loss, the last direction
-while drawing a trail, and the part of the step still to be moved. A snapshot between steps needs the guest stack for the first two.
+while drawing a trail, and the part of the step still to be moved. A snapshot of the original between steps needs its stack for the first two; in the native game
+they are members like all others, and a checkpoint copies them.
 
 **Interpolation.** Balls, mines, chaser, digger and player move continuously. Do not blend across these jumps: a mine sent back to
 cell (32, 65); a bonus drawn again (its height goes back up to 0.105); the player after a lost life; the chaser after a hit

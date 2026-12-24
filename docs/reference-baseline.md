@@ -1,6 +1,9 @@
 # Reference: the original program under Wine
 
-How the unmodified `program.exe` (Milka English) was run and recorded, and how the native version compares with it.
+How the unmodified `program.exe` (Milka English) was run and recorded, and how the same program in our own runtime compares with it.
+
+**In this document "native" means the original program in our Linux runtime**, without Wine. That runtime was the first version of this project and is now the development-only
+reference (`AXY_BUILD_REFERENCE`). What is shown here is that the reference can be trusted. The rewritten game was compared with the reference: `port-status.md`.
 
 **Result:** in ten recorded runs the native game has the same state as the original after every picture, bit for bit: 37 140 steps with a
 controlled clock, 3 958 with a real one. The first divergence was looked for and not found.

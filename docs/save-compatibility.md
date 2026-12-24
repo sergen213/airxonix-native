@@ -1,13 +1,14 @@
 # Saved games, scores and settings
 
-The native program runs the original save code, so its files are the original files and can be copied in both directions.
-Structures: `GameOptions`, `SaveSlot`, `HighScoreFile`, `SetupFile` in `src/game/flow_state.h`. Addresses: Milka English build.
+The native game reads and writes `gameinf.bin` and `hscore.bin` in the original's format, byte for byte, so they can be copied in both directions.
+It neither reads nor writes `setup.bin`.
+Structures: `GameOptions`, `SaveSlot`, `HighScoreFile`, `SetupFile` in `src/game/profile_records.h`. Addresses: Milka English build.
 
 | File | Size | Image in memory | Content |
 |---|---|---|---|
 | `gameinf.bin` | 284 | 0x5B1CC0 | options, keys, saved games |
 | `hscore.bin` | 1 600 | 0x53F530 | high scores |
-| `setup.bin` | 920 | 0x44ADC8 | start dialog, and a registration block that is copied unchanged and never examined |
+| `setup.bin` | 920 | 0x44ADC8 | only the original: start dialog, and a registration block that is copied unchanged and never examined |
 
 All three are plain memory images: little-endian, no version, no checksum, no text end marks. The game has no player profiles, no list
 of finished levels and nothing to unlock. A saved game is the only progress. The registry is not used for any of this.
@@ -61,16 +62,19 @@ Eight tables of 200 bytes, index = group, five in use: ten names of 16 bytes, th
 | 0x018 | 24 bytes × 32 | per device: identifier, screen width, mipmaps, wait for vertical blank, high-quality objects, high-quality textures |
 | 0x318 | 128 bytes | registration block. Not analysed. Copy it unchanged, never show or log it. |
 
-The engine writes it before and after the start dialog. If the number of devices differs from the file, all device settings return to their
-defaults. The native program answers the dialog itself, so picture settings in this file have no effect there.
+The original's engine writes it before and after the start dialog. If the number of devices differs from the file, all device settings return to their
+defaults. The native game has no start dialog and no use for this file; a copy taken over into a profile is kept as it is.
 
 ## When files are written
 
 `LoadFile` (0x4092F0) succeeds when it gets the full number of bytes; longer files are accepted. `SaveFile` (0x409360) writes over the
-existing file without shortening it and without a temporary file. The native file layer replaces the file atomically and keeps a `.bak`.
+existing file without shortening it and without a temporary file. The native game (`src/app/profile_directory.cpp`) replaces the file atomically and keeps the
+version before as `.bak`.
 
 - Missing or too short files are replaced by defaults **and written at once**. A damaged file is therefore gone after one start of the
-  original program; check sizes before starting.
+  original program; check sizes before starting. The native game does the same, but the `.bak` remains.
+- The original believes every value in `gameinf.bin`. Before a session starts, `airxonix-native` sets impossible ones back to their defaults and keeps the
+  file as it was as `gameinf.bin.damaged`.
 - Changes are written only when the screen has faded out. The table is in `menu-flow.md`, "Leaving without losing data", with the
   consequence for quitting.
 
@@ -95,5 +99,6 @@ more, scores falling within a table.
 | Slots built by hand loaded for each of the 82 levels | run |
 | Changed speed, volumes, speech and four keys found in the file after leaving the options, not before | run |
 | Name found in the file after the screen has faded out, not before | run |
-| Files from the original program on Windows or Wine loaded natively, and the other way round | UNVERIFIED |
+| The files written by the native game against those of the original | compared by `airxonix-lockstep` |
+| Files from the original program on Windows loaded natively, and the other way round | UNVERIFIED |
 | The other five builds | the code uses the same names and sizes (static); not run |

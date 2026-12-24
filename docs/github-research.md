@@ -16,7 +16,7 @@ Nothing was built or run. Shallow clones lie in `.references/`, which Git ignore
 | Repository | Commit | Licence | Depth | What it is for us |
 |---|---|---|---|---|
 | [axysnake-native](https://github.com/sergen213/axysnake-native) | `5aeaf5a` | GPL | source | The base of this repository: runtime, renderer, importer, launcher, packaging. Same engine |
-| [pizza2-native](https://github.com/sergen213/pizza2-native) | `9308cd2` | GPL | survey | Where the guest runtime came from. Its renderer draws 2D pictures and does not fit |
+| [pizza2-native](https://github.com/sergen213/pizza2-native) | `9308cd2` | GPL | survey | Where the guest runtime came from, which is now only in the development reference. Its renderer draws 2D pictures and does not fit |
 | [iron-john-hawk-native](https://github.com/sergen213/iron-john-hawk-native) | `a907edf` | GPL | source | Same family. Better controller assignment, virtual controller for tests, image cache page, workflow checks |
 
 Private sibling repositories were reviewed. Unpublished GPL-3.0 siblings on the author's computer were reviewed too; what they

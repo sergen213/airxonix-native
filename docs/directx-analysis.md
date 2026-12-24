@@ -1,6 +1,6 @@
 # DirectX and Windows interfaces
 
-AirXonix 1.37. Engine and game are one program with fixed addresses. All six builds import exactly the same 130 functions (read from the import tables), so one runtime serves all.
+AirXonix 1.37. Engine and game are one program with fixed addresses. All six builds import exactly the same 130 functions (read from the import tables), so one runtime serves all. That runtime is now the development-only reference; the native game uses neither DirectX nor any replacement for it.
 
 | Library | Functions | Used for | Provided by |
 |---|---|---|---|
@@ -47,8 +47,8 @@ Not used: fog, alpha test, alpha blending, colour key, materials, Direct3D light
 ## Consequences
 
 - A renderer needs one vertex format, one blend mode and three depth settings: off, test, always with write.
-- World positions are lost in these triangles. The runtime therefore also records the calls of the scene functions before the transformation (`proton/proton.cpp`); `rendering-analysis.md` lists all of them.
+- World positions are lost in these triangles. The native engine therefore describes every object also before the transformation (`src/engine/canvas.h`), and the reference records the calls of the scene functions (`proton/proton.cpp`); `rendering-analysis.md` lists all of them.
 - The original has depth bits to spare only near the camera. Shadows lie 0.0009 and wall shadows 0.0005 above the floor; a depth buffer with other spacing must keep these gaps apart.
-- Lost surfaces are handled by waiting 300 ms and restoring twice in `RenderBegin` (0x405C50). The runtime never loses surfaces.
+- Lost surfaces are handled by waiting 300 ms and restoring twice in `RenderBegin` (0x405C50). The reference never loses surfaces, and the native game has none.
 
 Read from the machine code and seen in frames recorded by our runtime. The original was not run on a graphics card for this document.
