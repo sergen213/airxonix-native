@@ -16,6 +16,7 @@
 #include "game/levels.h"
 #include "game/state_hash.h"
 #include "guest/guest.h"
+#include "presentation/counters.h"
 #include "presentation/hud.h"
 #include "version.h"
 
@@ -99,6 +100,7 @@ bool Session::start(std::string& error) {
         }
     }
     s.adjust = hud_placer(s.aspect);
+    set_counter_style(counter_style(set));
     proton::set_frame_hook([](gfx::Frame& f) { finish_frame(f); });
     if (!start_game(s, *this, error)) return false;
     if (level && !install_custom_level(*level, error)) { guest::request_exit(0); return false; }
