@@ -36,17 +36,17 @@ private:
     uint32_t world_camera_ = 0;
 };
 
-const gfx::WorldDraw* find_draw(const gfx::Frame& f, uint32_t caller) {
-    const auto d = std::ranges::find(f.world_draws, caller, &gfx::WorldDraw::caller);
+const gfx::WorldDraw* find_draw(const gfx::Frame& f, DrawSite site) {
+    const auto d = std::ranges::find(f.world_draws, site, site_of);
     return d == f.world_draws.end() ? nullptr : &*d;
 }
 
 // Replaces border, tops, walls, floor and surroundings. The original draws them without depth test, as holes in one another.
 bool SceneBuilder::add_field(const gfx::Frame& f, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, const render::Options& o, render::Scene& scene) {
-    const gfx::WorldDraw* border = find_draw(f, draw_site::kBorder);
+    const gfx::WorldDraw* border = find_draw(f, DrawSite::Border);
     if (!border) return false;
     world_camera_ = border->camera;
-    const auto floor = std::ranges::find_if(f.world_draws, draw_site::is_floor);
+    const auto floor = std::ranges::find(f.world_draws, DrawSite::Floor, site_of);
     field_.update(before, now, alpha, field_shape(o.geometry), f.light);
 
     const bool changed = shown_in_ != &scene || shown_field_ != field_.version();
@@ -58,9 +58,9 @@ bool SceneBuilder::add_field(const gfx::Frame& f, const gfx::Frame* previous, co
     };
     show(*border, Surface::Block, field_.vertices(), field_.indices());
     if (floor != f.world_draws.end()) show(*floor, Surface::Ground, field_.floor_vertices(), field_.floor_indices());
-    for (uint32_t i = 0; i < f.world_draws.size(); ++i) if (draw_site::is_field(f.world_draws[i])) scene.hidden.push_back(i);
+    for (uint32_t i = 0; i < f.world_draws.size(); ++i) if (is_field(site_of(f.world_draws[i]))) scene.hidden.push_back(i);
     if (const auto drift = backdrop_drift(previous, f, alpha)) {
-        const gfx::WorldDraw* plane = find_draw(f, draw_site::kBackdrop);
+        const gfx::WorldDraw* plane = find_draw(f, DrawSite::Background);
         render::Scene::Mesh& m = next_mesh(scene);
         build_backdrop(*drift, m);
         m.camera = plane->camera; m.surface = Surface::Water; m.texture = plane->state.texture; m.rgb = plane->rgb * kWaterShade; m.polish = m.glow = 0;
@@ -79,7 +79,7 @@ void SceneBuilder::add_flat_shadows(const gfx::Frame& f, render::Scene& scene) {
     constexpr float kLift = 0.0003f, kDarkness = 0.45f;
     for (uint32_t i = 0; i < f.world_draws.size(); ++i) {
         const gfx::WorldDraw& d = f.world_draws[i];
-        if (d.caller != draw_site::kObjectShadow && d.caller != draw_site::kBallShadow) continue;
+        if (const DrawSite site = site_of(d); site != DrawSite::ObjectShadow && site != DrawSite::BallShadow) continue;
         scene.hidden.push_back(i);
         render::Scene::Mesh& m = next_mesh(scene);
         m.camera = world_camera_; m.texture = d.state.texture; m.rgb = d.rgb * kDarkness; m.polish = -1; m.glow = 0;
@@ -103,7 +103,7 @@ void SceneBuilder::add_flat_shadows(const gfx::Frame& f, render::Scene& scene) {
 
 void SceneBuilder::add_balls(const gfx::Frame& f, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, const render::Options& o, render::Scene& scene) {
     const auto all = now.all_balls();
-    const auto is_ball = [](const gfx::WorldDraw& d) { return draw_site::is(d, draw_site::kBallDraws); };
+    const auto is_ball = [](const gfx::WorldDraw& d) { return site_of(d) == DrawSite::Ball; };
     const bool same_balls = before && before->ball_count == now.ball_count;
     auto was = previous ? std::ranges::find_if(previous->world_draws, is_ball) : f.world_draws.end();
     const auto was_end = previous ? previous->world_draws.end() : f.world_draws.end();
@@ -127,11 +127,11 @@ void SceneBuilder::add_balls(const gfx::Frame& f, const gfx::Frame* previous, co
 void SceneBuilder::place_moving(const gfx::Frame& f, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, render::Scene& scene) {
     if (!previous || !before) return;
     const Vec3 player = player_position(before, now, alpha);
-    const auto device_part = [](const gfx::WorldDraw& d) { return draw_site::within(d, draw_site::kDevicePartsBegin, draw_site::kDevicePartsEnd); };
+    const auto device_part = [](const gfx::WorldDraw& d) { return is_device(site_of(d)); };
     uint32_t mine = 0;
     for (uint32_t i = 0; i < f.world_draws.size(); ++i) {
         const gfx::WorldDraw& d = f.world_draws[i];
-        if (draw_site::is(d, draw_site::kMineDraws)) {
+        if (site_of(d) == DrawSite::Mine) {
             const uint32_t index = mine++;
             if (index >= now.mine_count || before->mine_count != now.mine_count) continue;
             const MineState& m = now.mines[index];
@@ -168,7 +168,7 @@ void SceneBuilder::build(const gfx::FramePtr& previous, const gfx::FramePtr& cur
         add_balls(*current, scene.previous.get(), *now, before, scene.alpha, o, scene);
         place_moving(*current, scene.previous.get(), *now, before, scene.alpha, scene);
         if (o.materials != Level::Off)             // real highlights take the place of the painted ones
-            for (uint32_t i = 0; i < current->world_draws.size(); ++i) if (draw_site::is(current->world_draws[i], draw_site::kGlints)) scene.hidden.push_back(i);
+            for (uint32_t i = 0; i < current->world_draws.size(); ++i) if (site_of(current->world_draws[i]) == DrawSite::Glint) scene.hidden.push_back(i);
         if (field) effects_.draw(*current, *now, scene.alpha, settings, field_, world_camera_, scene, meshes_);
         if (o.lighting != Level::Off && o.max_lights > 0)
             collect_lights(*current, before, now, scene.alpha, seconds, o.reduced_effects || o.reduced_flashing, size_t(o.max_lights), scene.lights);

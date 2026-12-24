@@ -1,5 +1,5 @@
 #pragma once
-// One running game: starts it, feeds it input step by step, records or replays that input, keeps checkpoints.
+// One running game on a thread of its own: feeds it input step by step, records or replays that input, keeps checkpoints.
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -7,19 +7,22 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include "app/input.h"
 #include "app/replay.h"
 #include "app/settings.h"
 #include "app/timeline.h"
-#include "guest/snapshot.h"
 #include "presentation/autopilot.h"
 #include "presentation/snapshot.h"
-#include "win32/host.h"
+#include "audio/mixer.h"
 
+namespace airxonix::game { struct Game; struct Setup; }
 namespace airxonix {
+class GameSound;
+struct CustomLevel;
 struct SessionOptions {
     Settings settings;
-    std::filesystem::path save_dir, registry_file, ghost_dir;
+    std::filesystem::path save_dir, ghost_dir;
     bool scratch = false;                         // play with a copy of the profile that is thrown away: tests, benchmarks
     double aspect = 4.0 / 3.0;
     bool sound = true;
@@ -35,11 +38,15 @@ struct SessionOptions {
 };
 enum class Event : uint8_t { AreaCaptured, TrailHit, LifeLost, TimeOver, BonusTaken, LevelClear };
 
-class Session final : public axy::win32::Host {
+class Session {
 public:
     explicit Session(SessionOptions);
-    ~Session() override;
-    bool start(std::string& error);
+    ~Session();
+    bool start(std::string& error);               // reads the data and begins to play
+    bool ended() const { return ended_; }         // the player left, the replay is over, or stop()
+    // Any thread; later calls of the sound device's own functions wait for the audio thread only.
+    void set_volumes(int master, int music, int effects);
+    void set_audio_paused(bool);
 
     Timeline& timeline() { return timeline_; }
     InputQueue& input() { return input_; }
@@ -53,32 +60,39 @@ public:
     uint64_t step() const { return step_; }
     std::string_view replay_status() const;       // "in sync", "diverged at step n"
     std::optional<uint64_t> diverged() const { const uint64_t d = diverged_; return d ? std::optional(d) : std::nullopt; }
+    game::Game& game() { return *game_; }         // for tests and measurements; game thread, from on_step()
+    uint64_t fingerprint() const;                 // of the game's state; game thread, from on_step()
     uint64_t hashes_checked() const { return hashes_checked_; }
 
-    void on_step(std::function<void(const gfx::FramePtr&, uint64_t step)>); // guest thread, every step
-    void on_event(std::function<void(Event)>);    // guest thread
+    void on_step(std::function<void(const gfx::FramePtr&, uint64_t step)>); // game thread, every step
+    void on_event(std::function<void(Event)>);    // game thread
     void on_notice(std::function<void(std::string)>);
-    void on_message(std::function<int(std::string text, std::string caption, uint32_t flags)>);
     struct GhostPoint { uint32_t time_ms;     // of play in this attempt, pauses excluded
         gfx::Vec3 position; bool drawing; };
     using Ghost = std::vector<GhostPoint>;
     std::shared_ptr<const Ghost> ghost() const;   // the best earlier run of the level being played
     uint32_t attempt_ms() const { return attempt_ms_; }
     double input_age_ms() const { return input_age_; } // window event to delivery, last sampled
-    // Ending: first let the game leave screens whose results it writes only afterwards, then ask it to exit, then wait for
-    // its threads, which may still be adding to the recording. All from the main thread.
+    // Ending: first let the game leave screens whose results it writes only afterwards, then stop() ends its thread. Both from
+    // the main thread.
     void let_the_game_save();
     void stop();
+    void end() { stopping_ = true; timeline_.close(); } // any thread, on_step() included; the game's thread ends on its own
     bool finish_recording(std::string& error);
-    void discard_scratch();                       // the process ends without destructors
 
     static std::string edition(const std::filesystem::path& game_dir); // identifies the build of the game
 
-    // win32::Host
-    void present(std::shared_ptr<gfx::Frame>) override;
-    void between_steps() override;
-    int message_box(std::string_view, std::string_view, uint32_t) override;
 private:
+    struct Checkpoint;
+    bool open_scratch(std::string& error), open_profile(std::string& error);
+    void begin_recording(const game::Setup&, const CustomLevel*);
+    void run();                                   // the game thread
+    bool present(std::shared_ptr<gfx::Frame>);    // false: the program is over
+    void deliver_input(const GameState*);
+    void check_hash();
+    void answer_requests();
+    void save_checkpoint_now(), load_checkpoint_now();
+    void deliver(const InputEvent&);
     void compare(const GameState& before, const GameState& now);
     void track_ghost(const GameState& before, const GameState& now);
     void notice(std::string);
@@ -93,15 +107,19 @@ private:
     std::atomic<uint64_t> step_{0}, diverged_{0}, hashes_checked_{0};
     std::atomic<int> request_{0};
     std::atomic<double> input_age_{0};
-    std::shared_ptr<axy::guest::Snapshot> checkpoint_;
-    struct { uint64_t step = 0; size_t events = 0, marks = 0, hashes = 0; Ghost track; uint32_t attempt = 0; bool complete = false; } checkpoint_at_;
+    axy::audio::Mixer mixer_;                     // outlives sound_, whose buffer it plays
+    std::shared_ptr<GameSound> sound_;
+    std::unique_ptr<game::Game> game_;            // the game thread's own once it runs
+    std::unique_ptr<Checkpoint> checkpoint_;
+    std::thread thread_;
+    std::atomic<bool> ended_{false}, stopping_{false};
+    uint32_t step_ms_ = 8;
     gfx::FramePtr last_;
     mutable std::mutex mutex_;
     std::function<void(const gfx::FramePtr&, uint64_t)> step_hook_;
     std::optional<Autopilot> pilot_;
     std::function<void(Event)> event_;
     std::function<void(std::string)> notice_;
-    std::function<int(std::string, std::string, uint32_t)> message_;
     std::shared_ptr<const Ghost> ghost_;
     Ghost track_;
     bool track_complete_ = false;                 // it began with the attempt

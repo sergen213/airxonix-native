@@ -22,20 +22,15 @@
 #include <optional>
 #include <string>
 #include <thread>
-#include <unistd.h>
 #include <vector>
+#include "../game_runs/travel.h"
 #include "app/display.h"
 #include "app/headless.h"
-#include "game/adapter.h"
-#include "game/state_hash.h"
-#include "guest/guest.h"
 
 using namespace airxonix;
-namespace guest = axy::guest;
 namespace fs = std::filesystem;
 namespace {
 using Clock = std::chrono::steady_clock;
-template <class T> T& at(uint32_t reference) { return guest::ref<T>(guest_address(reference)); }
 double ms_between(Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
 
 struct Resources { long resident_kib = 0, threads = 0, files = 0; };
@@ -57,38 +52,37 @@ void push_key(SDL_Scancode code, bool down) {
     SDL_PushEvent(&e);
 }
 
-// The window and the game in it. The guest's threads run until the process ends, so nothing here is ever destroyed.
+void press(Session& session, const std::vector<AutoKey>& keys) {
+    for (const AutoKey& k : keys) session.input().push({InputEvent::Key, int(k.vk), k.down ? 1 : 0, 0, {}}, 0);
+}
+
+// The window and the game in it.
 struct Game {
     fs::path directory;
     Settings settings;
     SessionOptions options;
-    Display* display = nullptr;
-    Session* session = nullptr;
+    std::unique_ptr<Display> display;
+    std::unique_ptr<Session> session;                  // its thread calls the display: ends first
 
+    ~Game() {
+        session.reset();
+        display.reset();
+        std::error_code ec;
+        if (!directory.empty()) fs::remove_all(directory, ec);
+    }
     bool open(std::string& error) {
         std::string pattern = (fs::temp_directory_path() / "airxonix-display-check-XXXXXX").string();
         if (!::mkdtemp(pattern.data())) { error = "no temporary directory"; return false; }
         directory = pattern;
         settings.game_dir = std::getenv("AIRXONIX_GAME_DIR");
         settings.window_mode = WindowMode::Windowed; settings.width = 1280; settings.height = 720; settings.vsync = false;
-        if (!guest::init_memory()) { error = "no memory below 4 GiB"; return false; }
-        display = new Display(settings, directory / "config.ini", directory);
+        display = std::make_unique<Display>(settings, directory / "config.ini", directory);
         if (!display->open(false, error)) return false;
         options.settings = settings; options.aspect = display->aspect(); options.clock_start = 60'000;
-        options.save_dir = directory / "saves"; options.registry_file = directory / "registry.ini";
-        session = new Session(options);
+        options.save_dir = directory / "saves";
+        session = std::make_unique<Session>(options);
         display->attach(*session);
         return true;
-    }
-    [[noreturn]] void leave(int code) {
-        session->stop();
-        session->discard_scratch();
-        if (guest::crashed()) { std::printf("crashed 1\n"); code = 1; }
-        display->close();
-        std::error_code ec;
-        fs::remove_all(directory, ec);
-        std::fflush(stdout);
-        ::_exit(code);
     }
 };
 
@@ -111,33 +105,33 @@ int latency(Game& game, const std::string& mode, int fps, int wanted) {
     if (!game.open(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
 
     struct Sample { Clock::time_point event, polled, computed, drawn; double queued = 0; const gfx::Frame* frame = nullptr; double whole = 0; };
-    static std::mutex mutex;
-    static std::optional<Sample> open_sample;
-    static std::vector<Sample> samples;
-    static std::atomic<bool> standing{false}, stop{false};
-    static std::atomic<int> resting{0};
-    static gfx::Vec3 rest;
-    static gfx::FramePtr kept;                     // keeps the address in Sample::frame from being used again
-    static Autopilot menus(0);
+    std::mutex mutex;
+    std::optional<Sample> open_sample;
+    std::vector<Sample> samples;
+    std::atomic<bool> standing{false}, stop{false};
+    std::atomic<int> resting{0};
+    gfx::Vec3 rest;
+    gfx::FramePtr kept;                            // keeps the address in Sample::frame from being used again
+    Autopilot menus(0);
     menus.set_steering(false);
-    Session* session = game.session;
-    session->on_step([session](const gfx::FramePtr& f, uint64_t step) {
+    Session& session = *game.session;
+    session.on_step([&](const gfx::FramePtr& f, uint64_t step) {
         const auto now = Clock::now();
         const GameState* s = state_of(f.get());
         if (!s) return;
-        for (const AutoKey& k : menus.update(*s, step)) deliver({InputEvent::Key, int(k.vk), k.down, 0, {}});
+        press(session, menus.update(*s, step));
         if (s->screen != Screen::Play) { standing = false; resting = 0; return; }
-        at<int32_t>(kTimeLeftMs) = 60'000; at<uint32_t>(kMineCount) = 0;
+        session.game().world.time_left_ms = 60'000; session.game().world.mine_count = 0;
         std::lock_guard l(mutex);
         const auto& p = s->player.position;
         if (open_sample && !open_sample->frame && open_sample->polled != Clock::time_point{} && (p.x != rest.x || p.z != rest.z)) {
-            open_sample->computed = now; open_sample->queued = session->input_age_ms(); open_sample->frame = f.get(); kept = f;
+            open_sample->computed = now; open_sample->queued = session.input_age_ms(); open_sample->frame = f.get(); kept = f;
         }
         if (s->player.from == s->player.to && p.x == rest.x) ++resting; else resting = 0;
         if (!open_sample) rest = p;
         standing = resting > 10;
     });
-    game.display->on_picture([](const Timeline::View& v) {
+    game.display->on_picture([&](const Timeline::View& v) {
         std::lock_guard l(mutex);
         if (!open_sample || !open_sample->frame) return;
         Sample& s = *open_sample;
@@ -146,9 +140,9 @@ int latency(Game& game, const std::string& mode, int fps, int wanted) {
         if (s.drawn == Clock::time_point{} && (later || (shows && v.alpha > 0))) s.drawn = now;
         if (s.drawn != Clock::time_point{} && s.whole == 0 && (later || (shows && v.alpha >= 1))) s.whole = ms_between(s.event, now);
     });
-    if (!session->start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
 
-    std::thread player([wanted] {
+    std::thread player([&] {
         uint32_t random = 12345;
         bool right = true;
         const auto pause = [&](int from_us, int to_us) { random = random * 1664525 + 1013904223; std::this_thread::sleep_for(std::chrono::microseconds(from_us + int((random >> 8) % uint32_t(to_us - from_us)))); };
@@ -171,12 +165,13 @@ int latency(Game& game, const std::string& mode, int fps, int wanted) {
     game.display->run([&] {
         const auto now = Clock::now();
         { std::lock_guard l(mutex); if (open_sample && open_sample->polled == Clock::time_point{}) open_sample->polled = now; }
-        return !stop && now < limit && !guest::has_exited();
+        return !stop && now < limit && !session.ended();
     });
     stop = true;
     player.join();
+    session.stop();
     const FrameStats stats = game.display->take_stats();
-    std::printf("mode %s\nfps_limit %d\nfps %.1f\nsamples %zu\ngpu_ms %.2f\nstep_compute_ms %.2f\n", mode.c_str(), fps, double(stats.presented) / stats.seconds, samples.size(), percentiles(stats.gpu).p50, session->timeline().compute_ms());
+    std::printf("mode %s\nfps_limit %d\nfps %.1f\nsamples %zu\ngpu_ms %.2f\nstep_compute_ms %.2f\n", mode.c_str(), fps, double(stats.presented) / stats.seconds, samples.size(), percentiles(stats.gpu).p50, session.timeline().compute_ms());
     const auto row = [&](const char* name, auto&& of) {
         std::vector<double> v;
         for (const Sample& s : samples) v.push_back(of(s));
@@ -190,7 +185,7 @@ int latency(Game& game, const std::string& mode, int fps, int wanted) {
     row("step_done_to_picture", [](const Sample& s) { return ms_between(s.computed, s.drawn); });
     row("event_to_picture", [](const Sample& s) { return ms_between(s.event, s.drawn); });
     row("event_to_whole_step_shown", [](const Sample& s) { return s.whole; });
-    game.leave(int(samples.size()) == wanted ? 0 : 1);
+    return int(samples.size()) == wanted ? 0 : 1;
 }
 
 // ---- replay --------------------------------------------------------------------------------------------
@@ -202,14 +197,16 @@ int replay(Game& game, const char* file, int fps) {
     game.options.replay = std::move(r);
     game.settings.fps_limit = fps;
     if (!game.open(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    static std::atomic<uint64_t> last_hash{0}, last_step{0};
-    game.session->on_step([length](const gfx::FramePtr&, uint64_t step) { last_step = step; if (step == length) last_hash = state_hash(); });
-    if (!game.session->start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    game.display->run([] { return !guest::has_exited(); });
+    Session& session = *game.session;
+    uint64_t last_hash = 0, last_step = 0;             // the game thread's until it has stopped
+    session.on_step([&](const gfx::FramePtr&, uint64_t step) { last_step = step; if (step == length) last_hash = session.fingerprint(); });
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    game.display->run([&] { return !session.ended(); });
+    session.stop();
     const FrameStats stats = game.display->take_stats();
     std::printf("fps_limit %d\nfps %.1f\nseconds %.1f\npictures %lu\nsteps %lu of %lu\nhashes_checked %lu\ndiverged_at %ld\nfinal_hash %016lx\n", fps, double(stats.presented) / stats.seconds, stats.seconds, stats.presented,
-                last_step.load(), length, game.session->hashes_checked(), game.session->diverged() ? long(*game.session->diverged()) : -1, last_hash.load());
-    game.leave(last_step == length && game.session->hashes_checked() && !game.session->diverged() ? 0 : 1);
+                last_step, length, session.hashes_checked(), session.diverged() ? long(*session.diverged()) : -1, last_hash);
+    return last_step == length && session.hashes_checked() && !session.diverged() ? 0 : 1;
 }
 
 // ---- changes -------------------------------------------------------------------------------------------
@@ -217,14 +214,19 @@ int changes(Game& game, uint64_t steps, const char* helper) {
     game.options.autopilot_mode = 0; game.options.stop_after = steps;
     std::string error;
     if (!game.open(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    static std::atomic<uint64_t> step_now{0};
-    static std::mutex mutex;
-    static std::vector<std::pair<uint64_t, uint64_t>> hashes;
-    game.session->on_step([](const gfx::FramePtr&, uint64_t step) { step_now = step; if (step % 1000 == 0) { std::lock_guard l(mutex); hashes.emplace_back(step, state_hash()); } });
-    if (!game.session->start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    Session& session = *game.session;
+    std::atomic<uint64_t> step_now{0};
+    std::vector<std::pair<uint64_t, uint64_t>> hashes; // the game thread's until it has stopped
+    session.on_step([&](const gfx::FramePtr&, uint64_t step) { step_now = step; if (step % 1000 == 0) hashes.emplace_back(step, session.fingerprint()); });
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
 
-    static std::atomic<int> focus_lost{0}, focus_gained{0}, sizes{0};
-    SDL_AddEventWatch([](void*, SDL_Event* e) { focus_lost += e->type == SDL_EVENT_WINDOW_FOCUS_LOST; focus_gained += e->type == SDL_EVENT_WINDOW_FOCUS_GAINED; sizes += e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED; return true; }, nullptr);
+    struct Seen { std::atomic<int> focus_lost{0}, focus_gained{0}, sizes{0}; } events;
+    const SDL_EventFilter count_event = [](void* to, SDL_Event* e) {
+        Seen& n = *static_cast<Seen*>(to);
+        n.focus_lost += e->type == SDL_EVENT_WINDOW_FOCUS_LOST; n.focus_gained += e->type == SDL_EVENT_WINDOW_FOCUS_GAINED; n.sizes += e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
+        return true;
+    };
+    SDL_AddEventWatch(count_event, &events);
     int count = 0;
     SDL_Window** windows = SDL_GetWindows(&count);
     SDL_Window* window = count ? windows[0] : nullptr;
@@ -248,13 +250,15 @@ int changes(Game& game, uint64_t steps, const char* helper) {
             else if (what == 5 && helper && std::system((std::string(helper) + " focus-thief 1 &").c_str()) == 0) { ++focus_changes; next = now + std::chrono::milliseconds(2500); }
             else if (what == 6) resident.push_back(resources().resident_kib);
         }
-        return !guest::has_exited();
+        return !session.ended();
     });
-    std::printf("steps %lu of %lu\npicture_switches %d\nwindow_mode_switches %d\nresizes %d\nsize_events %d\nfocus_helpers %d\nfocus_lost %d\nfocus_gained %d\nstalls %d\nresident_kib", seen, steps, picture_switches, mode_switches, resizes, sizes.load(), focus_changes, focus_lost.load(), focus_gained.load(), stalls);
+    session.stop();
+    SDL_RemoveEventWatch(count_event, &events);
+    std::printf("steps %lu of %lu\npicture_switches %d\nwindow_mode_switches %d\nresizes %d\nsize_events %d\nfocus_helpers %d\nfocus_lost %d\nfocus_gained %d\nstalls %d\nresident_kib", step_now.load(), steps, picture_switches, mode_switches, resizes, events.sizes.load(), focus_changes, events.focus_lost.load(), events.focus_gained.load(), stalls);
     for (const long r : resident) std::printf(" %ld", r);
     std::printf("\n");
-    { std::lock_guard l(mutex); for (const auto& [step, hash] : hashes) std::printf("hash@%lu %016lx\n", step, hash); }
-    game.leave(step_now >= steps && !stalls ? 0 : 1);
+    for (const auto& [step, hash] : hashes) std::printf("hash@%lu %016lx\n", step, hash);
+    return step_now >= steps && !stalls ? 0 : 1;
 }
 
 int steal_focus(double seconds) {
@@ -273,40 +277,45 @@ int steal_focus(double seconds) {
 int loads(Game& game, int wanted) {
     std::string error;
     if (!game.open(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    static std::atomic<int> loaded{0};
-    static int in_play = 0, wrong = 0, limit = 0;
-    static bool leaving = false;
-    static Autopilot menus(0);
+    std::atomic<int> loaded{0};
+    int in_play = 0, wrong = 0;
+    bool leaving = false;
+    Autopilot menus(0);
     menus.set_steering(false);
-    limit = wanted;
-    game.session->on_step([](const gfx::FramePtr& f, uint64_t step) {
+    Session& session = *game.session;
+    session.on_step([&](const gfx::FramePtr& f, uint64_t step) {
         const GameState* s = state_of(f.get());
         if (!s) return;
-        for (const AutoKey& k : menus.update(*s, step)) deliver({InputEvent::Key, int(k.vk), k.down, 0, {}});
+        press(session, menus.update(*s, step));
         if (s->screen != Screen::Play) { leaving = false; in_play = 0; return; }
         if (leaving || ++in_play < 30) return;
         // Every step of 37 levels through the 82 visits all of them in an irregular order.
-        const int n = loaded, index = n * 37 % 82;
-        const auto place = [](int i) { int mode = 0; while (i >= int((&at<uint32_t>(kLevelCounts))[mode])) i -= int((&at<uint32_t>(kLevelCounts))[mode++]); return std::pair(mode, i); };
-        if (n > 0) { const auto [mode, level] = place((n - 1) * 37 % 82); wrong += s->mode != mode || s->level != level + 1; }
-        if (n >= limit) { guest::request_exit(0); return; }
-        const auto [mode, level] = place(index);
-        at<int32_t>(kGameMode) = mode; at<int32_t>(kResumeLevelIndex) = level; at<int32_t>(kResumeScore) = 0; at<int32_t>(kResumeLives) = 3; at<int32_t>(kRestartsLeft) = 6;
-        at<int32_t>(kContinueFromRecord) = 1; at<int32_t>(kStartAgain) = 1; at<int32_t>(kLeaveConfirmed) = 1; at<int32_t>(kLeaveRequested) = 1;
+        const int n = loaded;
+        const uint32_t* const counts = session.game().data->levels.level_counts;
+        const auto place = [counts](int visit) {
+            int level = visit * 37 % 82, mode = 0;
+            while (level >= int(counts[mode])) level -= int(counts[mode++]);
+            return std::pair(mode, level + 1);
+        };
+        if (n > 0) wrong += std::pair(s->mode, s->level) != place(n - 1);
+        if (n >= wanted) { session.end(); return; }
+        const auto [mode, level] = place(n);
+        travel_to(session.game(), mode, level);
         leaving = true;
         ++loaded;
     });
-    if (!game.session->start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    game.session->timeline().set_speed(8);
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    session.timeline().set_speed(8);
     int reported = -1;
     const auto end = Clock::now() + std::chrono::seconds(360);
     std::printf("# loads  resident KiB  threads  files  renderer memory MiB\n");
     game.display->run([&] {
         if (const int n = loaded; n / 10 != reported) { reported = n / 10; const Resources r = resources(); std::printf("sample %d %ld %ld %ld %lu\n", n, r.resident_kib, r.threads, r.files, game.display->renderer_stats().video_memory >> 20); }
-        return !guest::has_exited() && Clock::now() < end;
+        return !session.ended() && Clock::now() < end;
     });
+    session.stop();
     std::printf("levels_loaded %d\nwrong_levels %d\n", loaded.load(), wrong);
-    game.leave(loaded == wanted && !wrong ? 0 : 1);
+    return loaded == wanted && !wrong ? 0 : 1;
 }
 } // namespace
 
@@ -317,7 +326,7 @@ int main(int argc, char** argv) {
     if (!std::getenv("AXY_HEADLESS_ID")) { std::puts("SKIPPED: runs only inside scripts/headless.sh"); return 77; }
     ::setenv("SDL_AUDIO_DRIVER", "dummy", 1);
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    static Game game;
+    Game game;
     if (command == "latency" && argc >= 4) return latency(game, argv[2], std::atoi(argv[3]), argc > 4 ? std::max(1, std::atoi(argv[4])) : 200);
     if (command == "replay" && argc == 4) return replay(game, argv[2], std::atoi(argv[3]));
     if (command == "changes" && argc >= 3) return changes(game, std::strtoull(argv[2], nullptr, 10), argc > 3 ? argv[3] : nullptr);

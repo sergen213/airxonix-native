@@ -13,7 +13,7 @@ namespace airxonix {
 struct ReplayEvent { uint64_t step; InputEvent input; };
 struct ReplayMark { uint64_t step; std::string kind; int value = 0; };   // "level", "capture", "bonus", "score", "death", "time over", "clear"
 struct Replay {
-    static constexpr int kVersion = 1;
+    static constexpr int kVersion = 2;
     std::string game = "airxonix", edition, application, created;         // edition: Build::id
     int step_ms = 8, screen_height = 960;
     double aspect = 4.0 / 3.0;
@@ -29,7 +29,7 @@ struct Replay {
     std::map<std::string, std::string> files;                             // name -> contents
     std::vector<ReplayEvent> events;
     std::vector<ReplayMark> marks;
-    std::vector<std::pair<uint64_t, uint64_t>> hashes;                    // step -> state hash
+    std::vector<std::pair<uint64_t, uint64_t>> hashes;                    // step -> fingerprint of the state
 
     bool save(const std::filesystem::path&, std::string& error) const;
     static bool load(const std::filesystem::path&, Replay&, std::string& error);

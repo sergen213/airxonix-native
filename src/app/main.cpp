@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <iostream>
-#include <thread>
 #include <unistd.h>
 #include "app/diagnostics.h"
 #include "app/display.h"
@@ -12,7 +11,6 @@
 #include "app/options.h"
 #include "app/session.h"
 #include "core/log.h"
-#include "guest/guest.h"
 #include "launcher/media.h"
 #include "launcher/profiles.h"
 #include "renderer/texture_cache.h"
@@ -48,7 +46,6 @@ SessionOptions session_options(const CommandLine& c) {
     o.save_dir = c.settings.save_dir.empty() ? Profiles(c.paths.data).directory(profile) : c.settings.practice ? c.settings.save_dir / "practice" : c.settings.save_dir;
     // What the program plays on its own must not end up in the player's high scores.
     o.scratch = !c.save_dir_given && (c.autopilot >= 0 || c.headless || c.action == CommandLine::Action::Benchmark || c.action == CommandLine::Action::BenchmarkSimulation);
-    o.registry_file = c.paths.config / "registry.ini";
     if (!o.scratch) o.ghost_dir = c.paths.data / "ghosts" / profile;
     o.sound = !c.no_sound;
     o.custom_level = c.custom_level;
@@ -66,14 +63,6 @@ SessionOptions session_options(const CommandLine& c) {
     }
     return o;
 }
-// The guest's threads and memory cannot be unwound; everything of ours is flushed before this.
-std::unique_ptr<Session> g_session;
-[[noreturn]] void leave(int code) {
-    if (g_session) g_session->discard_scratch();
-    std::fflush(stdout); std::fflush(stderr);
-    ::_exit(code);
-}
-
 int play(CommandLine& c) {
     std::string error;
     SessionOptions o = session_options(c);
@@ -82,33 +71,22 @@ int play(CommandLine& c) {
         if (!Replay::load(c.replay, r, error)) { std::cerr << error << '\n'; return 1; }
         o.replay = std::move(r); o.fast_forward_to = c.seek; o.record_to.clear();
     }
-    // Before any graphics driver can take addresses the game needs.
-    if (!axy::guest::init_memory()) { std::cerr << "The memory below 4 GiB that the game needs is not available.\n"; return 1; }
-    static Display display(c.settings, c.paths.config_file(), c.paths.data / "screenshots");
+    Display display(c.settings, c.paths.config_file(), c.paths.data / "screenshots");
     const auto complain = [&](const std::string& what) {
         std::cerr << what << '\n';
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "AirXonix", what.c_str(), nullptr);
     };
     if (!display.open(false, error)) { complain("No picture: " + error); return 1; }
     o.aspect = display.aspect();
-    auto& session = g_session;
-    session = std::make_unique<Session>(std::move(o));
-    display.attach(*session);
-    // Starting shows message boxes through the display, so it must not block this thread.
-    std::atomic<int> started{0};
-    std::thread starter([&] { started = session->start(error) ? 1 : -1; });
-    display.run([&] { return started >= 0 && !axy::guest::has_exited(); });
-    if (started > 0) session->let_the_game_save();
-    session->stop();
-    for (int i = 0; i < 300 && started == 0; ++i) SDL_Delay(10);
-    if (started != 0) starter.join(); else starter.detach();
-    if (started < 0 && !error.empty()) complain(error);
-    const bool crashed = axy::guest::crashed();
-    std::string problem;
-    if (!session->finish_recording(problem)) std::cerr << "The replay was not saved: " << problem << '\n';
-    if (crashed) complain("The game stopped unexpectedly. Details are in " + c.paths.log_file().string());
+    Session session(std::move(o));
+    display.attach(session);
+    if (!session.start(error)) { complain(error); return 1; }
+    display.run([&] { return !session.ended(); });
+    session.let_the_game_save();
+    session.stop();
+    if (!session.finish_recording(error)) std::cerr << "The replay was not saved: " << error << '\n';
     display.close();
-    leave(started < 0 || crashed);
+    return 0;
 }
 } // namespace
 
@@ -117,6 +95,7 @@ int main(int argc, char** argv) {
     if (const auto status = import_cli_main(args)) return *status;
     CommandLine c = parse_command_line(args);
     if (!c.error.empty()) { std::cerr << c.error << "\nTry --help.\n"; return 2; }
+    axy::log::report_crashes();
     using A = CommandLine::Action;
     if (c.action == A::Help) { std::fputs(kHelp, stdout); return 0; }
     if (c.action == A::Version) { std::printf("airxonix-native %s\n", AXY_VERSION); return 0; }
@@ -149,8 +128,8 @@ int main(int argc, char** argv) {
     }
     // Nobody listens to a run without a window.
     if (c.headless || c.action == A::BenchmarkSimulation) ::setenv("SDL_AUDIO_DRIVER", "dummy", 0);
-    if (c.action == A::BenchmarkSimulation || (c.headless && c.action == A::Play)) leave(run_headless(c, session_options(c), g_session));
+    if (c.action == A::BenchmarkSimulation || (c.headless && c.action == A::Play)) return run_headless(c, session_options(c));
     axy::log::open_file(c.paths.log_file());
-    if (c.action == A::Benchmark) leave(run_benchmark(c, session_options(c), g_session));
+    if (c.action == A::Benchmark) return run_benchmark(c, session_options(c));
     return play(c);
 }

@@ -1,4 +1,5 @@
-// Plays custom levels in the user's own game: a separate process runs it headless, this one checks what it saw.
+// Plays custom levels with the user's own data: a separate process, airxonix-trace, runs the game without a window, this one
+// checks what it saw.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -120,7 +121,7 @@ TEST(CustomLevelRun, PlacesTheRestAtRandomAndWithoutBallsTheFirstLineWins) {
     const auto done = std::ranges::find(played->samples, Screen::LevelClear, &TraceSample::screen);
     ASSERT_NE(done, played->samples.end());
     EXPECT_GE(done->percent, 100);
-    // The level after it is the original one with the original's time.
+    // The level after it is the campaign's own, with its own time.
     const auto next = std::ranges::find_if(played->samples, [](const TraceSample& s) { return s.level == 2 && s.screen == Screen::Play; });
     ASSERT_NE(next, played->samples.end());
     EXPECT_NEAR(next->time_left_ms, 61440, next->step_ms);

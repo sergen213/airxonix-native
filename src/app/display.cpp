@@ -7,9 +7,7 @@
 #include <utility>
 #include "app/keys.h"
 #include "core/log.h"
-#include "guest/guest.h"
 #include "presentation/scene.h"
-#include "win32/host.h"
 
 using namespace axy;
 namespace fs = std::filesystem;
@@ -53,25 +51,14 @@ void Display::attach(Session& s) {
     session_ = &s;
     s.on_notice([this](std::string t) { notice(std::move(t)); });
     s.on_event([this](Event e) { rumble_ = int(e) + 1; });
-    s.on_message([this](std::string t, std::string c, uint32_t f) { return message(t, c, f); });
 }
 void Display::close() {
     if (pad_) { SDL_CloseGamepad(pad_); pad_ = nullptr; }
     renderer_.reset();
     if (window_) { SDL_DestroyWindow(window_); window_ = nullptr; }
-    std::lock_guard l(mutex_);
-    for (auto& q : questions_) q->answer.set_value(1);
-    questions_.clear();
 }
 const GameState* Display::state() const { return state_of(shown_.get()); }
 void Display::notice(std::string t) { std::lock_guard l(mutex_); incoming_.push_back(std::move(t)); }
-int Display::message(const std::string& text, const std::string& caption, uint32_t flags) {
-    auto q = std::make_shared<Question>(text, caption, flags, std::promise<int>());
-    auto answer = q->answer.get_future();
-    { std::lock_guard l(mutex_); questions_.push_back(q); }
-    while (answer.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) if (guest::has_exited()) return 1;
-    return answer.get();
-}
 
 // ---- input ---------------------------------------------------------------------------------------------
 void Display::send_key(int vk, bool down, bool repeat, int scancode, bool extended) {
@@ -169,7 +156,7 @@ void Display::set_focus(bool on) {
     focused_ = on;
     if (!on) { session_->input().release_all(); held_.clear(); stick_keys_ = 0; }
     session_->timeline().set_paused(!on || user_paused_);
-    win32::set_audio_paused(!on);
+    session_->set_audio_paused(!on);
 }
 void Display::handle(const SDL_Event& e) {
     const GameState* s = state();
@@ -329,7 +316,6 @@ void Display::draw(double dt) {
     shown_ = v.current;
     wall_ += dt;
     seconds_ += session_->timeline().paused() ? 0 : dt;
-    if (!audio_set_ && state()) { audio_set_ = true; win32::set_audio_paused(!focused_); } // the device exists only now
     build_scene(v.previous, v.current, v.alpha, seconds_, settings_, scene_);
     scene_.lines.clear();
     overlay_.begin();
@@ -377,11 +363,9 @@ void Display::run(const std::function<bool()>& keep_going, bool uncapped) {
     renderer_->set_vsync(settings_.vsync && !uncapped);
     keep_stats_ = uncapped;
     session_->timeline().set_paused(!focused_ || user_paused_);
+    session_->set_audio_paused(!focused_);
     while (!quit_ && keep_going()) {
         for (SDL_Event e; SDL_PollEvent(&e);) handle(e);
-        std::vector<std::shared_ptr<Question>> ask;
-        { std::lock_guard l(mutex_); ask.swap(questions_); }
-        for (auto& q : ask) { SDL_ShowSimpleMessageBox(q->flags & 0x10 ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_INFORMATION, q->caption.c_str(), q->text.c_str(), window_); q->answer.set_value(1); }
         const auto now = Clock::now();
         const double dt = std::min(std::chrono::duration<double>(now - last).count(), 0.25);
         if (!keep_stats_ && stats_.intervals.size() >= 4096) for (auto* v : {&stats_.intervals, &stats_.cpu, &stats_.gpu}) v->erase(v->begin(), v->end() - std::min<long>(long(v->size()), 256));

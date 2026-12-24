@@ -8,36 +8,54 @@ namespace airxonix {
 namespace {
 using render::Surface;
 using render::SurfaceTag;
-using namespace draw_site;
 
-SurfaceTag tag_of(const gfx::WorldDraw& d) {
-    if (is_menu(d)) {
-        if (d.caller == kMenuFloor || d.caller == kMenuSky) return {Surface::Backdrop};
-        const Surface surface = d.state.blend ? Surface::Glow : is(d, kMenuBalls) ? Surface::Ball : is(d, kMenuMines) ? Surface::Mine : is(d, kMenuBonuses) ? Surface::Bonus
-                              : is(d, kMenuDevice) || is(d, kMenuLamps) ? Surface::Vehicle : is(d, kMenuButtons) ? Surface::InterfaceStone : d.caller == kAdvertisement ? Surface::Label : Surface::InterfaceMetal;
-        return {.surface = surface, .interface = true, .glow = is(d, kMenuLamps) ? 0.7f : 0};
+SurfaceTag menu_tag(DrawSite site, bool blend) {
+    switch (site) {
+    case DrawSite::MenuGround: case DrawSite::MenuSky: return {Surface::Backdrop};
+    case DrawSite::MenuLamp: return {.surface = blend ? Surface::Glow : Surface::Vehicle, .interface = true, .glow = 0.7f};
+    default: break;
     }
-    if (is_game_menu_button(d)) return {Surface::InterfaceStone, true};
-    if (is(d, kSigns)) return {Surface::Label, true};
-    if (is(d, kLevelTitle)) return {Surface::Glow, true};
-    if (is(d, kGlints)) return {Surface::Glow};
-    if (is(d, kCrumbs)) return {Surface::Generic};
-    if (d.caller == kShockWave || d.kind == gfx::Kind::Particles) return {Surface::Glow};
-    if (d.caller == kObjectShadow || d.caller == kBallShadow || is_wall_shadow(d)) return {Surface::Shadow};
-    if (is_floor(d)) return {Surface::Ground};
-    if (is_territory(d) || d.caller == kBorder) return {Surface::Block};
-    if (d.caller == kFrontPanel) return {Surface::Frame};
-    if (d.caller == kBackdrop) return {Surface::Backdrop};
-    if (is(d, kBallDraws)) return {Surface::Ball};
-    if (is(d, kMineDraws)) return {Surface::Mine};
-    if (is(d, kBonusDraws)) return {.surface = Surface::Bonus, .glow = 0.12f};
-    if (is(d, kDevice)) return {Surface::Vehicle};
-    if (is(d, kDeviceLamps)) return {.surface = Surface::Vehicle, .polish = 0.5f, .glow = 0.7f};
-    if (is(d, kTrailPosts)) return {.surface = Surface::Bonus, .glow = 0.18f};
-    if (is(d, kChaserBody) || is(d, kDigger)) return {Surface::Vehicle};
-    if (is(d, kChaserDome)) return {.surface = Surface::Vehicle, .polish = 0.5f, .glow = 0.6f};
-    if (is(d, kLabelDraws)) return {.surface = Surface::Label, .glow = 0.35f};
-    return {d.state.blend ? Surface::Glow : Surface::Generic};
+    const auto surface = [&] {
+        if (blend) return Surface::Glow;
+        switch (site) {
+        case DrawSite::MenuBall: return Surface::Ball;
+        case DrawSite::MenuMine: return Surface::Mine;
+        case DrawSite::MenuBonus: return Surface::Bonus;
+        case DrawSite::MenuDevice: return Surface::Vehicle;
+        case DrawSite::MenuButton: return Surface::InterfaceStone;
+        case DrawSite::BrandPicture: return Surface::Label;
+        default: return Surface::InterfaceMetal;
+        }
+    };
+    return {surface(), true};
+}
+SurfaceTag tag_of(const gfx::WorldDraw& d) {
+    const DrawSite site = site_of(d);
+    if (is_menu(site)) return menu_tag(site, d.state.blend);
+    if (is_wall_shadow(site)) return {Surface::Shadow};
+    if (is_territory(site)) return {Surface::Block};
+    switch (site) {
+    case DrawSite::GameMenuButton: return {Surface::InterfaceStone, true};
+    case DrawSite::Sign: return {Surface::Label, true};
+    case DrawSite::LevelTitle: case DrawSite::LevelNumber: return {Surface::Glow, true};
+    case DrawSite::Glint: case DrawSite::ShockWave: case DrawSite::Sparks: return {Surface::Glow};
+    case DrawSite::Crumbs: return {Surface::Generic};
+    case DrawSite::ObjectShadow: case DrawSite::BallShadow: return {Surface::Shadow};
+    case DrawSite::Floor: return {Surface::Ground};
+    case DrawSite::Border: return {Surface::Block};
+    case DrawSite::NamePlate: return {Surface::Frame};
+    case DrawSite::Background: return {Surface::Backdrop};
+    case DrawSite::Ball: return {Surface::Ball};
+    case DrawSite::Mine: return {Surface::Mine};
+    case DrawSite::Bonus: return {.surface = Surface::Bonus, .glow = 0.12f};
+    case DrawSite::DeviceRotor: case DrawSite::DeviceBody: case DrawSite::DeviceWreck:
+    case DrawSite::ChaserBody: case DrawSite::DiggerBody: case DrawSite::DiggerSpikes: return {Surface::Vehicle};
+    case DrawSite::DeviceLamp: return {.surface = Surface::Vehicle, .polish = 0.5f, .glow = 0.7f};
+    case DrawSite::ChaserDome: return {.surface = Surface::Vehicle, .polish = 0.5f, .glow = 0.6f};
+    case DrawSite::TrailPost: case DrawSite::BurningTrailPost: return {.surface = Surface::Bonus, .glow = 0.18f};
+    case DrawSite::Label: return {.surface = Surface::Label, .glow = 0.35f};
+    default: return {d.state.blend || d.kind == gfx::Kind::Particles ? Surface::Glow : Surface::Generic};
+    }
 }
 
 // Colour of the pattern around the field, in linear light. The same few textures come up again and again.
@@ -84,15 +102,15 @@ Vec3 bonus_color(BonusKind kind) {
 }
 
 float chaser_pulse(const gfx::Frame& f) {
-    const auto body = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return is(d, kChaserBody); });
-    const auto dome = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return is(d, kChaserDome); });
+    const auto body = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return site_of(d) == DrawSite::ChaserBody; });
+    const auto dome = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return site_of(d) == DrawSite::ChaserDome; });
     if (body == f.world_draws.end() || dome == f.world_draws.end()) return 0;
     constexpr float kMiddle = 0.0017f, kSwing = 0.001f;        // 0x413b30
     return std::clamp((dome->origin.y - body->origin.y - kMiddle) / (2 * kSwing) + 0.5f, 0.f, 1.f);
 }
 
 float picture_brightness(const gfx::Frame& f) {
-    const auto d = std::ranges::find(f.world_draws, kBorder, &gfx::WorldDraw::caller);
+    const auto d = std::ranges::find(f.world_draws, DrawSite::Border, site_of);
     return d == f.world_draws.end() ? 1 : std::clamp(std::max({d->rgb.x, d->rgb.y, d->rgb.z}), 0.f, 1.f);
 }
 
@@ -105,7 +123,7 @@ void collect_lights(const gfx::Frame& f, const GameState* before, const GameStat
     const auto add = [&](Vec3 p, Vec3 color, float radius) { if (out.size() < limit) out.push_back({p, color, radius}); };
     const auto between = [&](Vec3 a, Vec3 b) { return before && length(b - a) < 6 * kCellSize ? mix(a, b, alpha) : b; };
     const float time = float(seconds);
-    const auto device = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return is(d, kDevice); });
+    const auto device = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return is_device(site_of(d)); });
     const bool flying = device != f.world_draws.end();
     const Vec3 player = player_position(before, *now, alpha);
 
@@ -145,7 +163,7 @@ void collect_lights(const gfx::Frame& f, const GameState* before, const GameStat
         const Vec3 color{float(c >> 16 & 255) / 255, float(c >> 8 & 255) / 255, float(c & 255) / 255};
         add(player + Vec3{0, 0.01f, 0}, color * (steady ? 0.5f : std::min(float(now->burst_time_left_ms) / 600, 1.2f)), 0.08f);
     }
-    if (flying) for (const gfx::WorldDraw& d : f.world_draws) if (is(d, kDeviceLamps)) { // each lamp lights the ground it passes over
+    if (flying) for (const gfx::WorldDraw& d : f.world_draws) if (site_of(d) == DrawSite::DeviceLamp) { // each lamp lights the ground it passes over
         const Vec3 from_player = d.origin - now->player.position;
         add(player + from_player, Vec3{1, 0.85f, 0.6f} * 0.3f, 0.012f);
     }
@@ -154,7 +172,7 @@ void collect_lights(const gfx::Frame& f, const GameState* before, const GameStat
 Ambience ambience(const gfx::Frame& f, const GameState* s) {
     Ambience a{{0.45f, 0.6f, 0.85f}, {1, 0.96f, 0.88f}, {0.3f, 0.28f, 0.2f}};
     if (!s || !in_level(s->screen)) return a;
-    const auto d = std::ranges::find(f.world_draws, kBackdrop, &gfx::WorldDraw::caller);
+    const auto d = std::ranges::find(f.world_draws, DrawSite::Background, site_of);
     if (d != f.world_draws.end() && d->state.texture < f.textures.size() && f.textures[d->state.texture].rgba && !f.textures[d->state.texture].rgba->empty()) {
         const Vec3 around = average_color(f.textures[d->state.texture]);
         a.sky = mix(a.sky, with_brightness_of(around, a.sky), 0.45f);

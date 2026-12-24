@@ -1,5 +1,6 @@
 // airxonix-trace: runs the user's game without a window or sound, plays it through its own keys and records what the
-// inspectors show. A separate program because the game needs fixed addresses in its process.
+// inspectors show. A program of its own, so that a
+// recording can be stopped at any time and the editor stays responsive.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -20,10 +21,8 @@
 #include "core/log.h"
 #include "editor/moment.h"
 #include "editor/trace.h"
-#include "game/adapter.h"
 #include "game/levels.h"
 #include "gfx/reference.h"
-#include "guest/guest.h"
 #include "presentation/autopilot.h"
 #include "presentation/snapshot.h"
 
@@ -52,8 +51,7 @@ constexpr const char* kUsage =
     "Step 0 is the first step under the player's control. Without --live it prints one line of JSON per level event.\n";
 
 struct Options {
-    StartOptions start;
-    std::filesystem::path level, trace, replay;
+    std::filesystem::path game_dir, save_dir, level, trace, replay;
     std::multimap<uint64_t, std::string> frames;
     int mode = 0;
     uint64_t steps = 4000, every = 1;
@@ -119,9 +117,12 @@ bool save(const Moment& m, const std::string& file) {
     return good;
 }
 
-class Recorder final : public win32::Host {
+constexpr uint32_t kStepMs = 8;
+
+// Watches the session and steers it. Everything but the constructor and finish() runs on the game's thread.
+class Recorder {
 public:
-    explicit Recorder(Options o) : o_(std::move(o)), pilot_(o_.mode) {
+    explicit Recorder(const Options& o) : o_(o), pilot_(o.mode) {
         if (!o_.trace.empty()) out_.open(o_.trace, std::ios::binary | std::ios::trunc);
         pilot_.set_steering(!o_.stand_still && !o_.live);
     }
@@ -130,14 +131,14 @@ public:
     void listen() { if (o_.live) remote_.listen(); }
     void finish() { out_.close(); }
 
-    void present(std::shared_ptr<gfx::Frame> f) override {
+    void observe_step(Session& session, const gfx::FramePtr& f) {
         ++step_;
         const GameState* const s = state_of(f.get());
         if (!s) return;
         if (o_.live || !o_.frames.empty()) keeper_.add(f);
         if (!play_ && s->screen == Screen::Play) {
             play_ = step_;
-            write(TraceWriter::header(int(win32::time_step()), custom_level_active()));
+            write(TraceWriter::header(int(kStepMs), s->custom_level));
         }
         if (!o_.live && (s->screen != screen_ || s->level != level_)) event(*s);
         const uint64_t n = step_ - play_;
@@ -145,38 +146,40 @@ public:
         if (play_) for (auto [it, end] = o_.frames.equal_range(n); it != end; ++it) save(keeper_.now(), it->second);
         if (play_ && o_.live) {
             Remote::Turn turn;
-            while (turn = remote_.wait(win32::time_step()), !turn.frame.empty())
+            while (turn = remote_.wait(kStepMs), !turn.frame.empty())
                 write(std::format("{{\"event\":\"frame\",\"step\":{},\"written\":{}}}\n", n, save(keeper_.now(), turn.frame)));
-            for (const AutoKey k : turn.keys) win32::post_key(k.vk, 0, false, k.down, false);
+            press(session, turn.keys);
             pilot_.set_steering(turn.autopilot);
-            if (turn.quit || !in_level(s->screen)) return stop(turn.quit ? "quit" : "game-over");
+            if (turn.quit || !in_level(s->screen)) return stop(session, turn.quit ? "quit" : "game-over");
         }
-        for (const AutoKey k : pilot_.update(*s, step_)) win32::post_key(k.vk, 0, false, k.down, false);
-        if (pilot_.mode_refused()) return stop("mode-refused");
-        if (!play_) { if (step_ > 20'000) stop("no-level"); return; }
+        press(session, pilot_.update(*s, step_));
+        if (pilot_.mode_refused()) return stop(session, "mode-refused");
+        if (!play_) { if (step_ > 20'000) stop(session, "no-level"); return; }
         if (o_.live) return;
-        if (n >= o_.steps) stop("steps");
-        else if (o_.until_next && s->level > 1 && s->screen == Screen::Play) stop("next-level");
+        if (n >= o_.steps) stop(session, "steps");
+        else if (o_.until_next && s->level > 1 && s->screen == Screen::Play) stop(session, "next-level");
     }
-    int message_box(std::string_view text, std::string_view, uint32_t) override { std::fprintf(stderr, "game: %.*s\n", int(text.size()), text.data()); return 1; }
 
 private:
     void write(const std::string& line) {
         if (out_.is_open()) out_ << line;
         if (o_.live) { std::fwrite(line.data(), 1, line.size(), stdout); std::fflush(stdout); }
     }
-    void stop(const char* why) {
+    static void press(Session& session, const std::vector<AutoKey>& keys) {
+        for (const AutoKey k : keys) session.input().push({InputEvent::Key, int(k.vk), k.down ? 1 : 0, 0, {}}, 0);
+    }
+    void stop(Session& session, const char* why) {
         if (stopped_) return;
         stopped_ = true;
         if (!o_.live) std::printf("{\"event\":\"end\",\"reason\":\"%s\",\"steps\":%lu}\n", why, play_ ? step_ - play_ : 0);
-        guest::request_exit(0);
+        session.end();
     }
     void event(const GameState& s) {
         screen_ = s.screen; level_ = s.level;
         if (!in_level(s.screen)) return;
         std::printf("{\"event\":\"screen\",\"step\":%ld,\"screen\":\"%s\",\"mode\":%d,\"level\":%d,\"custom\":%s,\"score\":%d,\"lives\":%d,\"percent\":%d,\"time_left_ms\":%d,"
                     "\"filled\":%d,\"goal\":%d,\"balls\":%u,\"mines\":%u,\"player\":[%d,%d]}\n",
-            play_ ? long(step_ - play_) : -1L, std::string(screen_name(s.screen)).c_str(), s.mode, s.level, custom_level_active() ? "true" : "false", s.score, s.lives, s.percent, s.time_left_ms,
+            play_ ? long(step_ - play_) : -1L, std::string(screen_name(s.screen)).c_str(), s.mode, s.level, s.custom_level ? "true" : "false", s.score, s.lives, s.percent, s.time_left_ms,
             s.filled_cells, s.required_cells, s.ball_count, s.mine_count, s.player.from.x, s.player.from.z);
     }
     Options o_;
@@ -202,8 +205,8 @@ bool parse(int argc, char** argv, Options& o) {
         char* end = nullptr;
         const auto number = std::strtoull(v, &end, 10);
         const bool whole = end != v && !*end;
-        if (a == "--game") o.start.game_dir = v;
-        else if (a == "--save") o.start.save_dir = v;
+        if (a == "--game") o.game_dir = v;
+        else if (a == "--save") o.save_dir = v;
         else if (a == "--level") o.level = v;
         else if (a == "--trace") o.trace = v;
         else if (a == "--replay") o.replay = v;
@@ -213,46 +216,64 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--frame" && *end == ':' && end != v && end[1]) o.frames.emplace(number, end + 1);
         else return false;
     }
-    return !o.start.game_dir.empty() && !o.start.save_dir.empty();
+    return !o.game_dir.empty() && !o.save_dir.empty();
 }
 
+SessionOptions session_options(const Options& o) {
+    SessionOptions s;
+    s.settings.game_dir = o.game_dir;
+    s.settings.step_ms = int(kStepMs);
+    s.settings.input_buffer_ms = 0;
+    s.save_dir = o.save_dir;
+    s.sound = false;
+    s.unlimited = true;
+    s.clock_start = 60'000;
+    return s;
+}
+void wait_for_end(const Session& session) { while (!session.ended()) std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+
 // Plays a recording up to the last frame asked for.
-int play_replay(const Options& o) {
-    std::string error;
-    SessionOptions options;
+bool play_replay(const Options& o, std::string& error) {
+    SessionOptions options = session_options(o);
     options.replay.emplace();
-    static std::atomic<bool> written{true};
-    static std::atomic<uint64_t> missing;
-    missing = o.frames.size();
-    if (o.frames.empty()) error = "--replay needs a frame to write";
-    else if (Replay::load(o.replay, *options.replay, error)) {
-        const uint64_t last = o.frames.rbegin()->first;
-        if (last > options.replay->steps) error = std::format("the recording has only {} steps", options.replay->steps);
-        else {
-            options.settings.game_dir = o.start.game_dir;
-            options.save_dir = o.start.save_dir;
-            options.registry_file = o.start.save_dir / "registry.ini";
-            options.aspect = options.replay->aspect;
-            options.sound = false;
-            options.unlimited = true;
-            auto* session = new Session(std::move(options)); // the guest thread uses it until the process ends
-            static MomentKeeper keeper;
-            session->on_step([session, last, frames = o.frames](const gfx::FramePtr& f, uint64_t step) {
-                if (step > last) return;
-                if (state_of(f.get())) keeper.add(f);
-                for (auto [it, end] = frames.equal_range(step); it != end; ++it) { Moment m = keeper.now(); if (m.current != f) m = {nullptr, f, {}}; if (!save(m, it->second)) written = false; --missing; }
-                if (step < last) return;
-                std::printf("{\"event\":\"replay\",\"step\":%lu,\"diverged\":%s}\n", step, session->diverged() ? "true" : "false");
-                guest::request_exit(0);
-            });
-            if (session->start(error)) while (!guest::has_exited()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            session->discard_scratch();
-            if (error.empty() && (missing || guest::crashed())) error = "the recording ended before the frame";
-        }
-    }
-    if (!error.empty()) std::fprintf(stderr, "airxonix-trace: %s\n", error.c_str());
-    return error.empty() && written ? 0 : 1;
+    if (o.frames.empty()) { error = "--replay needs a frame to write"; return false; }
+    if (!Replay::load(o.replay, *options.replay, error)) return false;
+    const uint64_t last = o.frames.rbegin()->first;
+    if (last > options.replay->steps) { error = std::format("the recording has only {} steps", options.replay->steps); return false; }
+    options.aspect = options.replay->aspect;
+    size_t missing = o.frames.size();
+    bool written = true;
+    MomentKeeper keeper;
+    Session session(std::move(options));
+    session.on_step([&](const gfx::FramePtr& f, uint64_t step) {
+        if (step > last) return;
+        keeper.add(f);
+        for (auto [it, end] = o.frames.equal_range(step); it != end; ++it) { written &= save(keeper.now(), it->second); --missing; }
+        if (step < last) return;
+        std::printf("{\"event\":\"replay\",\"step\":%lu,\"diverged\":%s}\n", step, session.diverged() ? "true" : "false");
+        session.end();
+    });
+    if (!session.start(error)) return false;
+    wait_for_end(session);
+    session.stop();
+    if (missing) error = "the recording ended before the frame";
+    return !missing && written;
+}
+
+bool record(const Options& o, std::string& error) {
+    SessionOptions options = session_options(o);
+    options.custom_level = o.level;
+    Recorder recorder(o);
+    if (!recorder.ready()) { error = "the recording cannot be written"; return false; }
+    Session session(std::move(options));
+    session.on_step([&](const gfx::FramePtr& f, uint64_t) { recorder.observe_step(session, f); });
+    recorder.listen();
+    if (!session.start(error)) return false;
+    wait_for_end(session);
+    session.stop();
+    recorder.finish();
+    if (!recorder.played()) error = "no level was played";
+    return recorder.played();
 }
 } // namespace
 
@@ -262,24 +283,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--help")) { std::fputs(kUsage, stdout); return 0; }
     if (!parse(argc, argv, o)) { std::fputs(kUsage, stderr); return 2; }
     std::string error;
-    const auto fail = [&] { std::fprintf(stderr, "airxonix-trace: %s\n", error.c_str()); std::fflush(nullptr); std::_Exit(1); };
-    if (!o.replay.empty()) { const int code = play_replay(o); std::fflush(nullptr); std::_Exit(code); }
-    std::optional<CustomLevel> level;
-    if (!o.level.empty() && !(level = load_level(o.level, error))) fail();
-    o.start.registry_file = o.start.save_dir / "registry.ini";
-    o.start.sound = false;
-    o.start.sleep_really = false;
-    const StartOptions start = o.start;
-    static std::optional<Recorder> host; // the guest thread uses it until the process ends
-    host.emplace(std::move(o));
-    if (!host->ready()) { error = "the recording cannot be written"; fail(); }
-    proton::set_frame_hook([](gfx::Frame& f) { finish_frame(f); });
-    if (!start_game(start, *host, error)) fail();
-    if (level && !install_custom_level(*level, error)) fail();
-    host->listen();
-    while (!guest::has_exited()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the guest thread leaves present()
-    host->finish();
+    const bool good = o.replay.empty() ? record(o, error) : play_replay(o, error);
+    if (!error.empty()) std::fprintf(stderr, "airxonix-trace: %s\n", error.c_str());
     std::fflush(nullptr);
-    std::_Exit(guest::crashed() || !host->played() ? 1 : 0); // the guest's threads cannot be joined
+    std::_Exit(good ? 0 : 1); // the thread that reads the commands may still wait for a line
 }

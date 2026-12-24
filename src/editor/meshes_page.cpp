@@ -18,19 +18,15 @@
 
 namespace airxonix::editor {
 namespace {
-// Which part of the game drew something, by return address in the reference build; see docs/rendering-analysis.md.
+// Which part of the game drew something.
 QString site_name(const axy::gfx::WorldDraw& d) {
-    namespace site = draw_site;
-    struct Kind { std::initializer_list<uint32_t> sites; const char* name; };
-    static const Kind kKinds[] = {{site::kBallDraws, "Balls"}, {site::kMineDraws, "Mines"}, {site::kGlints, "Highlights"}, {site::kBonusDraws, "Bonuses"}, {site::kTrailPosts, "Trail"}, {site::kDevice, "Player"}, {site::kDeviceLamps, "Lamps of the player"},
-        {site::kChaserBody, "Chaser"}, {site::kChaserDome, "Chaser"}, {site::kDigger, "Digger"}, {site::kLabelDraws, "Rising signs"}, {site::kSigns, "Signs"}, {site::kLevelTitle, "Level title"}, {site::kCrumbs, "Particles: pieces"}, {site::kSparks, "Particles: sparks"},
-        {{site::kBorder}, "Frame"}, {{site::kBackdrop}, "Background"}, {{site::kFrontPanel}, "Name plate"}, {{site::kObjectShadow}, "Object shadows"}, {{site::kBallShadow}, "Ball shadows"}, {{site::kShockWave}, "Shock wave"}};
-    for (const Kind& k : kKinds) if (site::is(d, k.sites)) return k.name;
-    if (site::is_floor(d)) return "Open ground";
-    if (site::is_territory(d)) return "Filled ground";
-    if (site::is_wall_shadow(d)) return "Wall shadows";
-    if (site::is_menu(d)) return "Menu";
-    return QString("Drawn at 0x%1").arg(d.caller, 0, 16);
+    static constexpr const char* kNames[] = {
+        "Unknown", "Frame", "Name plate", "Background", "Open ground", "Filled ground", "Rising ground", "Walls, far side", "Walls, left side", "Walls, right side", "Wall shadows", "Wall shadows", "Object shadows", "Ball shadows",
+        "Balls", "Mines", "Highlights", "Bonuses", "Trail", "Burning trail", "Player: rotor", "Player: body", "Player: lamps", "Player: lost rotor", "Chaser", "Chaser: dome", "Digger", "Digger: spikes",
+        "Rising signs", "Signs", "Level title", "Level number", "Buttons of the game menu", "Particles: pieces", "Particles: sparks", "Shock wave",
+        "Menu: ground", "Menu: sky", "Menu: backdrop", "Menu: title", "Menu: publisher's picture", "Menu: buttons", "Menu: sliders", "Menu: balls", "Menu: mines", "Menu: bonuses", "Menu: player", "Menu: lamps"};
+    static_assert(std::size(kNames) == size_t(DrawSite::Count));
+    return kNames[size_t(site_of(d))];
 }
 constexpr int kDraw = Qt::UserRole;
 

@@ -21,6 +21,8 @@ struct StartOptions {
     std::string audio_device;
     axy::audio::Output sound_output = axy::audio::Output::Original;
     std::function<bool(uint32_t, uint32_t, float (&)[3])> adjust; // see proton::Options::adjust
+    bool high_quality = true;               // of the engine's settings: more corners and particles, additive blending
+    std::function<void()> before_start;     // the program is loaded and hooked, but has not run yet: for hooks of one's own
 };
 // Loads the user's files and starts the game's own code. One game per process.
 bool start_game(const StartOptions&, axy::win32::Host&, std::string& error);

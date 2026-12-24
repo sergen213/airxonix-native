@@ -12,9 +12,9 @@
 //     --merge <file.json,…>   no game: joins the reports of several partial tours
 //     --trace                 events on stderr
 //
-// The tour goes to a level the way the game itself does when a saved game is loaded: it fills in the variables of the resumed session
+// The tour goes to a level the way the game itself does when a saved game is loaded: it fills in the progress to resume
 // and asks to leave the round. Everything after that is real play through key presses. A check that found nothing to look at is
-// UNVERIFIED, never PASS. Exit code: 0 nothing failed, 1 a check failed or the game crashed, 77 no game data.
+// UNVERIFIED, never PASS. Exit code: 0 nothing failed, 1 a check failed or the game ended too early, 77 no game data.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -28,12 +28,13 @@
 #include <sstream>
 #include <thread>
 #include <nlohmann/json.hpp>
-#include "game/adapter.h"
-#include "game/state_hash.h"
+#include "app/session.h"
+#include "core/log.h"
+#include "game/game.h"
 #include "gfx/reference.h"
-#include "guest/guest.h"
 #include "presentation/autopilot.h"
 #include "presentation/snapshot.h"
+#include "travel.h"
 
 using namespace axy;
 using namespace airxonix;
@@ -41,10 +42,6 @@ using nlohmann::json;
 namespace {
 constexpr const char* kModeNames[] = {"Easy", "Classic", "Modern", "Hard", "Extreme"};
 constexpr int kModes = 5;
-
-template <class T> T& at(uint32_t reference) { return guest::ref<T>(guest_address(reference)); }
-int levels_in(int mode) { return int((&at<uint32_t>(kLevelCounts))[mode]); }
-const LevelRecord& record_of(int mode, int level) { return (&at<LevelRecord>(kLevelTable))[(&at<uint32_t>(kFirstLevelIndexes))[mode] + uint32_t(level) - 1]; }
 
 enum Check : size_t { Loading, Picture, PlayerStart, EnemyStart, Movement, Capture, Percent, Timer, Score, Bonus, LifeLoss, Restart, Completion, NextLevel, kChecks };
 constexpr std::array<const char*, kChecks> kCheckNames{"loading", "picture", "player start", "enemy start", "movement", "capture", "percent", "timer", "score", "bonus", "life loss", "restart", "completion", "next level"};
@@ -87,7 +84,8 @@ int filled_in(const GameState& s) { return int(std::ranges::count_if(s.field, []
 
 struct Target { int mode, level; auto operator<=>(const Target&) const = default; };
 
-struct Tour final : win32::Host {
+struct Tour {
+    Session* session = nullptr;
     std::vector<Target> targets;             // the tour
     std::string only;                        // --levels
     std::vector<int> through;                // --play-through, --lose
@@ -102,15 +100,13 @@ struct Tour final : win32::Host {
     uint64_t steps = 0, hash = 1469598103934665603ull;
     bool done = false;
 
-    void present(std::shared_ptr<gfx::Frame> f) override {
+    void observe_step(const gfx::FramePtr& f) { // game thread
         ++steps;
-        const GameState* s = state_of(f.get());
-        if (s && !done) step(*f, *s);
+        if (steps % 500 == 0) hash = (hash ^ session->fingerprint()) * 1099511628211ull;
+        if (const GameState* s = state_of(f.get())) step(*f, *s);
         previous_ = f;
-        if (done) guest::request_exit(0);
+        if (done) session->end();
     }
-    void between_steps() override { if (steps % 500 == 0) hash = (hash ^ state_hash()) * 1099511628211ull; }
-    int message_box(std::string_view t, std::string_view, uint32_t) override { std::printf("message box: %.*s\n", int(t.size()), t.data()); return 1; }
 
 private:
     enum class Stage { Travel, Arrive, LoseLife, LifeLost, Restarted, Play, Cleared, Through };
@@ -125,12 +121,15 @@ private:
     bool game_over_ = false;
     int through_level_ = 0, through_restarts_ = 0, through_best_ = 0;
 
+    const LevelTable& table() const { return session->game().data->levels; }
+    int levels_in(int mode) const { return int(table().level_counts[mode]); }
+    const LevelRecord& record_of(int mode, int level) const { return table().levels[table().first_levels[mode] + uint32_t(level) - 1]; }
     Target target() const { return targets[at_]; }
     LevelReport& report() { return reports[target()]; }
     void log(const GameState& s, const std::string& what) const {
         if (trace) std::fprintf(stderr, "%8lu  %s %d  %-12s %3d %%  %2d lives  %5.1f s  %s\n", (unsigned long)steps, kModeNames[std::clamp(s.mode, 0, kModes - 1)], s.level, std::string(screen_name(s.screen)).c_str(), s.percent, s.lives, s.time_left_ms / 1024.0, what.c_str());
     }
-    void key(uint32_t vk, bool down) { win32::post_key(vk, 0, vk >= 0x25 && vk <= 0x28, down, false); }
+    void key(uint32_t vk, bool down) { session->input().push({InputEvent::Key, int(vk), down ? 1 : 0, 0, {}}, 0); }
     void hold(uint32_t vk) { if (vk == held_) return; if (held_) key(held_, false); held_ = vk; if (vk) key(vk, true); }
     void next_target() {
         stage_ = Stage::Travel;
@@ -156,19 +155,6 @@ private:
         if (targets.empty()) done = true;
     }
 
-    // What load_game_in_play (0x417700) does after a slot was chosen.
-    void travel(Target t) {
-        at<int32_t>(kGameMode) = t.mode;
-        at<int32_t>(kResumeLevelIndex) = t.level - 1;
-        at<int32_t>(kResumeScore) = 0;
-        at<int32_t>(kResumeLives) = 3;
-        at<int32_t>(kRestartsLeft) = 6; // leaving takes one off
-        at<int32_t>(kContinueFromRecord) = 1;
-        at<int32_t>(kStartAgain) = 1;
-        at<int32_t>(kLeaveConfirmed) = 1;
-        at<int32_t>(kLeaveRequested) = 1;
-    }
-
     void step(const gfx::Frame& f, const GameState& s) {
         const GameState* p = state_of(previous_.get());
         const bool entered = !p || p->screen != s.screen;
@@ -180,7 +166,7 @@ private:
         const bool playing = s.screen == Screen::Play;
         switch (stage_) {
         case Stage::Travel: // through the menus to any level, then to the wanted one
-            if (playing) { drop_pilot(); travel(target()); stage_ = Stage::Arrive; log(s, text("to %s %d", kModeNames[target().mode], target().level)); return; }
+            if (playing) { drop_pilot(); travel_to(session->game(), target().mode, target().level); stage_ = Stage::Arrive; log(s, text("to %s %d", kModeNames[target().mode], target().level)); return; }
             drive(f, s);
             break;
         case Stage::Arrive:
@@ -249,20 +235,20 @@ private:
 
     // The table must show the name and the score of this game afterwards. Returns whether the pilot has to wait.
     bool enter_name(const GameState& s) {
-        if (name_since_ == 0) { name_since_ = steps; ++names_asked; score_to_find_ = s.score; }
+        if (name_since_ == 0) { name_since_ = steps; ++names_asked; score_to_find_ = s.score; mode_to_find_ = s.mode; }
         const uint64_t waited = steps - name_since_;
         if (!s.takes_keys || waited < 20 || waited > 200) return waited <= 200;
-        if (waited % 40 == 20) { win32::post_text("PILOT"); return true; }
+        if (waited % 40 == 20) { session->input().push({InputEvent::Text, 0, 0, 0, "PILOT"}, 0); return true; }
         if (waited % 40 == 30) { key(0x0d, true); key(0x0d, false); }
         return true;
     }
     void check_name() {
-        const HighScoreTable& table = at<HighScoreTable>(kShownHighScores);
-        for (size_t i = 0; i < kHighScoreRows; ++i) if (!std::memcmp(table.names[i], "PILOT", 5) && int(table.scores[i]) == score_to_find_) { ++names_kept; break; }
+        const HighScoreTable& scores = session->game().high_scores.tables[mode_to_find_];
+        for (size_t i = 0; i < kHighScoreRows; ++i) if (!std::memcmp(scores.names[i], "PILOT", 5) && int(scores.scores[i]) == score_to_find_) { ++names_kept; break; }
         name_since_ = 0;
     }
     uint64_t name_since_ = 0;
-    int score_to_find_ = 0;
+    int score_to_find_ = 0, mode_to_find_ = 0;
 
     void play(const gfx::Frame& f, const GameState* p, const GameState& s, bool entered) {
         LevelReport& r = report();
@@ -470,7 +456,7 @@ private:
     }
 };
 
-json to_json(const Tour& t, bool crashed) {
+json to_json(const Tour& t, const std::string& edition) {
     json levels = json::array();
     for (const auto& [target, r] : t.reports) {
         json checks;
@@ -478,7 +464,7 @@ json to_json(const Tour& t, bool crashed) {
         levels.push_back({{"mode", target.mode}, {"level", target.level}, {"balls", r.balls}, {"hard_balls", r.hard_balls}, {"mines", r.mines}, {"chaser", r.chaser}, {"digger", r.digger}, {"games", r.games},
                           {"lives_lost", r.lives_lost}, {"captures", r.captures}, {"best_percent", r.best_percent}, {"cleared", r.cleared()}, {"time_left_ms", r.clear_ms}, {"clear_percent", r.clear_percent}, {"bonuses", r.bonuses}, {"steps", r.steps}, {"checks", checks}});
     }
-    return {{"build", running_build() ? running_build()->id : ""}, {"steps", t.steps}, {"hash", text("%016lx", (unsigned long)t.hash)}, {"crashed", crashed}, {"names_asked", t.names_asked}, {"names_kept", t.names_kept}, {"levels", levels}, {"play_through", t.through_results}};
+    return {{"build", edition}, {"steps", t.steps}, {"hash", text("%016lx", (unsigned long)t.hash)}, {"names_asked", t.names_asked}, {"names_kept", t.names_kept}, {"levels", levels}, {"play_through", t.through_results}};
 }
 
 std::string to_markdown(const json& report) {
@@ -511,19 +497,19 @@ std::string to_markdown(const json& report) {
     }
     for (const json& line : report["play_through"]) o << "- " << line.get<std::string>() << '\n';
     o << "- names entered in the high scores: " << report["names_kept"] << " of " << report["names_asked"] << " found in the table with their score\n";
-    o << "- build " << report["build"].get<std::string>() << ", " << report["steps"] << " steps, state hash " << report["hash"].get<std::string>() << ", crashed: " << (report["crashed"] ? "yes" : "no") << '\n';
+    o << "- build " << report["build"].get<std::string>() << ", " << report["steps"] << " steps, state hash " << report["hash"].get<std::string>() << '\n';
     return o.str();
 }
 bool all_well(const json& report) {
-    if (report["crashed"] || report["names_asked"] != report["names_kept"] || (report["levels"].empty() && report["play_through"].empty())) return false;
+    if (report["names_asked"] != report["names_kept"] || (report["levels"].empty() && report["play_through"].empty())) return false;
     for (const json& l : report["levels"]) for (const json& c : l["checks"]) if (c["status"] == "FAIL") return false;
     return true;
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    setenv("SDL_AUDIO_DRIVER", "dummy", 1);
-    static Tour tour;
+    log::set_level("warn");
+    Tour tour;
     std::filesystem::path save, markdown, json_file;
     std::string through, merge;
     uint32_t clock_start = 60'000, step_ms = 8;
@@ -564,7 +550,6 @@ int main(int argc, char** argv) {
             all["steps"] = all["steps"].get<uint64_t>() + part["steps"].get<uint64_t>();
             all["hash"] = all["hash"].get<std::string>() + " " + part["hash"].get<std::string>();
             for (const char* sum : {"names_asked", "names_kept"}) all[sum] = all[sum].get<int>() + part[sum].get<int>();
-            all["crashed"] = all["crashed"].get<bool>() || part["crashed"].get<bool>();
         }
         std::sort(all["levels"].begin(), all["levels"].end(), [](const json& a, const json& b) { return std::pair(a["mode"].get<int>(), a["level"].get<int>()) < std::pair(b["mode"].get<int>(), b["level"].get<int>()); });
         return publish(all);
@@ -579,15 +564,23 @@ int main(int argc, char** argv) {
         if (!mkdtemp(pattern.data())) return 2;
         save = pattern;
     }
-    StartOptions o;
-    o.game_dir = game; o.save_dir = save; o.registry_file = save / "registry.ini"; o.sound = false; o.sleep_really = false; o.height = 480; o.clock_start = clock_start; o.step_ms = step_ms;
-    proton::set_frame_hook(finish_frame);
-    std::string error;
-    if (!start_game(o, tour, error)) { std::printf("failed: %s\n", error.c_str()); return 1; }
-    while (!guest::has_exited()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    SessionOptions o;
+    o.settings.game_dir = game; o.settings.step_ms = int(step_ms); o.settings.input_buffer_ms = 0;
+    o.save_dir = save; o.sound = false; o.unlimited = true; o.clock_start = clock_start;
+    int result = 1;
+    {
+        Session session(std::move(o));
+        tour.session = &session;
+        session.on_step([&](const gfx::FramePtr& f, uint64_t) { tour.observe_step(f); });
+        std::string error;
+        if (session.start(error)) {
+            while (!session.ended()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            session.stop();
+            result = publish(to_json(tour, session.game().data->edition));
+            if (!tour.done) { std::puts("the game ended before the tour was over"); result = 1; }
+        } else std::printf("failed: %s\n", error.c_str());
+    }
     if (tour.trace && tour.thinking_steps) std::fprintf(stderr, "pilot: %.3f ms per step on average, longest %.1f ms, %.2f %% of the steps over 8 ms\n", tour.thinking_ms / double(tour.thinking_steps), tour.longest_thought_ms, 100.0 * double(tour.thoughts_over_8_ms) / double(tour.thinking_steps));
-    const int result = publish(to_json(tour, guest::crashed()));
     if (own_save) { std::error_code ec; std::filesystem::remove_all(save, ec); }
-    _Exit(result);
+    return result;
 }

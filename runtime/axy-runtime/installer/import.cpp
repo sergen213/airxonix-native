@@ -240,6 +240,17 @@ MaybeFailure stage(const Job& job, const Source& source, const Staging& staging,
     const std::string executable = ascii_lower(job.game.executable);
     if (std::ranges::none_of(out.files, [&](const FileEntry& f) { return ascii_lower(f.path) == executable && f.sha256 == copy.version.exe_sha256; }))
         return Failure{Error::InvalidData, "The source changed while it was being read."};
+    if (const auto& derived = job.game.derived) {
+        std::error_code ec;
+        fs::remove(out.dir / derived->path, ec);     // one from another computer may have been imported with the folder
+        std::erase_if(out.files, [&](const FileEntry& f) { return ascii_lower(f.path) == ascii_lower(derived->path); });
+        std::string why;
+        if (derived->make(out.dir, why)) {
+            std::vector<FileEntry> made{{derived->path, fs::file_size(out.dir / derived->path, ec), {}}};
+            if (auto f = hash_files(job, out.dir, made)) return f;
+            out.files.push_back(std::move(made.front()));
+        } else job.log.line(std::format("{} was not made: {}", derived->path, why));
+    }
     job.log.line(std::format("staged and hashed {} files", out.files.size()));
     return std::nullopt;
 }

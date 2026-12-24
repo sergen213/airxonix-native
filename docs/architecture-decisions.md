@@ -2,7 +2,20 @@
 
 Short records: why something is as it is, what else was possible, what it costs. State of 2026-12-24.
 
+## 0. The game is rewritten; the original becomes the reference
+
+- **Context.** On 2026-12-24 the user changed the goal: AirXonix shall be a true native port. Decision 1 gave a playable game quickly, but it
+  needs `program.exe`, a 32-bit code segment and emulated Windows interfaces for ever.
+- **Decision.** Engine and game are written anew as readable C++ in `src/engine` and `src/game`. The runtime of decision 1 stays the playable
+  version and the judge until the last function is replaced. Then only developers build it.
+- **Alternatives.** Static recompilation or translated decompiler output: not readable, still the original's program. Rewriting without a
+  running original beside it: no proof of exactness.
+- **Consequence.** Every function is compared with the original in the same process, over real play, down to random numbers and pixels of
+  the Classic picture. `docs/port-status.md` holds the count. Publishing the reconstructed code is the user's decision.
+
 ## 1. The original program runs; it is not rewritten
+
+*Replaced by decision 0. It describes the version that is playable until then.*
 
 - **Context.** The game must play exactly like the original. A rewrite has to prove that for every rule; no source code is public.
 - **Decision.** `program.exe` is mapped at 0x400000 inside a 64-bit Linux process. The processor runs it through a 32-bit code segment.

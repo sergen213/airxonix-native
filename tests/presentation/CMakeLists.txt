@@ -1,5 +1,5 @@
 add_executable(airxonix-scene-shots scene_shots.cpp)
-target_link_libraries(airxonix-scene-shots PRIVATE airxonix_presentation airxonix_settings axy_renderer SDL3::SDL3)
+target_link_libraries(airxonix-scene-shots PRIVATE airxonix_session axy_renderer SDL3::SDL3)
 add_executable(test_presentation test_presentation.cpp)
 target_link_libraries(test_presentation PRIVATE airxonix_presentation airxonix_settings GTest::gtest_main)
 gtest_discover_tests(test_presentation)

@@ -1,0 +1,70 @@
+The original as a judge
+=======================
+Development only: no shipped program links this folder. It runs the user's own copy of the original in this process, without
+a window, a GPU or audible sound, and compares the native game with it.
+
+airxonix-shadow      function by function. At every call of a chosen function of the original, the native one runs first on a
+                     copy of the state, then the original runs, and everything both did is compared to the last bit.
+airxonix-lockstep    the whole native Game beside the whole original, picture by picture, with the same clock and keys.
+
+Registering a function
+----------------------
+In your file shadows_<package>.cpp, inside shadow_<package>(Shadows& s):
+
+    s.add("update_balls", 0x4147a0, [](Call& c) { game::update_balls(c.game, c.word(0)); });
+    s.add("BRLess", 0x408e10, [](Call& c) { return engine::is_nearer(c.number(0), c.number(1), c.number(2), c.number(3), c.number(4)); });
+
+c.game is a native Game loaded from the original's memory: world, options, canvas, keys, loops, models. Arguments: c.word(i),
+c.integer(i), c.number(i) (float), c.flag(i), c.vector(first of three), c.model(i) (pointer to a model object), c.at<T>(i) (what a
+pointer points to), c.same_element(i, std::span(c.game.world.balls), kBalls) (pointer to a ball). Return what the original
+returns; bool compares as true or false. Afterwards are compared: returned value, all fields of the state map, random state,
+single sounds with their volumes, everything drawn (exact triangles and objects before projection), the lit models.
+
+A third argument switches checks off or ignores fields. Every use needs a reason in a comment:
+
+    s.add("name", 0x..., native, {.models = false, .ignored = {"world.trail.cells"}});
+
+Functions with another shape (builders, tables, functions with buffers) compare for themselves:
+
+    s.add_custom("CopyString", 0x..., [](Call& c, const Shadows::Original& original) {
+        const std::string ours = ...;       // native side first, while the memory is as it was
+        original();                         // exactly once
+        c.equal("text", ours, std::string(&c.at<char>(1)));
+        c.check_state();                    // optional
+    });
+
+Not possible: functions that contain a whole screen loop (run_..., show_..., play_level; they are compared by airxonix-lockstep),
+RenderEnd (its caller names the running screen), UploadTextures (a loop jumps into its first bytes; compare what calls it).
+
+New state
+---------
+A member of Game that mirrors a variable of the original needs one line in state_map.cpp, private members of engine classes
+one in engine_access.cpp:    FIELD(world.score, kScore)    FIELD(canvas.colour_, 0x535c7c)
+Without that line the member is neither loaded nor compared.
+
+Running
+-------
+    build/<you>/src/reference/airxonix-shadow <folder with program.exe> --only update_balls,simulation --steps 20000
+    --only a,b      functions or packages (geometry, canvas, field_view, simulation, level_flow, menu_flow, data_sound)
+    --reports n     differences printed per function (3)        --lines n    lines of each (10)
+    --list          names of all registered functions
+    Exit status: 0 no difference, 1 differences, 2 usage, 3 a function was never called although --only names its package.
+
+    build/<you>/src/reference/airxonix-lockstep <folder with program.exe> --menus --steps 20000 --dump <folder>
+    --stop-after n  differing pictures (1)                      --dump folder   both pictures of the first difference: .ppm and
+    --ignore a,b    beginnings of field names                                   .frame, which airxonix-native's inspectors read
+    --without-pictures    state, sounds and files only
+    Exit status: 0 equal, 1 different or failed, 2 usage.
+
+Both programs:
+    --steps n       pictures (20000)                            --mode m        group of levels to play, 0 ... 4
+    --all-modes     one group after the other                   --menus         first a walk through all menus and help pages, later
+    --keys file     a schedule instead of the autopilot                         pause, saving, loading and leaving a level
+    --save folder   gameinf.bin and hscore.bin to begin with    --step-ms n     length of a picture (8)
+    --low-quality   coarse meshes, no blending                  --height, --aspect    of the original's screen (480, 1.333)
+
+Schedules have the format of tools/re/schedules: "clock <ms at the start>", "key <picture> <hex key> <1 down, 0 up>",
+"text <picture> <hex character>", "dt <picture> <ms of each picture from here on>", "poke <picture> <hex address> <hex value>" (into both games), "stop <picture>".
+
+What lockstep does not compare: variables that hold rests of the original's registration until a round sets them. They count from
+the moment on that one of the sides writes them; those that nobody ever wrote are listed at the end.

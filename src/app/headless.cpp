@@ -8,10 +8,8 @@
 #include <thread>
 #include "app/display.h"
 #include "core/log.h"
-#include "game/state_hash.h"
 #include "gfx/frame_io.h"
 #include "gfx/reference.h"
-#include "guest/guest.h"
 #include "presentation/scene.h"
 
 using namespace axy;
@@ -33,9 +31,9 @@ struct Observer {
     std::shared_ptr<const gfx::Frame> last;
     std::vector<std::pair<uint64_t, uint64_t>> hashes;
 
-    void step(const gfx::FramePtr& f, uint64_t n) {
+    void step(const Session& session, const gfx::FramePtr& f, uint64_t n) {
         steps = n;
-        if (n % hash_every == 0) hashes.emplace_back(n, state_hash());
+        if (n % hash_every == 0) hashes.emplace_back(n, session.fingerprint());
         if (!f->world_draws.empty()) ++frames_with_world;
         const GameState *a = state_of(last.get()), *b = state_of(f.get());
         if (b) {
@@ -79,7 +77,7 @@ Percentiles percentiles(std::vector<float> v) {
     return p;
 }
 
-int run_headless(const CommandLine& c, SessionOptions o, std::unique_ptr<Session>& session) {
+int run_headless(const CommandLine& c, SessionOptions o) {
     std::string error;
     std::map<uint64_t, std::string> shots;
     for (const auto& s : c.shots) {
@@ -98,27 +96,25 @@ int run_headless(const CommandLine& c, SessionOptions o, std::unique_ptr<Session
     if (c.settings.aspect == Aspect::Wide) o.aspect = c.settings.width && c.settings.height ? std::max(4.0 / 3.0, double(c.settings.width) / c.settings.height) : 16.0 / 9.0;
     o.unlimited = c.present_fps == 0;
     o.clock_start = 60'000;                                                  // two equal command lines give equal runs
-    if (!guest::init_memory()) { std::fprintf(stderr, "The memory below 4 GiB that the game needs is not available.\n"); return 1; }
     const int width = c.settings.width ? c.settings.width : 1280, height = c.settings.height ? c.settings.height : int(std::lround(1280 / o.aspect));
     std::unique_ptr<render::Renderer> renderer;
     if (c.present_fps || (!shots.empty() && c.settings.renderer != render::Backend::Auto)) {
         renderer = render::open_offscreen(c.settings.graphics, error, c.settings.renderer);
         if (!renderer) { std::fprintf(stderr, "no off-screen renderer: %s\n", error.c_str()); return 1; }
     }
-    session = std::make_unique<Session>(std::move(o));
-    static Observer seen;
-    // Pictures are drawn on the main thread, between the step before and the step itself; the guest waits meanwhile.
+    Session session(std::move(o));
+    Observer seen;
+    // Pictures are drawn on the main thread.
     struct Shot { gfx::FramePtr frame; std::string file; };
-    static std::mutex mutex;
-    static std::vector<Shot> due;
-    session->on_step([&shots](const gfx::FramePtr& f, uint64_t n) {
-        seen.step(f, n);
-        if (const auto s = shots.find(n); s != shots.end() && s->second.ends_with(".data")) std::ofstream(s->second, std::ios::binary) << writable_data();
-        else if (s != shots.end()) { std::lock_guard l(mutex); due.push_back({f, s->second}); }
+    std::mutex mutex;
+    std::vector<Shot> due;
+    session.on_step([&](const gfx::FramePtr& f, uint64_t n) {
+        seen.step(session, f, n);
+        if (const auto s = shots.find(n); s != shots.end()) { std::lock_guard l(mutex); due.push_back({f, s->second}); }
     });
     const auto begin = std::chrono::steady_clock::now();
-    if (!session->start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    if (c.present_fps) session->timeline().set_speed(8);
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    if (c.present_fps) session.timeline().set_speed(8);
     render::Scene scene;
     uint64_t presented = 0;
     std::vector<float> gpu;
@@ -135,11 +131,11 @@ int run_headless(const CommandLine& c, SessionOptions o, std::unique_ptr<Session
         }
     };
     auto next = begin;
-    while (!guest::has_exited()) {
+    while (!session.ended()) {
         write_shots();
         if (!c.present_fps) { SDL_DelayNS(500'000); continue; }
         if (c.present_fps > 0) { next += std::chrono::nanoseconds(1'000'000'000 / c.present_fps); std::this_thread::sleep_until(next); }
-        const auto v = session->timeline().view(std::chrono::steady_clock::now(), false);
+        const auto v = session.timeline().view(std::chrono::steady_clock::now(), false);
         if (!v.current) continue;
         build_scene(v.previous, v.current, v.alpha, double(presented) / 60, c.settings, scene);
         gfx::Image image;
@@ -148,34 +144,32 @@ int run_headless(const CommandLine& c, SessionOptions o, std::unique_ptr<Session
         ++presented;
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
-    session->stop();
+    session.stop();
     write_shots();
     if (!shots.empty() && shots.rbegin()->first > seen.steps) { std::fprintf(stderr, "the run ended at step %lu, before the last picture\n", seen.steps); ++failures; }
-    if (!session->finish_recording(error)) { std::fprintf(stderr, "%s\n", error.c_str()); ++failures; }
+    if (!session.finish_recording(error)) { std::fprintf(stderr, "%s\n", error.c_str()); ++failures; }
     std::printf("steps %lu\nplay_steps %lu\nseconds %.3f\nsteps_per_second %.0f\nmain_menu %d\nlevels_started %d\n", seen.steps, seen.play_steps, seconds, double(seen.steps) / seconds, seen.menu, seen.levels);
     std::printf("moved_cells %.3f\nworst_step_error_cells %.6f\n", seen.moved, seen.worst_step_error);
     std::printf("captures %d\nbest_percent %d\ntrails_hit %d\nbonuses %d\nlives_lost %d\nlevels_cleared %d\nworld_frames %d\ntrail_step %lu\n", seen.captures, seen.best_percent, seen.trails_hit, seen.bonuses, seen.lost, seen.cleared, seen.frames_with_world, seen.trail_step);
     if (presented) std::printf("presented %lu\nrenderer %s\ndevice %s\nray_query %d\ngpu_ms %.3f\n", presented, renderer->stats().backend.c_str(), renderer->stats().device.c_str(), renderer->stats().ray_query, percentiles(gpu).average);
-    if (session->replaying()) std::printf("hashes_checked %lu\ndiverged_at %ld\n", session->hashes_checked(), session->diverged() ? long(*session->diverged()) : -1);
+    if (session.replaying()) std::printf("hashes_checked %lu\ndiverged_at %ld\n", session.hashes_checked(), session.diverged() ? long(*session.diverged()) : -1);
     for (const auto& [step, hash] : seen.hashes) std::printf("hash@%lu %016lx\n", step, hash);
-    std::printf("crashed %d\n", guest::crashed());
-    return guest::crashed() || failures || session->diverged() ? 1 : 0;
+    return failures || session.diverged() ? 1 : 0;
 }
 
-int run_benchmark(const CommandLine& c, SessionOptions o, std::unique_ptr<Session>& session) {
+int run_benchmark(const CommandLine& c, SessionOptions o) {
     std::string error;
     if (!o.autopilot_mode) o.autopilot_mode = 0;
-    if (!guest::init_memory()) { std::fprintf(stderr, "The memory below 4 GiB that the game needs is not available.\n"); return 1; }
     const std::string preset(preset_name(c.settings.preset));
-    static std::atomic<bool> playing{false};
-    const auto watch = [](const gfx::FramePtr& f, uint64_t) {
+    std::atomic<bool> playing{false};
+    const auto watch = [&playing](const gfx::FramePtr& f, uint64_t) {
         const GameState* s = state_of(f.get());
         if (s && s->screen == Screen::Play) playing = true;
     };
     FrameStats stats;
     render::Stats device;
     int width = c.settings.width ? c.settings.width : 1920, height = c.settings.height ? c.settings.height : 1080;
-    static std::unique_ptr<Display> display;
+    std::unique_ptr<Display> display;
     std::unique_ptr<render::Renderer> offscreen;
     using Clock = std::chrono::steady_clock;
     if (c.headless) {
@@ -187,23 +181,22 @@ int run_benchmark(const CommandLine& c, SessionOptions o, std::unique_ptr<Sessio
         if (!display->open(false, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
         o.aspect = display->aspect(); width = display->width(); height = display->height();
     }
-    session = std::make_unique<Session>(std::move(o));
-    session->on_step(watch);
-    // Without the display's message boxes: nobody could answer them while this thread starts the game.
-    if (!session->start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-    session->timeline().set_unlimited(true);                                 // through the menus
-    for (int i = 0; i < 3000 && !playing && !guest::has_exited(); ++i) SDL_Delay(10);
-    session->timeline().set_unlimited(false);
+    Session session(std::move(o));
+    session.on_step(watch);
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    session.timeline().set_unlimited(true);                                 // through the menus
+    for (int i = 0; i < 3000 && !playing && !session.ended(); ++i) SDL_Delay(10);
+    session.timeline().set_unlimited(false);
     if (!playing) { std::fprintf(stderr, "the level did not start\n"); return 1; }
-    if (display) display->attach(*session);
+    if (display) display->attach(session);
     const auto run = [&](double seconds) {
         const auto end = Clock::now() + std::chrono::duration<double>(seconds);
-        if (display) { display->run([&] { return Clock::now() < end && !guest::has_exited(); }, true); return display->take_stats(); }
+        if (display) { display->run([&] { return Clock::now() < end && !session.ended(); }, true); return display->take_stats(); }
         FrameStats s;
         render::Scene scene;
         gfx::Image image;
-        for (auto last = Clock::now(); last < end && !guest::has_exited();) {
-            const auto v = session->timeline().view(last, false);
+        for (auto last = Clock::now(); last < end && !session.ended();) {
+            const auto v = session.timeline().view(last, false);
             build_scene(v.previous, v.current, v.alpha, double(s.presented) / 60, c.settings, scene);
             if (!offscreen->capture(scene, nullptr, width, height, image, error)) break;
             const auto now = Clock::now();
@@ -221,10 +214,10 @@ int run_benchmark(const CommandLine& c, SessionOptions o, std::unique_ptr<Sessio
     const Percentiles frame = percentiles(stats.intervals), gpu = percentiles(stats.gpu), cpu = percentiles(stats.cpu);
     std::printf("preset %s\nresolution %dx%d%s\nbackend %s\ndevice %s\ndriver %s\n", preset.c_str(), width, height, c.headless ? " (off-screen, with read-back)" : "", device.backend.c_str(), device.device.c_str(), device.driver.c_str());
     std::printf("frames %lu\nfps_average %.1f\nframe_ms_average %.3f\nframe_ms_p50 %.3f\nframe_ms_p95 %.3f\nframe_ms_p99 %.3f\nfps_1_percent_low %.1f\nfps_0.1_percent_low %.1f\n", stats.presented, frame.average > 0 ? 1000 / frame.average : 0, frame.average, frame.p50, frame.p95, frame.p99, frame.low1, frame.low01);
-    std::printf("gpu_ms_average %.3f\ngpu_ms_p99 %.3f\ncpu_ms_average %.3f\nsimulation_ms_per_step %.3f\ndraw_calls %u\ntriangles %u\nvideo_memory_mib %lu\n", gpu.average, gpu.p99, cpu.average, session->timeline().compute_ms(), device.draw_calls, device.triangles, device.video_memory >> 20);
+    std::printf("gpu_ms_average %.3f\ngpu_ms_p99 %.3f\ncpu_ms_average %.3f\nsimulation_ms_per_step %.3f\ndraw_calls %u\ntriangles %u\nvideo_memory_mib %lu\n", gpu.average, gpu.p99, cpu.average, session.timeline().compute_ms(), device.draw_calls, device.triangles, device.video_memory >> 20);
     for (const auto& p : device.passes) std::printf("pass %s %.3f\n", p.name.c_str(), p.ms);
-    session->stop();
+    session.stop();
     if (display) display->close();
-    return guest::crashed();
+    return 0;
 }
 } // namespace airxonix

@@ -2,6 +2,7 @@
 
 ## Limits
 
+- **The original program still runs** inside this version. The native rewrite is under way: `docs/port-status.md`.
 - **Six builds of 1.37** are supported (`docs/edition-comparison.md`). Any other `program.exe` is imported as an unknown edition and not
   started. Two more builds are known to exist (an Italian and an Israeli release); nobody has tried them here.
 - **One game per process and profile.** A second start with the same profile is refused.

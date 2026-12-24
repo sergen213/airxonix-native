@@ -28,6 +28,10 @@ struct GameDescription {
     std::vector<std::string> saves;      // names the original game writes beside its executable; never part of an import
     std::vector<KnownRelease> releases;
     std::vector<SiblingGame> siblings;
+    // A file made from the others while they are still being staged; it is recorded, checked and repaired like them. When it cannot
+    // be made, for example from an unknown release, the import goes on without it.
+    struct Derived { std::string path; std::function<bool(const std::filesystem::path& game_dir, std::string& error)> make; };
+    std::optional<Derived> derived;
     std::vector<std::pair<std::string, std::string>> consequences; // file and what its absence means, as in "missing, so there is no sound"
 };
 

@@ -128,7 +128,7 @@ bool start_game(const StartOptions& o, win32::Host& host, std::string& error) {
     g_music_percent = o.music_volume; g_effects_percent = o.effects_volume;
     g_music.variable = guest_address(kMusicVolumeFactor); g_effects.variable = guest_address(kSoundVolumeFactor);
     proton::StartSettings s;
-    s.height = o.height; s.width = o.height * 4 / 3; s.sound = o.sound; s.joystick = o.joystick;
+    s.height = o.height; s.width = o.height * 4 / 3; s.sound = o.sound; s.joystick = o.joystick; s.high_quality = o.high_quality;
     if (s.sound && !resolve_nocase(o.game_dir, "music/29.mus")) { // the game reads from address 0 at its first sound (0x40a317)
         log::warn(log::Cat::Audio, "music/29.mus with the sound effects is missing: the game runs without any sound");
         s.sound = false;
@@ -138,6 +138,7 @@ bool start_game(const StartOptions& o, win32::Host& host, std::string& error) {
     proton::SoundMap sound;
     if (fill_sound_map(sound)) { proton::install_sound(sound); proton::set_sound_output(o.sound_output); }
     else log::warn(log::Cat::Audio, "the engine's sound calls are not where they are expected: only the original mix is available");
+    if (o.before_start) o.before_start();
     return guest::start_main(*game, 0x100000, error);
 }
 } // namespace airxonix

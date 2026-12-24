@@ -11,6 +11,8 @@ void set_level(Level);
 bool set_level(std::string_view name);
 // Also append to this file; the previous log is kept as <file>.1.
 void open_file(const std::filesystem::path&);
+// A fatal signal leaves the places it came from in the log before the process dies of it.
+void report_crashes();
 bool enabled(Level);
 void write(Level, Cat, std::string_view);
 

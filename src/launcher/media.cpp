@@ -1,4 +1,5 @@
 #include "launcher/media.h"
+#include "data/installed.h"
 
 namespace fs = std::filesystem;
 using namespace axy;
@@ -80,14 +81,14 @@ installer::GameDescription game_description() {
     g.id = "airxonix";
     g.title = "AirXonix";
     g.app = kAppName;
-    // Engine, pictures and levels are all inside this program; AirXonix.exe only starts it.
+    // Pictures, texts and levels are inside this program. The native game takes them out once, while importing.
     g.executable = "program.exe";
     g.required = {"program.exe"};
     g.companions = {"AirXonix.exe", std::string(kSoundBank), "music/00.mus"};
+    g.derived = {data::kFileName, data::prepare};
     g.saves = {"gameinf.bin", "hscore.bin", "setup.bin", "initlog.txt"};
     g.releases = releases();
-    // The original crashes at its first sound (0x40a317, Milka English); start_game() switches the sound off instead.
-    g.consequences = {{std::string(kSoundBank), "there is no sound at all, neither effects nor music"}};
+    g.consequences = {{std::string(kSoundBank), "there are no sound effects"}};
     g.siblings = {{"AxySnake", {"AxySnake.exe"}}};
     return g;
 }

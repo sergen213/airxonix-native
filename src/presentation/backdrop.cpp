@@ -89,7 +89,7 @@ bool widen(gfx::Frame& f, uint32_t index, float reach) {
     return true;
 }
 const gfx::WorldVertex* plane_corner(const gfx::Frame& f) { // the corner at x = 0, z = 0; its v is the drift
-    const auto d = std::ranges::find(f.world_draws, draw_site::kBackdrop, &gfx::WorldDraw::caller);
+    const auto d = std::ranges::find(f.world_draws, DrawSite::Background, site_of);
     return d != f.world_draws.end() && d->vertex_count ? &f.world_vertices[d->first_vertex] : nullptr;
 }
 } // namespace
@@ -97,8 +97,8 @@ const gfx::WorldVertex* plane_corner(const gfx::Frame& f) { // the corner at x =
 void widen_backdrop(gfx::Frame& f) {
     if (f.height <= 0 || double(f.width) / f.height <= kOriginalAspect * 1.002) return;
     for (uint32_t i = 0; i < f.world_draws.size(); ++i) {
-        const uint32_t caller = f.world_draws[i].caller;
-        if (caller == draw_site::kBackdrop || caller == draw_site::kMenuFloor || caller == draw_site::kMenuSky) widen(f, i, 4);
+        const DrawSite site = site_of(f.world_draws[i]);
+        if (site == DrawSite::Background || site == DrawSite::MenuGround || site == DrawSite::MenuSky) widen(f, i, 4);
     }
 }
 

@@ -55,16 +55,16 @@ void undo_stretching(gfx::Frame& f, Screen screen) {
 }
 } // namespace
 
-bool place_hud(double aspect, uint32_t caller, float (&xyz)[3]) {
-    if (!is_wide(aspect) || caller != draw_site::kAdvertisement) return false;
+bool place_hud(double aspect, DrawSite site, gfx::Vec3& position) {
+    if (!is_wide(aspect) || site != DrawSite::BrandPicture) return false;
     constexpr float kCameraDepth = -0.3f;          // this camera looks along +z; at distance 1 the original sees 1 to each side
-    xyz[0] += float(aspect / kOriginalAspect - 1) * (xyz[2] - kCameraDepth);
+    position.x += float(aspect / kOriginalAspect - 1) * (position.z - kCameraDepth);
     return true;
 }
 
-std::function<bool(uint32_t, uint32_t, float (&)[3])> hud_placer(double aspect) {
+std::function<bool(uint32_t, gfx::Vec3&)> hud_placer(double aspect) {
     if (!is_wide(aspect)) return {};
-    return [aspect](uint32_t caller, uint32_t, float (&xyz)[3]) { return place_hud(aspect, caller, xyz); };
+    return [aspect](uint32_t site, gfx::Vec3& position) { return place_hud(aspect, DrawSite(site), position); };
 }
 
 void place_interface(gfx::Frame& f) {

@@ -1,4 +1,8 @@
 #include "core/log.h"
+#include <csignal>
+#include <execinfo.h>
+#include <string_view>
+#include <unistd.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -27,6 +31,24 @@ void open_file(const std::filesystem::path& p) {
     std::lock_guard lock(g_mutex);
     if (g_file) std::fclose(g_file);
     g_file = std::fopen(p.c_str(), "we");
+}
+void report_crashes() {
+    void* warm_up[1];
+    ::backtrace(warm_up, 1);                                    // loads its library now, not inside the handler
+    struct sigaction action{};
+    action.sa_flags = SA_RESETHAND | SA_NODEFER;
+    action.sa_handler = [](int signal) {                        // only calls that are allowed here
+        void* places[64];
+        const int count = ::backtrace(places, 64);
+        for (const int file : {STDERR_FILENO, g_file ? ::fileno(g_file) : -1}) {
+            if (file < 0) continue;
+            constexpr std::string_view text = "the program is stopped by a fault:\n";
+            [[maybe_unused]] const auto written = ::write(file, text.data(), text.size());
+            ::backtrace_symbols_fd(places, count, file);
+        }
+        ::raise(signal);
+    };
+    for (const int signal : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) ::sigaction(signal, &action, nullptr);
 }
 bool enabled(Level l) { return l >= g_level.load(std::memory_order_relaxed); }
 void write(Level l, Cat c, std::string_view text) {

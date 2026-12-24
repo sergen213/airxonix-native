@@ -3,6 +3,10 @@
 Plays your own copy of **AirXonix 1.37** (AxySoft, 2001-2002) natively on 64-bit Linux, without Wine or Proton, with an optional
 enhanced picture up to ray tracing. An unofficial, non-commercial project; not affiliated with AxySoft.
 
+**State of the native port.** The game is being rewritten as native source code, function by function. This version still runs the
+original program from your copy; [docs/port-status.md](docs/port-status.md) counts what is rewritten and proven equal. When the last
+function is done, the program from your copy will only be read once, at import, for its pictures, sounds, texts and levels.
+
 **This repository contains no part of the game.** You need the original CD, a disc image, an installer, an archive of one, or an
 installed copy.
 

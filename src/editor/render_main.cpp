@@ -112,7 +112,7 @@ bool Studio::draw(const Settings& settings, int width, int height, const std::st
 Json Studio::lights(int width, int height) const {
     Json list = Json::array();
     const gfx::Frame& f = *moment_.current;
-    const auto border = std::ranges::find(f.world_draws, draw_site::kBorder, &gfx::WorldDraw::caller);
+    const auto border = std::ranges::find(f.world_draws, DrawSite::Border, site_of);
     const gfx::Camera* camera = border != f.world_draws.end() ? &f.cameras[border->camera] : f.cameras.empty() ? nullptr : &f.cameras.back();
     const auto dot = [](gfx::Vec3 a, gfx::Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
     for (const render::PointLight& l : scene_.lights) {

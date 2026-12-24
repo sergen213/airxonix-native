@@ -1,13 +1,14 @@
 #pragma once
-// The game's state at the end of one simulation step, copied out of guest memory. Host data only.
+// The game's state at the end of one simulation step, copied for the threads that draw.
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
-#include "game/flow_state.h"
+#include "game/profile_records.h"
 #include "gfx/frame.h"
 
+namespace airxonix::game { struct Game; }
 namespace airxonix {
 namespace gfx = axy::gfx;
 
@@ -36,6 +37,7 @@ struct GameState {
     int round_start_lives = 0, round_start_score = 0;
     int time_left_ms = 0;                              // the game shows it divided by 1024
     bool died = false, time_over = false;              // only in the step in which it happens
+    bool custom_level = false;                         // the round is a level made by a player
     bool entering_name = false;                        // Screen::HighScores reads characters
     int step_ms = 0;                                   // simulated length of the last step, speed option included; 0 = stood still
     float speed_factor = 1, enemy_speed_factor = 1;
@@ -81,11 +83,8 @@ struct GameState {
     std::span<const TrailCell> all_trail() const { return {trail.data(), trail_count}; }
 };
 
-// Guest main thread, while a frame is being finished. Safe in every screen; nullptr before the game has started.
-std::shared_ptr<const GameState> read_state();
-
-// For proton::set_frame_hook: attaches the state, marks discontinuities against the previous frame.
-void finish_frame(gfx::Frame&);
+// Of the native game, after a step.
+std::shared_ptr<const GameState> observe(const game::Game&);
 
 const GameState* state_of(const gfx::Frame*);
 

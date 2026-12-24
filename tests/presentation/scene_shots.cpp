@@ -9,47 +9,82 @@
 #include <cstring>
 #include <map>
 #include <mutex>
-#include <thread>
-#include "app/settings.h"
-#include "game/adapter.h"
+#include <vector>
+#include "../game_runs/travel.h"
+#include "app/session.h"
+#include "core/log.h"
 #include "gfx/frame_io.h"
 #include "gfx/reference.h"
-#include "guest/guest.h"
-#include "presentation/counters.h"
-#include "presentation/hud.h"
 #include "presentation/scene.h"
 
 using namespace axy;
 namespace {
-struct Poke { uint32_t address; char type; double value; };
-struct Host final : win32::Host {
+// Changes to the running game that bring about a situation worth a picture.
+struct Poke { std::string name; std::vector<float> values; };
+bool parse_poke(const std::string& text, Poke& poke) {
+    struct Known { const char* name; size_t fewest, most; };
+    constexpr Known kKnown[] = {{"lives", 1, 1}, {"time_left_ms", 1, 1}, {"required_cells", 1, 1}, {"level", 2, 2}, {"ball", 5, 5}, {"bonus", 1, 3}};
+    const auto equals = text.find('=');
+    if (equals == text.npos) return false;
+    poke.name = text.substr(0, equals);
+    for (const char* p = text.c_str() + equals; *p;) {
+        char* end = nullptr;
+        poke.values.push_back(std::strtof(p + 1, &end));
+        if (end == p + 1 || (*end && *end != ',')) return false;
+        p = end;
+    }
+    const auto known = std::ranges::find(kKnown, poke.name, &Known::name);
+    const size_t n = poke.values.size();
+    if (known == std::end(kKnown) || n < known->fewest || n > known->most) return false;
+    const float first = poke.values[0];
+    if (poke.name == "level") return first >= 0 && first < float(airxonix::kModeCapacity) && poke.values[1] >= 1;
+    if (poke.name == "ball") return first >= 0 && first < float(airxonix::kBallCapacity);
+    if (poke.name == "bonus") return first >= 0 && first < float(airxonix::kBonusCount) && n != 2;
+    return true;
+}
+void apply(const Poke& poke, airxonix::game::Game& game) {
+    airxonix::game::World& w = game.world;
+    const std::vector<float>& v = poke.values;
+    if (poke.name == "lives") w.lives = int(v[0]);
+    else if (poke.name == "time_left_ms") w.time_left_ms = int(v[0]);
+    else if (poke.name == "required_cells") w.required_cells = uint32_t(v[0]);
+    else if (poke.name == "level") airxonix::travel_to(game, int(v[0]), int(v[1]));
+    else if (poke.name == "ball") {
+        airxonix::Ball& b = w.balls[size_t(v[0])];
+        b.cell_x = v[1]; b.cell_z = v[2];
+        b.velocity_x = v[3] * 0.002f; b.velocity_z = v[4] * 0.002f;             // the simulation moves balls in steps of 2 ms
+        b.world_x = airxonix::kFieldMinimum + b.cell_x * airxonix::kCellSize; b.world_z = airxonix::kFieldMinimum + b.cell_z * airxonix::kCellSize;
+        airxonix::game::refresh_ball_rolling(game, b);
+    } else if (poke.name == "bonus") {
+        airxonix::Bonus& b = w.bonuses[size_t(v[0])];
+        b.delay_ms = 0;
+        if (v.size() < 3) return;
+        const gfx::Vec3 centre = airxonix::cell_centre(v[1], v[2]);
+        b.cell_x = int(v[1]); b.cell_z = int(v[2]);
+        b.world_x = centre.x; b.height = 0; b.world_z = centre.z;
+    }
+}
+
+// Hands every step to the main thread, which draws it while the game stands still.
+struct Handover {
     std::mutex mutex;
     std::condition_variable changed;
-    gfx::FramePtr waiting;                      // handed to the main thread, which draws it while the guest stands still
-    std::multimap<uint64_t, std::pair<uint32_t, bool>> keys;
-    std::multimap<uint64_t, Poke> pokes;
-    uint64_t now = 0, last = 0;
-    bool raw = false;                           // the engine's own interface, stretched
-    void present(std::shared_ptr<gfx::Frame> f) override {
-        if (!raw) airxonix::place_interface(*f);
-        ++now;
-        {
-            std::unique_lock l(mutex);
-            waiting = std::move(f);
-            changed.notify_all();
-            changed.wait(l, [&] { return !waiting; });
-        }
-        for (auto [it, end] = keys.equal_range(now); it != end; ++it) win32::post_key(it->second.first, 0, false, it->second.second, false);
-        for (auto [it, end] = pokes.equal_range(now); it != end; ++it) {
-            const Poke& p = it->second;
-            const auto at = airxonix::guest_address(p.address);
-            if (p.type == 'f') guest::ref<float>(at) = float(p.value);
-            else if (p.type == 'b') guest::ref<int8_t>(at) = int8_t(p.value);
-            else guest::ref<int32_t>(at) = int32_t(p.value);
-        }
-        if (now >= last) guest::request_exit(0);
+    gfx::FramePtr waiting;
+    void give(const gfx::FramePtr& f) {
+        std::unique_lock l(mutex);
+        waiting = f;
+        changed.notify_all();
+        changed.wait(l, [&] { return !waiting; });
     }
-    int message_box(std::string_view t, std::string_view, uint32_t) override { std::printf("message box: %.*s\n", int(t.size()), t.data()); return 1; }
+    gfx::FramePtr look() {
+        std::unique_lock l(mutex);
+        changed.wait_for(l, std::chrono::milliseconds(20), [&] { return bool(waiting); });
+        return waiting;
+    }
+    void done() {
+        { std::lock_guard l(mutex); waiting.reset(); }
+        changed.notify_all();
+    }
 };
 bool save_png(const gfx::Image& image, const std::string& file) {
     std::vector<uint32_t> opaque(image.rgba);
@@ -95,9 +130,11 @@ void name_events(const airxonix::GameState& a, const airxonix::GameState& b, uin
     if (!(a.player.from == a.player.to) && !(b.player.from == b.player.to) && along_x(a) != along_x(b)) say("player turns", 0);
 }
 int usage() {
-    std::fputs("usage: airxonix-scene-shots <game> <save> <last step> [key:STEP:VK[:HELD]] [poke:STEP:ADDRESS:i|f|bVALUE] [shot:STEP:FILE]\n"
-               "       [preset:NAME] [size:WxH] [set:KEY=VALUE] [alpha:A] [raw] [events] [backend:vulkan|opengl] [strip:STEP:PREFIX]\n"
+    std::fputs("usage: airxonix-scene-shots <game> <save> <last step> [key:STEP:VK[:HELD]] [poke:STEP:NAME=VALUE,...] [shot:STEP:FILE]\n"
+               "       [preset:NAME] [size:WxH] [set:KEY=VALUE] [alpha:A] [events] [backend:vulkan|opengl] [strip:STEP:PREFIX]\n"
                "  FILE .png = the renderer with the current settings, .ref.png = the software rasteriser, .frame, .txt = list of draws\n"
+               "  poke, during play: lives=N, time_left_ms=N, required_cells=N, level=MODE,LEVEL (leaves the round for it),\n"
+               "    ball=INDEX,X,Z,VX,VZ (cells and cells per second), bonus=KIND (falls now) or bonus=KIND,X,Z (lies there)\n"
                "  strip: ten pictures PREFIX0.png ... over two steps, as a fast display shows them, and the places of moving things\n", stderr);
     return 2;
 }
@@ -105,8 +142,9 @@ int usage() {
 
 int main(int argc, char** argv) {
     if (argc < 4) return usage();
-    static Host host;
-    host.last = std::strtoull(argv[3], nullptr, 10);
+    log::set_level("warn");
+    std::multimap<uint64_t, airxonix::InputEvent> keys;
+    std::multimap<uint64_t, Poke> pokes;
     airxonix::Settings settings;
     settings.apply(airxonix::Preset::EnhancedHigh);
     std::multimap<uint64_t, std::string> shots;
@@ -123,13 +161,13 @@ int main(int argc, char** argv) {
             const auto t = std::strtoull(rest, &e, 10);
             const auto vk = uint32_t(std::strtoul(e + 1, &e, 0));
             const auto n = *e ? std::strtoul(e + 1, nullptr, 10) : 4;
-            host.keys.insert({t, {vk, true}}); host.keys.insert({t + n, {vk, false}});
+            keys.insert({t, {airxonix::InputEvent::Key, int(vk), 1, 0, {}}}); keys.insert({t + n, {airxonix::InputEvent::Key, int(vk), 0, 0, {}}});
         } else if (a.starts_with("poke:")) {
             const auto t = std::strtoull(rest, &e, 10);
-            const auto at = uint32_t(std::strtoul(e + 1, &e, 16));
-            host.pokes.insert({t, {at, e[1], std::strtod(e + 2, nullptr)}});
+            Poke poke;
+            if (*e != ':' || !parse_poke(e + 1, poke)) return usage();
+            pokes.insert({t, std::move(poke)});
         } else if (a.starts_with("shot:")) { const auto t = std::strtoull(rest, &e, 10); shots.insert({t, e + 1}); }
-        else if (a == "raw") host.raw = true;
         else if (a == "events") events = true;
         else if (a.starts_with("backend:")) backend = std::string_view(rest) == "opengl" ? render::Backend::OpenGL : render::Backend::Vulkan;
         else if (a.starts_with("strip:")) { const auto t = std::strtoull(rest, &e, 10); strips[t] = e + 1; }
@@ -139,35 +177,35 @@ int main(int argc, char** argv) {
         else if (a.starts_with("set:")) { const std::string_view kv = rest; const auto eq = kv.find('='); if (eq == kv.npos || !settings.set(kv.substr(0, eq), kv.substr(eq + 1))) { std::fprintf(stderr, "unknown setting %s\n", rest); return 2; } }
         else return usage();
     }
-    airxonix::set_counter_style(airxonix::counter_style(settings));
-    airxonix::StartOptions o;
-    o.game_dir = argv[1]; o.save_dir = argv[2]; o.registry_file = o.save_dir / "registry.ini";
-    o.sound = false; o.sleep_really = false; o.aspect = std::max(4.0 / 3.0, double(width) / height);
-    o.adjust = airxonix::hud_placer(o.aspect);
-    proton::set_frame_hook([](gfx::Frame& f) { airxonix::finish_frame(f); });
+    settings.game_dir = argv[1]; settings.input_buffer_ms = 0;
+    airxonix::SessionOptions o;
+    o.settings = settings; o.save_dir = argv[2]; o.sound = false; o.unlimited = true; o.clock_start = 60'000;
+    o.stop_after = std::strtoull(argv[3], nullptr, 10);
+    o.aspect = std::max(4.0 / 3.0, double(width) / height);
     std::string error;
-    if (!guest::init_memory()) { std::fprintf(stderr, "The memory below 4 GiB that the game needs is not available.\n"); return 1; } // before the graphics driver takes it
     std::unique_ptr<render::Renderer> renderer;
     if (!strips.empty() || std::ranges::any_of(shots, [](const auto& s) { return s.second.ends_with(".png") && !s.second.ends_with(".ref.png"); })) {
         renderer = render::open_offscreen(settings.graphics, error, backend);
         if (!renderer) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
     }
-    if (!airxonix::start_game(o, host, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+    Handover handover;
+    airxonix::Session session(std::move(o));
+    session.on_step([&](const gfx::FramePtr& f, uint64_t step) {
+        handover.give(f);
+        for (auto [it, end] = keys.equal_range(step); it != end; ++it) session.input().push(it->second, 0);
+        for (auto [it, end] = pokes.equal_range(step); it != end; ++it) apply(it->second, session.game());
+    });
+    if (!session.start(error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
 
     render::Scene scene;
     gfx::FramePtr previous;
     double build_seconds = 0, worst = 0;
     uint64_t built = 0;
     int failures = 0;
-    while (!guest::has_exited()) {
-        gfx::FramePtr current;
-        {
-            std::unique_lock l(host.mutex);
-            host.changed.wait_for(l, std::chrono::milliseconds(20), [&] { return bool(host.waiting); });
-            current = host.waiting;
-        }
+    while (!session.ended()) {
+        const gfx::FramePtr current = handover.look();
         if (!current) continue;
-        const uint64_t step = host.now;
+        const uint64_t step = current->tick;
         for (const float at : {0.5f, alpha}) {  // two pictures per step, like a 240 Hz display
             const auto begin = std::chrono::steady_clock::now();
             airxonix::build_scene(previous, current, at, double(step) * 0.008, settings, scene);
@@ -199,11 +237,9 @@ int main(int argc, char** argv) {
         }
         if (events) if (const auto *a = airxonix::state_of(previous.get()), *b = airxonix::state_of(current.get()); a && b) name_events(*a, *b, step);
         previous = current;
-        { std::lock_guard l(host.mutex); host.waiting.reset(); }
-        host.changed.notify_all();
+        handover.done();
     }
+    session.stop();
     std::printf("build_scene %.4f ms on average, %.4f ms at most, %lu pictures\n", built ? 1000 * build_seconds / double(built) : 0, 1000 * worst, built);
-    std::fflush(stdout);
-    renderer.reset();
-    _Exit(guest::crashed() || failures);
+    return failures ? 1 : 0;
 }

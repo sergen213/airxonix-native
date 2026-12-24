@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <thread>
+#include "data/installed.h"
 #include "app/import_cli.h"
 #include "app/settings.h"
 #include "fixture.h"
@@ -117,13 +118,12 @@ TEST_F(Media, MissingSoundBankIsNamedWithItsConsequence) {
 }
 
 // ---- what the game needs ----------------------------------------------------------------------------------------
-// airxonix-probe exits with 1 when the original program crashes. Sound is switched on: that is where a missing file hurts.
+// The program itself, without a window: it reaches play with the autopilot. The data file is made from program.exe or used alone.
 TEST_F(Media, RealGameStartsWithoutTheFilesThatAreNotRequired) {
     const char* original = std::getenv("AIRXONIX_GAME_DIR");
     if (!original) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
-    if (!fs::exists(AIRXONIX_PROBE)) GTEST_SKIP() << "airxonix-probe is not built";
+    if (!fs::exists(AIRXONIX_NATIVE)) GTEST_SKIP() << "airxonix-native is not built";
     ::setenv("SDL_AUDIO_DRIVER", "dummy", 1);
-    ::setenv("PROBE_SOUND", "1", 1);
     const auto g = airxonix::game_description();
     const auto runs = [&](const std::string& name, auto&& wanted) {
         const fs::path game = dir / name / "game", save = dir / name / "save";
@@ -135,13 +135,20 @@ TEST_F(Media, RealGameStartsWithoutTheFilesThatAreNotRequired) {
             fs::create_symlink(fs::canonical(e.path()), game / relative);
         }
         std::string output;
-        const auto child = run_child(AIRXONIX_PROBE, {game.string(), save.string(), "3000", "key:600:13", "key:1000:13", "key:1400:13"}, [&](std::string_view line, bool) { output += std::string(line) + "\n"; });
+        const auto child = run_child(AIRXONIX_NATIVE, {"--headless", "--autopilot", "0", "--steps", "3000", "--game-dir", game.string(), "--data-dir", save.string(), "--config-dir", save.string()}, [&](std::string_view line, bool) { output += std::string(line) + "\n"; });
         EXPECT_EQ(child.exit_code, 0) << name << "\n" << output;
-        EXPECT_TRUE(output.contains("crashed 0")) << name;
+        EXPECT_TRUE(output.contains("levels_started 1")) << name << "\n" << output;
     };
     runs("complete", [](const std::string&) { return true; });
     runs("no sound bank", [](const std::string& f) { return f != "music/29.mus"; });
     runs("only required files", [&](const std::string& f) { return std::ranges::contains(g.required, f); });
+    std::string error;
+    const fs::path data = dir / "data alone" / "game";
+    fs::create_directories(data);
+    const auto taken = airxonix::data::extract(original, error);
+    ASSERT_TRUE(taken) << error;
+    ASSERT_TRUE(airxonix::data::save(*taken, data / airxonix::data::kFileName, error)) << error;
+    runs("data alone", [](const std::string& f) { return f.starts_with("music/"); });
 }
 
 // ---- the user's media ------------------------------------------------------------------------------------------
@@ -186,7 +193,7 @@ TEST_F(Media, RealEditionsAreImportedVerifiedAndRepaired) {
         EXPECT_TRUE(fixed) << fixed.message;
         const auto v = installer.validate(game, true);
         EXPECT_TRUE(v.ok && v.version.supported) << edition;
-        EXPECT_EQ(v.checked_files, name == kIsoZip ? 20u : 16u);
+        EXPECT_EQ(v.checked_files, name == kIsoZip ? 21u : 17u);
     }
     EXPECT_EQ(installer.list().size(), 6u);
 }

@@ -1,5 +1,4 @@
-// Whole sessions of the user's own game with a custom level: checkpoints and recordings. One process per test, because the game cannot
-// be started twice.
+// Whole sessions of the user's own game with a custom level: checkpoints and recordings.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -9,11 +8,8 @@
 #include "app/session.h"
 #include "editor/moment.h"
 #include "game/levels.h"
-#include "game/state_hash.h"
-#include "guest/guest.h"
 
 using namespace airxonix;
-namespace guest = axy::guest;
 namespace fs = std::filesystem;
 namespace {
 class CustomLevelSession : public testing::Test {
@@ -32,23 +28,23 @@ protected:
         std::string error;
         ASSERT_TRUE(save_level(level, folder / "level.axxlevel", error)) << error;
         options.settings.game_dir = game; options.settings.practice = true;
-        options.save_dir = folder / "saves"; options.registry_file = folder / "registry.ini"; options.custom_level = folder / "level.axxlevel";
+        options.save_dir = folder / "saves"; options.custom_level = folder / "level.axxlevel";
         options.unlimited = true; options.sound = false;
     }
-    void TearDown() override { std::error_code ec; if (!folder.empty()) fs::remove_all(folder, ec); }
-    Session& begin() { session = new Session(options); return *session; } // the guest's threads use it until the process ends
+    void TearDown() override { session.reset(); std::error_code ec; if (!folder.empty()) fs::remove_all(folder, ec); }
+    Session& begin() { session = std::make_unique<Session>(options); return *session; }
+    static void press(Session& s, int key, bool down) { s.input().push({InputEvent::Key, key, down, 0, {}}, 0); }
     void play() {
         std::string error;
         ASSERT_TRUE(session->start(error)) << error;
-        for (int i = 0; i < 20'000 && !guest::has_exited(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        EXPECT_TRUE(guest::has_exited());
-        EXPECT_FALSE(guest::crashed());
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        for (int i = 0; i < 20'000 && !session->ended(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        EXPECT_TRUE(session->ended());
+        session->stop();
     }
     void compare_frames_of_a_recording();
     fs::path folder;
     SessionOptions options;
-    Session* session = nullptr;
+    std::unique_ptr<Session> session;
 };
 } // namespace
 
@@ -68,16 +64,16 @@ TEST_F(CustomLevelSession, CheckpointRestoresTheGameExactly) {
         const GameState* g = state_of(f.get());
         if (phase == Menu) {
             if (g && g->screen == Screen::Play && g->time_left_ms < 75'000 && steps % 120 > 10) { phase = First; s.input().push({InputEvent::Key, 0x26, 1, 0, {}}, s.now_ms()); s.save_checkpoint(); }
-            else if (steps % 120 == 0) deliver({InputEvent::Key, 13, 1, 0, {}});
-            else if (steps % 120 == 4) deliver({InputEvent::Key, 13, 0, 0, {}});
-            if (steps > 20'000) guest::request_exit(0);
+            else if (steps % 120 == 0) press(s, 13, 1);
+            else if (steps % 120 == 4) press(s, 13, 0);
+            if (steps > 20'000) s.end();
             return;
         }
-        custom &= custom_level_active();
+        custom &= g && g->custom_level;
         auto& hashes = phase == First ? first : second;
-        hashes.push_back(state_hash());
+        hashes.push_back(s.fingerprint());
         if (hashes.size() < 1500) return;
-        if (phase == First) { phase = Second; s.load_checkpoint(); } else guest::request_exit(0);
+        if (phase == First) { phase = Second; s.load_checkpoint(); } else s.end();
     });
     play();
     ASSERT_EQ(second.size(), 1500u) << notice;
@@ -96,29 +92,29 @@ TEST_F(CustomLevelSession, CheckpointLeadsBackFromTheNextLevel) {
     std::string notice;
     s.on_notice([&](std::string t) { notice = std::move(t); });
     s.on_step([&](const gfx::FramePtr& f, uint64_t) {
-        if (++steps > 60'000) return guest::request_exit(0);
+        if (++steps > 60'000) return s.end();
         const GameState* g = state_of(f.get());
         if (!g || (phase == Before && g->screen != Screen::Play)) return;
         switch (phase) {
         case Before: if (g->level == 1 && g->time_left_ms < 78'000) { phase = Saved; s.save_checkpoint(); } break;
         case Saved:
-            if (!kept) { kept = *g; EXPECT_TRUE(custom_level_active()); }
+            if (!kept) { kept = *g; EXPECT_TRUE(g->custom_level); }
             if (g->level != 2 || g->screen != Screen::Play) break;
             ++cleared;
-            EXPECT_FALSE(custom_level_active());
+            EXPECT_FALSE(g->custom_level);
             phase = Loaded;
             s.load_checkpoint();
             break;
         case Loaded:
             back = *g;
-            EXPECT_TRUE(custom_level_active());
+            EXPECT_TRUE(g->custom_level);
             phase = Again;
             break;
         case Again:
             if (g->level != 2 || g->screen != Screen::Play) break;
             ++cleared;
-            EXPECT_FALSE(custom_level_active());
-            guest::request_exit(0);
+            EXPECT_FALSE(g->custom_level);
+            s.end();
         }
     });
     play();

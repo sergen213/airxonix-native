@@ -337,8 +337,8 @@ void Effects::draw_trail(const GameState& s, const GameState* before, float alph
 void Effects::draw_pieces(const gfx::Frame& f, const gfx::Frame* previous, float alpha, render::Scene& scene) {
     for (uint32_t i = 0; i < f.world_draws.size(); ++i) {
         const gfx::WorldDraw& d = f.world_draws[i];
-        const bool sparks = draw_site::is(d, draw_site::kSparks);
-        if (d.kind != gfx::Kind::Particles || (!sparks && !draw_site::is(d, draw_site::kCrumbs))) continue;
+        const bool sparks = site_of(d) == DrawSite::Sparks;
+        if (d.kind != gfx::Kind::Particles || (!sparks && site_of(d) != DrawSite::Crumbs)) continue;
         scene.hidden.push_back(i);
         const gfx::WorldDraw* was = nullptr;
         if (previous) for (const gfx::WorldDraw& w : previous->world_draws) if (w.source == d.source && w.occurrence == d.occurrence && w.vertex_count == d.vertex_count) was = &w;
@@ -360,7 +360,7 @@ void Effects::draw(const gfx::Frame& f, const GameState& s, float alpha, const S
     const GameState* before = state_of(scene.previous.get());
     used_ = 0;
     draw_trail(s, before, alpha, now);
-    const auto border = std::ranges::find(f.world_draws, draw_site::kBorder, &gfx::WorldDraw::caller);
+    const auto border = std::ranges::find(f.world_draws, DrawSite::Border, site_of);
     for (const Capture& c : captures_) draw_capture(c, std::max(now, c.start), field, border == f.world_draws.end() ? gfx::kNoTexture : border->state.texture);
     if (amount_ > 0) {
         const size_t light_limit = settings.graphics.lighting == Level::Off ? 0 : size_t(std::max(settings.graphics.max_lights, 0)) / 3;

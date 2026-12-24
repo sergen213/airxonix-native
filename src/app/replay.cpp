@@ -23,7 +23,7 @@ bool from_hex(std::string_view s, std::string& out) {
 }
 } // namespace
 
-// Text, one record per line: "AXYREPLAY 1", a JSON header, then "<step> <kind> <fields>" in step order, and a last record "E <count>".
+// Text, one record per line: "AXYREPLAY 2", a JSON header, then "<step> <kind> <fields>" in step order, and a last record "E <count>".
 bool Replay::save(const std::filesystem::path& path, std::string& error) const {
     nlohmann::ordered_json h;
     h["game"] = game; h["edition"] = edition; h["application"] = application; h["created"] = created; h["step_ms"] = step_ms; h["screen_height"] = screen_height;
@@ -53,7 +53,10 @@ bool Replay::load(const std::filesystem::path& path, Replay& r, std::string& err
     std::string line;
     const auto fail = [&](std::string_view why) { error = path.filename().string() + ": " + std::string(why); return false; };
     if (!std::getline(in, line) || !line.starts_with("AXYREPLAY ")) return fail("not a replay");
-    if (line != std::format("AXYREPLAY {}", kVersion)) return fail("made by another version of this program");
+    // Version 1 comes from the time when the original program ran inside: the same input gives the same game, but its hashes were
+    // taken from the original's memory.
+    const bool old_hashes = line == "AXYREPLAY 1";
+    if (!old_hashes && line != std::format("AXYREPLAY {}", kVersion)) return fail("made by another version of this program");
     std::getline(in, line);
     const auto h = nlohmann::json::parse(line, nullptr, false);
     if (!h.is_object()) return fail("damaged header");
@@ -101,6 +104,7 @@ bool Replay::load(const std::filesystem::path& path, Replay& r, std::string& err
         if (!r.events.empty() && step < r.events.back().step) return fail("records out of order");
         r.events.push_back({step, std::move(e)});
     }
+    if (old_hashes) r.hashes.clear();
     return complete || fail("the end of the file is missing");
 }
 } // namespace airxonix

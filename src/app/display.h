@@ -28,9 +28,8 @@ public:
     double aspect() const;                        // of the picture the game should produce
     void attach(Session&);
     void run(const std::function<bool()>& keep_going, bool uncapped = false);
-    void close();                                 // before the guest is released
+    void close();
     void on_picture(std::function<void(const Timeline::View&)> f) { picture_hook_ = std::move(f); } // main thread, after each picture; for measurements
-    int message(const std::string& text, const std::string& caption, uint32_t flags); // any thread; blocks
     FrameStats take_stats();
     const axy::render::Stats& renderer_stats() const { return renderer_->stats(); }
     int width() const { return width_; }
@@ -72,18 +71,16 @@ private:
     bool focused_ = true, visible_ = true, user_paused_ = false, typing_ = false, fullscreen_ = false, quit_ = false;
     SDL_Gamepad* pad_ = nullptr;
     std::unordered_map<uint64_t, int> held_;      // source -> virtual key
-    bool keep_stats_ = false, audio_set_ = false, classic_only_told_ = false;
+    bool keep_stats_ = false, classic_only_told_ = false;
     int stick_keys_ = 0;                          // what stick_direction() gave last
     double wall_ = 0;                             // for notices, runs on during a pause
     double seconds_ = 0, replay_speed_ = 1;
     FrameStats stats_;
     std::function<void(const Timeline::View&)> picture_hook_;
-    std::atomic<int> rumble_{0};                  // Event + 1, set by the guest thread
+    std::atomic<int> rumble_{0};                  // Event + 1, set by the game thread
     struct Note { std::string text; double until; };
     std::mutex mutex_;
     std::vector<std::string> incoming_;
-    struct Question { std::string text, caption; uint32_t flags; std::promise<int> answer; };
-    std::vector<std::shared_ptr<Question>> questions_;
     std::vector<Note> notes_;
 };
 } // namespace airxonix

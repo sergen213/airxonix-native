@@ -5,10 +5,8 @@
 #include <gtest/gtest.h>
 #include <thread>
 #include "app/display.h"
-#include "guest/guest.h"
 
 using namespace airxonix;
-namespace guest = axy::guest;
 namespace fs = std::filesystem;
 namespace {
 struct VirtualPad {
@@ -38,22 +36,21 @@ TEST(Window, AControllerPlaysTheGame) {
     settings.game_dir = game;
     settings.apply(Preset::Classic);
     settings.window_mode = WindowMode::Windowed; settings.width = 800; settings.height = 600; settings.pad_dead_zone = 0.25;
-    ASSERT_TRUE(guest::init_memory());
-    static Display display(settings, dir / "config.ini", dir);
+    Display display(settings, dir / "config.ini", dir);
     std::string error;
     ASSERT_TRUE(display.open(false, error)) << error;
     SessionOptions o;
-    o.settings = settings; o.save_dir = dir / "saves"; o.registry_file = dir / "registry.ini";
-    static Session* session = new Session(o);
+    o.settings = settings; o.save_dir = dir / "saves";
+    const auto session = std::make_unique<Session>(o);
     display.attach(*session);
     VirtualPad pad;
     pad.plug();
     ASSERT_NE(pad.stick, nullptr) << SDL_GetError();
 
-    // The latest state, handed over by the guest thread.
-    static std::mutex mutex;
-    static std::shared_ptr<const gfx::Frame> latest;
-    session->on_step([](const gfx::FramePtr& f, uint64_t) { std::lock_guard l(mutex); latest = f; });
+    // The latest state, handed over by the game thread.
+    std::mutex mutex;
+    std::shared_ptr<const gfx::Frame> latest;
+    session->on_step([&](const gfx::FramePtr& f, uint64_t) { std::lock_guard l(mutex); latest = f; });
     ASSERT_TRUE(session->start(error)) << error;
 
     using Clock = std::chrono::steady_clock;
@@ -69,7 +66,7 @@ TEST(Window, AControllerPlaysTheGame) {
         { std::lock_guard l(mutex); f = latest; }
         const GameState* g = state_of(f.get());
         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - phase_start).count();
-        if (Clock::now() - begin > std::chrono::seconds(60) || guest::has_exited()) return false;
+        if (Clock::now() - begin > std::chrono::seconds(60) || session->ended()) return false;
         if (!g) return true;
         const float dx = g->player.position.x - from.x;
         switch (phase) {
@@ -89,7 +86,7 @@ TEST(Window, AControllerPlaysTheGame) {
         case Phase::Unplugged: // with a button held: the button goes up and the game pauses
             if (pad.stick) pad.unplug();
             paused_by_unplugging |= g->screen == Screen::Pause;
-            if (ms > 800) { still_down = axy::win32::key_down(0x26); return false; }
+            if (ms > 800) { still_down = g->wants_forward; return false; }
             break;
         }
         return true;

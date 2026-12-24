@@ -1,0 +1,11 @@
+# The native game: engine and rules alone, without a copy of the original.
+foreach(name geometry canvas text sound data simulation flow)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_${name}.cpp)
+        add_executable(test_native_${name} test_${name}.cpp)
+        target_link_libraries(test_native_${name} PRIVATE airxonix_native GTest::gtest_main)
+        gtest_discover_tests(test_native_${name} TEST_PREFIX native. DISCOVERY_TIMEOUT 30)
+    endif()
+endforeach()
+if(TARGET test_native_sound)
+    target_link_libraries(test_native_sound PRIVATE airxonix_sound)
+endif()

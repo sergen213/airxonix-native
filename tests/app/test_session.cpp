@@ -7,11 +7,8 @@
 #include <gtest/gtest.h>
 #include <thread>
 #include "app/session.h"
-#include "game/state_hash.h"
-#include "guest/guest.h"
 
 using namespace airxonix;
-namespace guest = axy::guest;
 namespace fs = std::filesystem;
 namespace {
 class SessionTest : public testing::Test {
@@ -22,27 +19,26 @@ protected:
         std::string t = (fs::temp_directory_path() / "axy-session-XXXXXX").string();
         ASSERT_NE(::mkdtemp(t.data()), nullptr);
         dir = t;
-        options.settings.game_dir = game; options.save_dir = dir / "saves"; options.registry_file = dir / "registry.ini";
+        options.settings.game_dir = game; options.save_dir = dir / "saves";
         options.unlimited = true; options.autopilot_mode = 0;
     }
-    void TearDown() override { std::error_code ec; if (!dir.empty()) fs::remove_all(dir, ec); }
-    // The guest's threads keep running until the process ends, so sessions are never destroyed.
-    Session& begin() { session = new Session(options); return *session; }
+    void TearDown() override { session.reset(); std::error_code ec; if (!dir.empty()) fs::remove_all(dir, ec); }
+    Session& begin() { session = std::make_unique<Session>(options); return *session; }
+    static void press(Session& s, int key, bool down) { s.input().push({InputEvent::Key, key, down, 0, {}}, 0); }
     void finish() {
-        for (int i = 0; i < 56'000 && !guest::has_exited(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        EXPECT_TRUE(guest::has_exited());
-        EXPECT_FALSE(guest::crashed());
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        for (int i = 0; i < 56'000 && !session->ended(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        EXPECT_TRUE(session->ended());
+        session->stop();
     }
     fs::path dir;
     fs::file_time_type started = fs::file_time_type::clock::now();
     SessionOptions options;
-    Session* session = nullptr;
+    std::unique_ptr<Session> session;
 };
 } // namespace
 
-// A checkpoint brings back the exact state: the same input afterwards gives the same game. The autopilot is host code
-// with a memory of its own, so the comparison runs without it, with the keys that were held.
+// A checkpoint brings back the exact state: the same input afterwards gives the same game. The autopilot has a
+// memory of its own, so the comparison runs without it, with the keys that were held.
 TEST_F(SessionTest, CheckpointRestoresTheGameExactly) {
     options.settings.practice = true;
     options.autopilot_mode.reset();
@@ -58,15 +54,15 @@ TEST_F(SessionTest, CheckpointRestoresTheGameExactly) {
         const GameState* g = state_of(f.get());
         if (phase == 0) {
             if (g && g->screen == Screen::Play && g->time_left_ms < 58'000) { phase = 1; saved_at = now; s.input().push({InputEvent::Key, 0x26, 1, 0, {}}, s.now_ms()); s.save_checkpoint(); }
-            else if (now % 120 == 0) { deliver({InputEvent::Key, 13, 1, 0, {}}); }
-            else if (now % 120 == 4) deliver({InputEvent::Key, 13, 0, 0, {}});
+            else if (now % 120 == 0) { press(s, 13, 1); }
+            else if (now % 120 == 4) press(s, 13, 0);
             return;
         }
         auto& hashes = phase == 1 ? first : second;
-        hashes.push_back(state_hash());
+        hashes.push_back(s.fingerprint());
         if (hashes.size() < 1500) return;
         if (phase == 1) { phase = 2; s.load_checkpoint(); }
-        else guest::request_exit(0);
+        else s.end();
     });
     ASSERT_TRUE(s.start(error)) << error;
     finish();
@@ -87,7 +83,7 @@ TEST_F(SessionTest, RecordingAfterACheckpointReplaysAsOneUnbrokenRun) {
         ++play;
         if (play == 400) s.save_checkpoint();
         if (play == 1200 && loads == 0) { ++loads; s.load_checkpoint(); }
-        if (play == 2500) guest::request_exit(0);
+        if (play == 2500) s.end();
         (void)step;
     });
     ASSERT_TRUE(s.start(error)) << error;
@@ -99,8 +95,13 @@ TEST_F(SessionTest, RecordingAfterACheckpointReplaysAsOneUnbrokenRun) {
     EXPECT_GT(r.steps, 1000u);
     for (size_t i = 1; i < r.events.size(); ++i) ASSERT_GE(r.events[i].step, r.events[i - 1].step);
     for (size_t i = 1; i < r.hashes.size(); ++i) ASSERT_GT(r.hashes[i].first, r.hashes[i - 1].first);
-    // The replay itself needs a fresh process.
-    if (const char* keep = std::getenv("AXY_KEEP_REPLAY")) fs::copy_file(options.record_to, keep, fs::copy_options::overwrite_existing);
+    SessionOptions again = options;
+    again.replay = r; again.record_to.clear(); again.autopilot_mode.reset();
+    session = std::make_unique<Session>(std::move(again));
+    ASSERT_TRUE(session->start(error)) << error;
+    finish();
+    EXPECT_GT(session->hashes_checked(), 5u);
+    EXPECT_FALSE(session->diverged());
 }
 TEST_F(SessionTest, CheckpointsAreRefusedOutsidePractice) {
     options.stop_after = 1500;
@@ -122,13 +123,13 @@ TEST_F(SessionTest, TheProfileIsTheOnlyPlaceThatIsWritten) {
     ASSERT_TRUE(begin().start(error)) << error;
     finish();
     EXPECT_EQ(stamp(), before);
-    EXPECT_TRUE(fs::exists(dir / "saves/setup.bin"));
+    EXPECT_TRUE(fs::exists(dir / "saves/gameinf.bin"));
 }
 TEST_F(SessionTest, MissingGameFilesAreAnErrorNotACrash) {
     options.settings.game_dir = dir;
     std::string error;
     EXPECT_FALSE(begin().start(error));
-    EXPECT_NE(error.find("program.exe"), std::string::npos);
+    EXPECT_NE(error.find("airxonix.data"), std::string::npos) << error;
 }
 
 TEST_F(SessionTest, AProfileIsUsedByOneGameAtATime) {
@@ -147,15 +148,15 @@ TEST_F(SessionTest, ScratchSessionsLeaveNothingBehind) {
     ASSERT_TRUE(s.start(error)) << error;
     finish();
     s.stop();
-    s.discard_scratch();
-    EXPECT_FALSE(fs::exists(dir / "saves/setup.bin"));
+    session.reset();
+    EXPECT_FALSE(fs::exists(dir / "saves/gameinf.bin"));
     for (const auto& e : fs::directory_iterator(fs::temp_directory_path())) EXPECT_FALSE(e.path().filename().string().starts_with("airxonix-session-") && fs::last_write_time(e) > started) << e.path();
 }
 TEST_F(SessionTest, GhostTimeNeverGoesBack) {
     options.ghost_dir = dir / "ghosts"; options.stop_after = 30'000;
     std::string error;
     Session& s = begin();
-    s.on_step([&](const gfx::FramePtr&, uint64_t step) { if (step % 100 == 0 && fs::exists(dir / "ghosts/0-01.ghost")) guest::request_exit(0); });
+    s.on_step([&](const gfx::FramePtr&, uint64_t step) { if (step % 100 == 0 && fs::exists(dir / "ghosts/0-01.ghost")) s.end(); });
     ASSERT_TRUE(s.start(error)) << error;
     finish();
     const fs::path first = dir / "ghosts/0-01.ghost";
@@ -182,8 +183,8 @@ TEST_F(SessionTest, ClosingInTheOptionsScreenStillSavesThem) {
             if (g->screen == Screen::Options) { key = 0x25; if (++changes == 6) there = true; }
             else if (g->screen != Screen::MainMenu) return;
             else key = g->menu_line == int(MainMenuLine::Options) ? 13 : 0x28;
-            deliver({InputEvent::Key, key, 1, 0, {}});
-        } else if (step % 60 == 6 && key) deliver({InputEvent::Key, key, 0, 0, {}});
+            press(s, key, 1);
+        } else if (step % 60 == 6 && key) press(s, key, 0);
     });
     std::string error;
     ASSERT_TRUE(s.start(error)) << error;
@@ -193,7 +194,7 @@ TEST_F(SessionTest, ClosingInTheOptionsScreenStillSavesThem) {
     const std::string before = content();
     s.let_the_game_save();
     s.stop();
-    EXPECT_EQ(guest::live_threads(), 0);
+    EXPECT_TRUE(s.ended());
     EXPECT_NE(content(), before);
 }
 TEST_F(SessionTest, WithoutInputThePlayerStaysWhereItIs) {
@@ -203,9 +204,9 @@ TEST_F(SessionTest, WithoutInputThePlayerStaysWhereItIs) {
     std::vector<gfx::Vec3> places;
     s.on_step([&](const gfx::FramePtr& f, uint64_t step) {
         const GameState* g = state_of(f.get());
-        if (g && g->screen == Screen::Play) { places.push_back(g->player.position); if (++steps == 100) guest::request_exit(0); }
-        else if (step % 120 == 0) deliver({InputEvent::Key, 13, 1, 0, {}});
-        else if (step % 120 == 4) deliver({InputEvent::Key, 13, 0, 0, {}});
+        if (g && g->screen == Screen::Play) { places.push_back(g->player.position); if (++steps == 100) s.end(); }
+        else if (step % 120 == 0) press(s, 13, 1);
+        else if (step % 120 == 4) press(s, 13, 0);
     });
     std::string error;
     ASSERT_TRUE(s.start(error)) << error;

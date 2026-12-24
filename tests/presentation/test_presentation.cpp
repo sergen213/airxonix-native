@@ -46,25 +46,25 @@ Bounds bounds(const gfx::Frame& f, size_t draw) {
 
 TEST(Surfaces, KnowsWhatEachPartOfTheGameDraws) {
     FrameBuilder b;
-    const std::pair<uint32_t, Surface> kExpected[] = {
-        {draw_site::kBorder, Surface::Block}, {0x41d459, Surface::Block}, {0x41d299, Surface::Block}, {0x41d9da, Surface::Block}, {0x41d642, Surface::Ground},
-        {0x41dd13, Surface::Shadow}, {0x41df5c, Surface::Shadow}, {draw_site::kObjectShadow, Surface::Shadow}, {draw_site::kBallShadow, Surface::Shadow},
-        {draw_site::kBackdrop, Surface::Backdrop}, {draw_site::kFrontPanel, Surface::Frame}, {0x4189ea, Surface::Ball}, {0x418949, Surface::Mine}, {0x41eb39, Surface::Vehicle},
-        {0x41883a, Surface::Bonus}, {0x413c9b, Surface::Vehicle}, {0x418a5e, Surface::Glow}, {0x41a224, Surface::Glow}, {0x123456, Surface::Generic},
+    const std::pair<DrawSite, Surface> kExpected[] = {
+        {DrawSite::Border, Surface::Block}, {DrawSite::FilledTops, Surface::Block}, {DrawSite::RisingTops, Surface::Block}, {DrawSite::LeftWalls, Surface::Block}, {DrawSite::Floor, Surface::Ground},
+        {DrawSite::LeftWallShadows, Surface::Shadow}, {DrawSite::NearWallShadows, Surface::Shadow}, {DrawSite::ObjectShadow, Surface::Shadow}, {DrawSite::BallShadow, Surface::Shadow},
+        {DrawSite::Background, Surface::Backdrop}, {DrawSite::NamePlate, Surface::Frame}, {DrawSite::Ball, Surface::Ball}, {DrawSite::Mine, Surface::Mine}, {DrawSite::DeviceBody, Surface::Vehicle},
+        {DrawSite::Bonus, Surface::Bonus}, {DrawSite::ChaserBody, Surface::Vehicle}, {DrawSite::Glint, Surface::Glow}, {DrawSite::ShockWave, Surface::Glow}, {DrawSite::Unknown, Surface::Generic},
     };
-    for (const auto& [caller, surface] : kExpected) b.ball(caller, {});
+    for (const auto& [site, surface] : kExpected) b.ball(site, {});
     std::vector<render::SurfaceTag> tags;
     tag_surfaces(*b.frame, nullptr, tags);
     ASSERT_EQ(tags.size(), std::size(kExpected));
     for (size_t i = 0; i < tags.size(); ++i) {
-        EXPECT_EQ(tags[i].surface, kExpected[i].second) << std::hex << kExpected[i].first;
-        EXPECT_FALSE(tags[i].interface) << std::hex << kExpected[i].first;
+        EXPECT_EQ(tags[i].surface, kExpected[i].second) << i;
+        EXPECT_FALSE(tags[i].interface) << i;
     }
 }
 TEST(Surfaces, SignsAndMenusBelongToTheInterface) {
     FrameBuilder b;
-    for (const uint32_t caller : {0x41c0c2u, 0x41928eu, 0x41ac33u, 0x41c88du, 0x41c9f7u, 0x41bb65u, 0x411576u, 0x41242au, 0x412ecbu, 0x40fd99u}) b.ball(caller, {});
-    b.ball(draw_site::kMenuFloor, {});
+    for (const DrawSite site : {DrawSite::Sign, DrawSite::GameMenuButton, DrawSite::LevelTitle, DrawSite::LevelNumber, DrawSite::MenuTitle, DrawSite::MenuButton, DrawSite::MenuBall, DrawSite::MenuDevice}) b.ball(site, {});
+    b.ball(DrawSite::MenuGround, {});
     std::vector<render::SurfaceTag> tags;
     tag_surfaces(*b.frame, nullptr, tags);
     for (size_t i = 0; i + 1 < tags.size(); ++i) EXPECT_TRUE(tags[i].interface) << i;
@@ -153,7 +153,7 @@ TEST(WidePicture, MenusStayOneCentredPageOnAFullBackground) {
 }
 TEST(WidePicture, TheOriginalShapeIsLeftAlone) {
     FrameBuilder b;
-    b.flat_square(draw_site::kBackdrop, 0, 1, -0.04f, 2);
+    b.flat_square(DrawSite::Background, 0, 1, -0.04f, 2);
     b.picture(0, 0, 1280, 960, 0, 0, 4, 4);
     b.picture(100, 20, 140, 60);
     const auto vertices = b.frame->tl_vertices;
@@ -166,13 +166,13 @@ TEST(WidePicture, TheOriginalShapeIsLeftAlone) {
 }
 TEST(WidePicture, TheAdvertisementKeepsItsDistanceToTheEdge) {
     const auto distance = [](double aspect, float x, float z) { return aspect / (4.0 / 3) - double(x) / (double(z) + 0.3); }; // at distance 1
-    float original[3] = {0.0079f, -0.1365f, -0.29f};
-    EXPECT_FALSE(place_hud(4.0 / 3, draw_site::kAdvertisement, original));
+    gfx::Vec3 original{0.0079f, -0.1365f, -0.29f};
+    EXPECT_FALSE(place_hud(4.0 / 3, DrawSite::BrandPicture, original));
     for (const double aspect : {16.0 / 9, 21.0 / 9, 32.0 / 9}) {
-        float moved[3] = {0.0079f, -0.1365f, -0.29f}, other[3] = {0.0079f, -0.1365f, -0.29f};
-        EXPECT_TRUE(place_hud(aspect, draw_site::kAdvertisement, moved));
-        EXPECT_NEAR(distance(aspect, moved[0], moved[2]), distance(4.0 / 3, original[0], original[2]), 1e-4);
-        EXPECT_FALSE(place_hud(aspect, 0x41242a, other));     // buttons stay in the middle
+        gfx::Vec3 moved{0.0079f, -0.1365f, -0.29f}, other{0.0079f, -0.1365f, -0.29f};
+        EXPECT_TRUE(place_hud(aspect, DrawSite::BrandPicture, moved));
+        EXPECT_NEAR(distance(aspect, moved.x, moved.z), distance(4.0 / 3, original.x, original.z), 1e-4);
+        EXPECT_FALSE(place_hud(aspect, DrawSite::MenuButton, other));     // buttons stay in the middle
     }
 }
 TEST(WidePicture, TheSurroundingsReachBothEdges) {
@@ -182,7 +182,7 @@ TEST(WidePicture, TheSurroundingsReachBothEdges) {
         f.textures[2] = plain_texture(3, 0xffffffffu);
         std::vector<gfx::WorldVertex> v;
         for (const auto& [x, z] : {std::pair{0.f, 0.f}, {0.f, 1.2f}, {1.f, 1.2f}, {1.f, 0.f}}) v.push_back({{x, kBackdropHeight, z}, 1, {0, 1, 0}, x * 8, z * 8 + 0.25f});
-        const uint32_t draw = b.object(draw_site::kBackdrop, {}, v, {0, 1, 2, 0, 2, 3}, 2);
+        const uint32_t draw = b.object(DrawSite::Background, {}, v, {0, 1, 2, 0, 2, 3}, 2);
         f.world_draws[draw].state.z_func = 8;
         f.tl_draws.push_back({0, 0, 0, 0, f.world_draws[draw].state, int32_t(draw)});
         f.order = {{gfx::OrderItem::Clear, 0}, {gfx::OrderItem::Tl, 0}};
@@ -199,7 +199,7 @@ TEST(WidePicture, TheSurroundingsReachBothEdges) {
 TEST(WidePicture, TheSurroundingsDriftWithoutAJumpWhenTheyStartAgain) {
     const auto with_drift = [](float drift) {
         FrameBuilder b;
-        b.object(draw_site::kBackdrop, {}, {{{0, kBackdropHeight, 0}, 1, {0, 1, 0}, 0, drift}, {{1, kBackdropHeight, 0}, 1, {0, 1, 0}, 8, drift}, {{0, kBackdropHeight, 1}, 1, {0, 1, 0}, 0, drift + 8}}, {0, 1, 2}, 2);
+        b.object(DrawSite::Background, {}, {{{0, kBackdropHeight, 0}, 1, {0, 1, 0}, 0, drift}, {{1, kBackdropHeight, 0}, 1, {0, 1, 0}, 8, drift}, {{0, kBackdropHeight, 1}, 1, {0, 1, 0}, 0, drift + 8}}, {0, 1, 2}, 2);
         return b.frame;
     };
     const auto a = with_drift(0.999f), b = with_drift(0.001f);
@@ -418,8 +418,8 @@ TEST(Player, TurnsInTheMiddleOfACell) {
 }
 TEST(Balls, KeepRadiusTextureAndAttitude) {
     FrameBuilder before, now;
-    before.ball(0x4189ea, {0.5f, 0.005f, 0.5f}, 0.2f);
-    now.ball(0x4189ea, {0.5f, 0.005f, 0.5f}, 0.4f);
+    before.ball(DrawSite::Ball, {0.5f, 0.005f, 0.5f}, 0.2f);
+    now.ball(DrawSite::Ball, {0.5f, 0.005f, 0.5f}, 0.4f);
     BallMeshes balls;
     render::Scene::Mesh coarse, m;
     const Vec3 centre{0.51f, 0.005f, 0.52f};
@@ -440,7 +440,7 @@ TEST(Balls, KeepRadiusTextureAndAttitude) {
 }
 TEST(Balls, OtherShapesAreRefused) {
     FrameBuilder b;
-    b.flat_square(0x4189ea, 0, 1, 0, 0);
+    b.flat_square(DrawSite::Ball, 0, 1, 0, 0);
     render::Scene::Mesh m;
     EXPECT_FALSE(BallMeshes().build(*b.frame, b.frame->world_draws[0], nullptr, nullptr, 1, {}, 2, m));
 }
@@ -633,7 +633,7 @@ TEST(Effects, CrumbsKeepTheirPlace) {
     auto s = playing_state();
     FrameBuilder b;
     b.field();
-    b.particles(0x415de5, {{0.5f, 0.01f, 0.5f}, {0, -0.5f, 0}, {0.45f, 0.02f, 0.55f}}, 0.001f);
+    b.particles(DrawSite::Crumbs, {{0.5f, 0.01f, 0.5f}, {0, -0.5f, 0}, {0.45f, 0.02f, 0.55f}}, 0.001f);
     const auto f = b.with(s, 1);
     render::Scene scene;
     build_scene(nullptr, f, 1, 0, enhanced(), scene);
@@ -710,8 +710,8 @@ TEST(Scene, MinesAndTheDeviceGetTheirPlaceBetweenTheSteps) {
     const auto frame = [](const std::shared_ptr<GameState>& s, uint64_t tick) {
         FrameBuilder f;
         f.field();
-        f.ball(0x418949, s->mines[0].position + Vec3{0, 0.01f, 0});
-        f.ball(0x41eb39, s->player.position, 0, 0.004f, 0x2100);
+        f.ball(DrawSite::Mine, s->mines[0].position + Vec3{0, 0.01f, 0});
+        f.ball(DrawSite::DeviceBody, s->player.position, 0, 0.004f, 0x2100);
         return f.with(s, tick);
     };
     render::Scene scene;
@@ -724,7 +724,7 @@ TEST(Scene, FlatShadowsStayOnlyWithoutRealOnes) {
     const auto s = playing_state();
     FrameBuilder b;
     b.field();
-    const uint32_t shadow = b.flat_square(draw_site::kBallShadow, 0.5f, 0.502f, 0, 1);
+    const uint32_t shadow = b.flat_square(DrawSite::BallShadow, 0.5f, 0.502f, 0, 1);
     const auto f = b.with(s, 1);
     render::Scene scene;
     Settings settings = enhanced();
@@ -742,7 +742,7 @@ TEST(Scene, AmbienceTakesTheColourOfTheSurroundings) {
         FrameBuilder b;
         b.field();
         b.frame->textures[2] = plain_texture(id, color);
-        b.flat_square(draw_site::kBackdrop, 0, 1, kBackdropHeight, 2);
+        b.flat_square(DrawSite::Background, 0, 1, kBackdropHeight, 2);
         return b.with(s, 1);
     };
     const Ambience red = ambience(*with_surroundings(0xff2020c0u, 90), s.get()), blue = ambience(*with_surroundings(0xffc02020u, 91), s.get());
