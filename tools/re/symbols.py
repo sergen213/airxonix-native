@@ -84,12 +84,12 @@ class Zword:
                     sys.exit(f"symbols.py: zword: {answer['error'].get('message')}")
                 return answer["result"]
 
-    def call(self, name, **arguments):
+    def call(self, name, /, **arguments):
         """A direct tool; the answer is the tool's JSON document."""
         arguments.setdefault("path", self.program)
         return self.document(self.request("tools/call", {"name": name, "arguments": arguments}))
 
-    def invoke(self, name, **arguments):
+    def invoke(self, name, /, **arguments):
         """An operation behind invoke_tool."""
         arguments.setdefault("path", self.program)
         return self.document(self.request("tools/call", {
@@ -222,8 +222,8 @@ def program_strings(zword):
 
 
 def quoted_strings(table, texts):
-    return [(record["address"], text) for record in table["functions"] + table["globals"] for text in texts
-            if text in record.get("comment", "")]
+    comments = [(record["address"], record.get("comment", "")) for record in table["functions"] + table["globals"]]
+    return [(address, text) for address, comment in comments + list(table["comments"].items()) for text in texts if text in comment]
 
 
 def summary(table):
@@ -259,6 +259,7 @@ def import_table(options):
 
     with Zword(options) as zword:
         zword.call("import_artifact")
+        zword.entries()  # stops here if the program is not the reference build
         known = {row["address"] for row in zword.functions()}
         missing = [f["address"] for f in table["functions"] if f["address"] not in known]
         if missing:
@@ -439,6 +440,7 @@ def check(options):
         rows = zword.functions()
         table = table_from_entries(zword.entries())
         references = data_references(zword, rows)
+        locals_left = unnamed_locals(zword, rows)
         texts = [(int(row["address"], 16), len(row["text"]) + 1) for row in string_rows(zword, min_length=2)]
     functions = {f["address"]: f for f in table["functions"]}
     findings = collections.defaultdict(list)
@@ -496,15 +498,31 @@ def check(options):
         for field in fields:
             if not style.match(field) or GENERATED.match(field):
                 findings["field name against the convention"].append(f"{t['name']}.{field}")
+    skipped = len(locals_left.pop(REGISTRATION_CHECK, []))
+    for address, left in sorted(locals_left.items()):
+        findings["local without a name"].append(f"{hexadecimal(address)} {' '.join(left)}")
     print(summary(table))
     print(f"{len(rows)} functions in the program, {sum(int(r['address'], 16) < LIBRARY_BEGIN for r in rows)} of them engine and "
           f"game; {len(references)} data addresses used by engine and game, {len(literals)} of them literal texts")
+    print(f"{skipped} locals of the registration check are left alone on purpose")
     for title in sorted(findings):
         shown = findings[title] if options.all else findings[title][:5]
         print(f"{len(findings[title]):5}  {title}: {', '.join(shown)}{' ...' if len(shown) < len(findings[title]) else ''}")
     serious = [title for title in findings if not title.startswith("library")]
     print("nothing left to name in engine and game" if not serious else f"{len(serious)} kinds of findings in engine and game")
     return 1 if serious else 0
+
+
+def unnamed_locals(zword, rows):
+    """Locals that zword still numbers itself (v1, v2 ...)."""
+    left = {}
+    for row in rows:
+        if int(row["address"], 16) < LIBRARY_BEGIN:
+            page = zword.call("decompile", budget_ms=120000, address=row["address"], max_bytes=1000000, max_reply_bytes=1500000)
+            names = sorted(set(re.findall(r"\bv\d+\b", page["pseudocode"])), key=natural)
+            if names:
+                left[int(row["address"], 16)] = names
+    return left
 
 
 def data_references(zword, rows):
