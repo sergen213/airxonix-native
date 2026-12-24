@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QAction>
+#include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QListWidget>
@@ -17,6 +19,7 @@
 #include "editor/level_canvas.h"
 #include "editor/main_window.h"
 #include "editor/mesh_view.h"
+#include "editor/moment.h"
 #include "editor/trace.h"
 #include "editor/widgets.h"
 #include "gfx/frame_io.h"
@@ -464,6 +467,278 @@ TEST(Window, TakesDataFromTheRunningGame) {
     for (auto* a : w.page("custom")->findChildren<QAction*>()) if (a->text() == "Check in the game") { EXPECT_TRUE(a->isEnabled()); a->trigger(); break; }
     ASSERT_TRUE(finish());
     EXPECT_TRUE(w.page("custom")->findChild<QDialog*>());
+}
+
+namespace {
+// A picture with one triangle in the world, a camera that sees it, and the states of a few steps.
+Moment some_moment(uint64_t tick = 50) {
+    const auto step = [](uint64_t t) {
+        auto f = std::make_shared<axy::gfx::Frame>();
+        f->tick = t; f->step_ms = 8; f->width = 1280; f->height = 960;
+        f->clears = {{}}; f->order = {{axy::gfx::OrderItem::Clear, 0}, {axy::gfx::OrderItem::World, 0}};
+        axy::gfx::Camera c;
+        c.right = {1, 0, 0}; c.down = {0, -1, 0}; c.forward = {0, 0, 1}; c.position = {0, 0, -3};
+        f->cameras = {c};
+        f->world_vertices.resize(3);
+        f->world_vertices[0].pos = {-1, -1, 0}; f->world_vertices[1].pos = {0, 1, 0}; f->world_vertices[2].pos = {1, -1, 0};
+        for (auto& v : f->world_vertices) v.normal = {0, 0, -1};
+        f->world_indices = {0, 1, 2};
+        axy::gfx::WorldDraw d;
+        d.vertex_count = d.index_count = 3;
+        f->world_draws = {d};
+        axy::gfx::Texture t0;
+        t0.id = 7; t0.width = 2; t0.height = 1; t0.rgba = std::make_shared<std::vector<uint32_t>>(2, 0xff2040c0);
+        f->textures = {t0};
+        auto s = std::make_shared<GameState>();
+        s->screen = Screen::Play; s->time_left_ms = int(50'000 - 8 * t); s->ball_count = 1;
+        f->game = s;
+        return f;
+    };
+    MomentKeeper keeper;
+    for (uint64_t t = tick - 9; t <= tick; ++t) keeper.add(step(t));
+    return keeper.now();
+}
+} // namespace
+TEST(MomentFile, KeepsThePictureAndTheStatesBefore) {
+    const Folder f;
+    const fs::path file = f.path / "x.frame";
+    std::string error;
+    ASSERT_TRUE(save_moment(some_moment(), file, error)) << error;
+    auto m = load_moment(file, error);
+    ASSERT_TRUE(m) << error;
+    ASSERT_TRUE(m->previous && state_of(m->current.get()) && state_of(m->previous.get()));
+    EXPECT_EQ(m->current->tick, 50u);
+    EXPECT_EQ(m->previous->tick, 49u);
+    ASSERT_EQ(m->history.size(), 9u);
+    EXPECT_EQ(m->history.front()->tick, 41u);
+    for (const auto& h : m->history) EXPECT_EQ(state_of(h.get())->time_left_ms, int(50'000 - 8 * h->tick));
+
+    // States of another picture are not taken for those of this one.
+    ASSERT_TRUE(save_moment(some_moment(80), f.path / "y.frame", error));
+    fs::copy_file(f.path / "y.states", f.path / "x.states", fs::copy_options::overwrite_existing);
+    m = load_moment(file, error);
+    ASSERT_TRUE(m);
+    EXPECT_FALSE(state_of(m->current.get()) || m->previous || !m->history.empty());
+    // A picture alone is enough; one saved anew does not keep the old files.
+    ASSERT_TRUE(save_moment({nullptr, std::make_shared<axy::gfx::Frame>(*axy::gfx::load_frame(file, error)), {}}, file, error));
+    EXPECT_FALSE(fs::exists(f.path / "x.states") || fs::exists(f.path / "x.previous.frame"));
+    EXPECT_TRUE(load_moment(file, error));
+    // A state that would be read out of bounds is refused.
+    Moment bad = some_moment();
+    auto wrong = std::make_shared<GameState>(*state_of(bad.current.get()));
+    wrong->ball_count = 1000;
+    auto damaged = std::make_shared<axy::gfx::Frame>(*bad.current);
+    damaged->game = wrong;
+    bad.current = damaged;
+    ASSERT_TRUE(save_moment(bad, file, error));
+    EXPECT_FALSE(load_moment(file, error));
+    EXPECT_FALSE(load_moment(f.path / "none.frame", error));
+}
+
+namespace {
+// Programs that stand in for those of this project, found before them.
+class StandIn {
+public:
+    StandIn(const fs::path& dir, const char* name, const std::string& script) : before_(qgetenv("PATH")) {
+        fs::create_directories(dir);
+        std::ofstream(dir / name) << "#!/bin/sh\n" << script;
+        fs::permissions(dir / name, fs::perms::owner_all);
+        qputenv("PATH", QByteArray::fromStdString(dir.string()) + ":" + before_);
+    }
+    ~StandIn() { qputenv("PATH", before_); }
+private:
+    QByteArray before_;
+};
+std::string contents(const fs::path& p) { std::ifstream in(p, std::ios::binary); return {std::istreambuf_iterator<char>(in), {}}; }
+bool wait_until(auto&& done, int limit_ms = 20'000) { QElapsedTimer t; t.start(); while (!done() && t.elapsed() < limit_ms) QApplication::processEvents(QEventLoop::AllEvents, 20); return done(); }
+template <class T> T* named(QWidget* page, const QString& name) {
+    for (T* w : page->findChildren<T*>()) {
+        if (w->accessibleName() == name) return w;
+        if constexpr (std::is_base_of_v<QAbstractButton, T>) if (w->text() == name) return w;
+    }
+    return nullptr;
+}
+// Writes white pictures and notes every request. Stops in the middle of one while the file "die" exists.
+std::string painter_script(const fs::path& dir) {
+    const std::string d = "'" + dir.string() + "'";
+    return "echo start >> " + d + "/log\nwhile read -r line; do\n  printf '%s\\n' \"$line\" >> " + d + "/log\n"
+        "  if [ -e " + d + "/die ]; then echo 'device lost' >&2; exit 3; fi\n"
+        "  id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\\([0-9]*\\).*/\\1/')\n"
+        "  height=$(printf '%s' \"$line\" | sed 's/.*\"height\":\\([0-9]*\\).*/\\1/')\n"
+        "  picture=$(printf '%s' \"$line\" | sed 's/.*\"picture\":\"\\([^\"]*\\)\".*/\\1/')\n"
+        "  width=$((height * 4 / 3))\n"
+        "  head -c $((width * height * 4)) /dev/zero | tr '\\000' '\\377' > \"$picture\"\n"
+        "  printf '{\"id\":%s,\"ok\":true,\"width\":%s,\"height\":%s,\"tick\":50,\"state\":true,\"history\":9,\"gpu_ms\":2,\"draw_calls\":3,\"triangles\":4,\"scale\":1,' $id $width $height\n"
+        "  printf '\"device\":{\"backend\":\"none\",\"name\":\"Stand-in\",\"driver\":\"1\",\"ray_query\":false,\"video_memory\":1048576},\"passes\":[[\"scene\",1.5],[\"bloom\",0.5]],'\n"
+        "  printf '\"lights\":[{\"position\":[0.5,0.1,0.5],\"color\":[1,0.5,0],\"radius\":0.2,\"on_screen\":[100,50,30]},{\"position\":[0,0,0],\"color\":[1,1,1],\"radius\":1,\"on_screen\":null}],'\n"
+        "  printf '\"surfaces\":[{\"name\":\"ball\",\"draws\":1,\"built\":2,\"triangles\":3,\"polish\":0,\"glow\":0}]}\\n'\ndone\n";
+}
+} // namespace
+TEST(GraphicsPage, ShowsFeaturesTimesAndLightsAndSurvivesTheRenderer) {
+    const Folder f;
+    const StandIn painter(f.path / "bin", "airxonix-render", painter_script(f.path));
+    std::string error;
+    ASSERT_TRUE(save_moment(some_moment(), f.path / "x.frame", error)) << error;
+    Project project(f.paths());
+    MainWindow w(project);
+    w.show();
+    ASSERT_TRUE(w.show_page("graphics"));
+    Page* page = w.current();
+    QString why;
+    ASSERT_TRUE(page->open(QString::fromStdString((f.path / "x.frame").string()), why)) << why.toStdString();
+    const auto idle = [&] { return !page->busy(); };
+    ASSERT_TRUE(wait_until(idle));
+    auto* passes = named<QTableWidget>(page, "Time on the graphics card");
+    ASSERT_TRUE(passes);
+    ASSERT_EQ(passes->rowCount(), 3);
+    EXPECT_EQ(passes->item(0, 0)->text(), "scene");
+    EXPECT_EQ(passes->item(0, 2)->text(), "75 %");
+    EXPECT_FALSE(named<QCheckBox>(page, "Ray traced shadows")->isEnabled()); // this device cannot
+    EXPECT_EQ(named<QListWidget>(page, "Textures of the picture")->count(), 1);
+
+    // Only what differs from the preset is sent; the frame once.
+    named<QCheckBox>(page, "Shadows")->setChecked(false);
+    ASSERT_TRUE(wait_until(idle));
+    auto* part = named<QComboBox>(page, "Part of the picture");
+    part->setCurrentIndex(part->findData("normals"));
+    ASSERT_TRUE(wait_until(idle));
+    const std::string log = contents(f.path / "log");
+    const std::string last = log.substr(log.rfind('\n', log.size() - 2) + 1);
+    EXPECT_NE(last.find("\"settings\":{\"debug.view\":\"normals\",\"graphics.shadows\":\"off\"}"), std::string::npos) << last;
+    EXPECT_EQ(last.find("\"frame\""), std::string::npos);
+    EXPECT_EQ(log.find("start", 1), std::string::npos);
+    // Many wishes while one picture is made: the newest is drawn, not each of them.
+    for (int i = 0; i < 20; ++i) part->setCurrentIndex(i % part->count());
+    ASSERT_TRUE(wait_until(idle));
+    const std::string later = contents(f.path / "log");
+    EXPECT_LE(std::count(later.begin(), later.end(), '\n'), 6);
+    EXPECT_NE(later.substr(later.rfind('\n', later.size() - 2)).find(part->currentData().toString().toStdString()), std::string::npos);
+
+    // The renderer dies: the page goes on, and tries again when asked to.
+    const QImage before = page->grab().toImage();
+    std::ofstream(f.path / "die") << "";
+    named<QPushButton>(page, "Draw again")->click();
+    ASSERT_TRUE(wait_until(idle));
+    EXPECT_EQ(passes->rowCount(), 0);
+    EXPECT_NE(page->grab().toImage(), before);
+    fs::remove(f.path / "die");
+    named<QPushButton>(page, "Draw again")->click();
+    ASSERT_TRUE(wait_until(idle));
+    EXPECT_EQ(passes->rowCount(), 3);
+    const std::string all = contents(f.path / "log");
+    EXPECT_NE(all.substr(all.rfind("start")).find("\"frame\":"), std::string::npos); // the new process is told which picture
+}
+TEST(GraphicsPage, WorksWithoutTheRenderer) {
+    const Folder f;
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", "/nowhere");
+    std::string error;
+    ASSERT_TRUE(save_moment(some_moment(), f.path / "x.frame", error));
+    Project project(f.paths());
+    MainWindow w(project);
+    QString why;
+    EXPECT_TRUE(w.page("graphics")->open(QString::fromStdString((f.path / "x.frame").string()), why));
+    EXPECT_FALSE(w.page("graphics")->busy());
+    qputenv("PATH", path);
+}
+TEST(GraphicsPage, TakesPicturesFromTheRunningGame) {
+    const char* dir = std::getenv("AIRXONIX_GAME_DIR");
+    if (!dir) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
+    const Folder f;
+    const StandIn painter(f.path / "bin", "airxonix-render", painter_script(f.path));
+    Project project(f.paths(), dir);
+    MainWindow w(project);
+    Page* page = w.page("graphics");
+    auto* passes = named<QTableWidget>(page, "Time on the graphics card");
+    named<QPushButton>(page, "Start the game")->click();
+    ASSERT_TRUE(wait_until([&] { return !page->busy(); }, 60'000));
+    EXPECT_EQ(passes->rowCount(), 3);
+    named<QPushButton>(page, "Go on")->click(); // 250 steps
+    ASSERT_TRUE(wait_until([&] { return !page->busy(); }, 60'000));
+    const std::string log = contents(f.path / "log");
+    const auto at = log.rfind("\"frame\":\"") + 9;
+    std::string error;
+    const auto m = load_moment(log.substr(at, log.find('"', at) - at), error);
+    ASSERT_TRUE(m) << error;
+    ASSERT_TRUE(state_of(m->current.get()));
+    EXPECT_EQ(state_of(m->current.get())->screen, Screen::Play);
+    EXPECT_GT(m->history.size(), 250u);
+    named<QPushButton>(page, "Stop the game")->click();
+    EXPECT_TRUE(wait_until([&] { return !project.running(); }));
+}
+// With the real renderer; only when the test runner has its turn on the graphics card.
+TEST(GraphicsCard, DrawsAMomentAndItsParts) {
+    if (!std::getenv("AIRXONIX_GPU_TESTS")) GTEST_SKIP() << "runs as editor.graphics_card";
+    const Folder f;
+    std::string error;
+    ASSERT_TRUE(save_moment(some_moment(), f.path / "x.frame", error));
+    QProcess p;
+    p.start(QString(AXY_TRACE_DIRECTORY "/airxonix-render"), QStringList());
+    ASSERT_TRUE(p.waitForStarted());
+    const auto ask = [&](const std::string& more, const char* picture) {
+        p.write(QByteArray::fromStdString("{\"id\":1,\"frame\":\"" + (f.path / "x.frame").string() + "\",\"height\":240,\"picture\":\"" + (f.path / picture).string() + "\"" + more + "}\n"));
+        while (!p.canReadLine() && p.waitForReadyRead(60'000)) {}
+        return p.readLine().toStdString();
+    };
+    const std::string whole = ask("", "whole");
+    if (whole.find("\"ok\":true") == std::string::npos && whole.find("\"device\"") == std::string::npos && !fs::exists("/dev/dri")) GTEST_SKIP() << "no graphics card: " << whole;
+    ASSERT_NE(whole.find("\"ok\":true"), std::string::npos) << whole;
+    const auto normals = ask(",\"settings\":{\"debug.view\":\"normals\"}", "normals");
+    ASSERT_NE(normals.find("\"ok\":true"), std::string::npos) << normals;
+    EXPECT_NE(whole.find("\"passes\":[["), std::string::npos) << whole;
+    EXPECT_EQ(contents(f.path / "whole").size(), 320u * 240 * 4);
+    EXPECT_NE(contents(f.path / "whole"), contents(f.path / "normals"));
+    EXPECT_NE(ask(",\"settings\":{\"graphics.nonsense\":\"1\"}", "none").find("\"ok\":false"), std::string::npos);
+    EXPECT_FALSE(fs::exists(f.path / "none"));
+    p.closeWriteChannel();
+    EXPECT_TRUE(p.waitForFinished(10'000));
+    EXPECT_EQ(p.exitCode(), 0);
+}
+
+// The game is started on its own, not as a part of the editor: with the level on the screen, saved or not.
+TEST(Window, StartsTheGameForPlaytestsAndReplays) {
+    const char* dir = std::getenv("AIRXONIX_GAME_DIR");
+    if (!dir) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
+    const Folder f;
+    const std::string d = "'" + f.path.string() + "'";
+    const StandIn game(f.path / "bin", "airxonix-native", "for a in \"$@\"; do echo \"$a\"; case \"$a\" in *.axxlevel) cp \"$a\" " + d + "/played.axxlevel;; esac; done > " + d + "/new\nmv " + d + "/new " + d + "/arguments\n");
+    Project project(f.paths(), dir);
+    MainWindow w(project);
+    const auto arguments = [&] {
+        EXPECT_TRUE(wait_until([&] { return fs::exists(f.path / "arguments"); }));
+        const QStringList list = QString::fromStdString(contents(f.path / "arguments")).split('\n', Qt::SkipEmptyParts);
+        fs::remove(f.path / "arguments");
+        return list;
+    };
+    const auto value = [](const QStringList& list, const char* option) { const auto at = list.indexOf(option); return at < 0 || at + 1 >= list.size() ? QString() : list[at + 1]; };
+
+    CustomLevel level = CustomLevel::blank();
+    level.name = "On the screen";
+    level.filled_cells.set(cell_index(20, 20));
+    std::string error;
+    ASSERT_TRUE(save_level(level, f.path / "mine.axxlevel", error));
+    QString why;
+    ASSERT_TRUE(w.page("custom")->open(QString::fromStdString((f.path / "mine.axxlevel").string()), why)) << why.toStdString();
+    QAction* playtest = nullptr;
+    for (auto* a : w.page("custom")->findChildren<QAction*>()) if (a->text() == "Playtest") playtest = a;
+    ASSERT_TRUE(playtest && playtest->isEnabled());
+    fs::remove(f.path / "mine.axxlevel");       // what is played is the level on the screen
+    playtest->trigger();
+    const QStringList play = arguments();
+    EXPECT_TRUE(value(play, "--custom-level").endsWith(".axxlevel"));
+    EXPECT_TRUE(play.contains("--practice"));
+    EXPECT_EQ(value(play, "--game-dir"), QString(dir));
+    EXPECT_EQ(value(play, "--data-dir").toStdString(), (f.path / "data").string());
+    const auto played = load_level(f.path / "played.axxlevel", error);
+    ASSERT_TRUE(played) << error;
+    EXPECT_TRUE(*played == level);
+
+    Replay r;
+    r.steps = 100;
+    ASSERT_TRUE(r.save(f.path / "a.axyreplay", error)) << error;
+    ASSERT_TRUE(w.page("replays")->open(QString::fromStdString((f.path / "a.axyreplay").string()), why));
+    named<QPushButton>(w.page("replays"), "Play in the game")->click();
+    EXPECT_EQ(value(arguments(), "--play-replay").toStdString(), (f.path / "a.axyreplay").string());
 }
 
 int main(int argc, char** argv) {

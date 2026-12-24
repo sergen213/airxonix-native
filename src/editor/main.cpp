@@ -50,8 +50,10 @@ int main(int argc, char** argv) {
         }
     }
     if (args.isSet("screenshot")) {
-        int result = 1;
-        QTimer::singleShot(400, &window, [&] { result = window.grab().save(args.value("screenshot")) ? 0 : 1; QApplication::exit(result); });
+        QTimer look;
+        int rounds = 0;
+        QObject::connect(&look, &QTimer::timeout, &window, [&] { if (!window.current()->busy() || ++rounds > 250) QApplication::exit(window.grab().save(args.value("screenshot")) ? 0 : 1); });
+        look.start(400);
         return QApplication::exec();
     }
     return QApplication::exec();

@@ -16,6 +16,7 @@ Without `--game-dir` it uses the installation chosen in the launcher.
 | `levels` | the 82 original levels, read-only: map, 3D view, numbers, checks | mode and number, such as `3/12` |
 | `simulation` | the game step by step, live or from a recording | a `.axxtrace` file |
 | `replays` | recorded sessions and what is in them | a `.axyreplay` file |
+| `graphics` | one picture of the game: original beside Enhanced, features, times, lights, textures | a `.frame` file, or a replay with a step: `run.axyreplay@1200` |
 | `custom` | the level editor | a `.axxlevel` or `.axxpack` file |
 
 Views zoom with the wheel and move by dragging; a double click fits them again.
@@ -112,8 +113,33 @@ It holds only text written by the editor. Levels name pictures by number, so no 
 - Layers: directions, bonuses, contacts of the last second, paths, connected regions.
 - *Save recording* writes everything to an `.axxtrace` file, which can be opened again without the game.
 
+## Graphics page
+
+Shows one picture twice: on the left as the original drew it, on the right as Enhanced draws it. Drag the line between them; the wheel zooms.
+
+Where the picture comes from:
+
+- *Start the game* runs the first level in the background and stops at its first step. *Go on* plays the chosen number of steps and takes the next picture.
+- *Open replay…* plays a recording in the background up to the step given beside it. The page says so if the game went another way than when it was recorded.
+- *Open frame…* opens a file written by `airxonix-trace --frame N:x.frame`. The files `x.states` and `x.previous.frame` beside it belong to it: they hold the state of the game
+  during the last seconds. Without them Enhanced has no lights, no rebuilt field and no effects, and the *Time* tab says that the state is missing.
+
+What can be looked at:
+
+- *Features* starts from a preset; every part of the light can be switched off and on. Ray tracing can only be chosen if the graphics card supports it.
+- The list beside the preset shows one part alone: surface colour, normals, wireframe, ambient occlusion, sun shadow, indirect light, reflections, lights only, depth.
+- *Show places of lights* draws every light with its radius over the picture; a click in the *Lights* tab marks one.
+- *Time* has the time each pass took on the graphics card, *Materials* what the picture is made of, *Textures* the pictures it uses.
+
+Times belong to one picture drawn on its own, not to a running game: use them to compare features with each other. Some effects gather light over several pictures, therefore drawing
+the same moment again can differ slightly in a few pixels.
+
+Enhanced is drawn by a program of its own, `airxonix-render`. If the graphics driver fails, the page shows the reason in place of the picture, the original stays, and *Draw again* starts
+the program anew. Nothing uses the graphics card before the first picture is loaded.
+
 `airxonix-trace` can be used on its own; `airxonix-trace --help` lists its options. An `.axxtrace` file has one JSON object per line: a header, then one line per recorded step with
-clock, score, player, trail, enemies and bonuses, and the cells of the field that changed. Recordings and frame files contain data of your copy of the game: keep them to yourself.
+clock, score, player, trail, enemies and bonuses, and the cells of the field that changed. `airxonix-render --help` describes the program behind the graphics page.
+Recordings and frame files contain data of your copy of the game: keep them to yourself.
 
 ## How a level gets into the game
 

@@ -16,7 +16,8 @@ namespace airxonix::editor {
 std::span<const PageInfo> pages() {
     static constexpr PageInfo kPages[] = {
         {"resources", "Resources", make_resources_page}, {"meshes", "Meshes", make_meshes_page}, {"levels", "Levels", make_levels_page},
-        {"simulation", "Simulation", make_simulation_page}, {"replays", "Replays", make_replays_page}, {"custom", "Custom levels", make_custom_page},
+        {"simulation", "Simulation", make_simulation_page}, {"replays", "Replays", make_replays_page},
+        {"graphics", "Graphics", make_graphics_page}, {"custom", "Custom levels", make_custom_page},
     };
     return kPages;
 }
