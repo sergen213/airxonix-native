@@ -25,8 +25,8 @@ public:
     bool init(const BackendRequest& r, std::string& error) {
         if (!gpu_.init(r.window, error)) return false;
         if (r.window) swapchain_ = std::make_unique<Swapchain>(gpu_, r.window, r.vsync);
-        info_ = {"vulkan", gpu_.device_name, gpu_.driver_name, gpu_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, gpu_.can_trace(),
-                 gpu_.ray_query ? "ray query" : gpu_.ray_pipeline ? "ray tracing pipeline" : "", gpu_.sample_counts, gpu_.properties.limits.maxImageDimension2D};
+        info_ = {.backend = "vulkan", .name = gpu_.device_name, .driver = gpu_.driver_name, .discrete = gpu_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, .can_trace = gpu_.can_trace(), .lines = gpu_.lines,
+                 .tracing = gpu_.ray_query ? "ray query" : gpu_.ray_pipeline ? "ray tracing pipeline" : "", .sample_counts = gpu_.sample_counts, .max_size = gpu_.properties.limits.maxImageDimension2D};
         return true;
     }
     ~VulkanDevice() override {

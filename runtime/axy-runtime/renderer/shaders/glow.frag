@@ -24,9 +24,9 @@ PUSH { int index; int reversed; } push;
 #ifdef MIRROR
 layout(location = 1) out float out_height;
 float faded(float y) { // reflections end at the plane and at the height where they have faded
-    float height = y - g.mirror_height[push.index];
+    float height = y - g.mirror_level[push.index].x;
     out_height = 0;
-    return height <= 0 ? 0 : 1 - smoothstep(0.25, 1.0, height / g.mirror_reach);
+    return height <= 0 ? 0 : 1 - smoothstep(0.25, 1.0, height / g.mirror_level[push.index].y);
 }
 #else
 float faded(float y) { return 1; }

@@ -12,7 +12,7 @@
 
 ```sh
 packaging/build-in-container.sh                              # both images and their .sha256 in dist/
-AXY_GAME_DIR=~/AirXonix AXY_MEDIA=~/AirXonix.iso packaging/smoke-test.sh dist/AirXonix-Native-*-x86_64.AppImage
+AIRXONIX_GAME_DIR=~/AirXonix AXY_MEDIA=~/AirXonix.iso packaging/smoke-test.sh dist/AirXonix-Native-*-x86_64.AppImage
 packaging/build-appimage.sh --bin-dir build/linux-release    # local use: package what is already built
 ```
 
@@ -74,7 +74,7 @@ they would not be recognised. Refresh the hashes with
 
 `smoke-test.sh IMAGE` runs the content gate over the unpacked image, then checks that all libraries resolve, `--version`,
 `--help`, `--runtime-info`, the errors for missing media, unsuitable media and AxySnake, innoextract, and that the launcher or
-editor starts on Qt's offscreen platform. With `AXY_GAME_DIR` it also runs 3000 steps of your own game without a window, and with
+editor starts on Qt's offscreen platform. With `AIRXONIX_GAME_DIR` it also runs 3000 steps of your own game without a window, and with
 `AXY_MEDIA` it imports your own medium with the bundled tools, repairs a deleted file and verifies the result. Without them these two
 are reported as SKIPPED. `--engine podman|docker|bwrap` runs all of it in a clean Ubuntu 24.04 with only the libraries a desktop
 provides. The first start with the import wizard has to be tried by hand.

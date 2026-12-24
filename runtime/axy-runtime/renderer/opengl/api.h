@@ -16,7 +16,7 @@ struct SDL_Window;
     X(glCreateFramebuffers) X(glDeleteFramebuffers) X(glNamedFramebufferTexture) X(glNamedFramebufferDrawBuffers) X(glCheckNamedFramebufferStatus) X(glBindFramebuffer) X(glClearNamedFramebufferfv) X(glBlitNamedFramebuffer) \
     X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) X(glDeleteShader) X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glGetProgramInfoLog) X(glDeleteProgram) X(glUseProgram) \
     X(glGetUniformLocation) X(glProgramUniform1i) X(glDispatchCompute) X(glMemoryBarrier) X(glDrawArraysInstanced) X(glDrawElementsInstancedBaseVertex) \
-    X(glViewport) X(glScissor) X(glClipControl) X(glFrontFace) X(glCullFace) X(glDepthFunc) X(glDepthMask) X(glPolygonOffset) X(glBlendFuncSeparate) \
+    X(glViewport) X(glScissor) X(glClipControl) X(glFrontFace) X(glCullFace) X(glDepthFunc) X(glDepthMask) X(glPolygonOffset) X(glPolygonMode) X(glBlendFuncSeparate) \
     X(glCreateQueries) X(glDeleteQueries) X(glQueryCounter) X(glGetQueryObjectui64v) X(glFenceSync) X(glClientWaitSync) X(glDeleteSync)
 
 namespace axy::render::opengl {

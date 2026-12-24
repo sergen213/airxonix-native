@@ -8,26 +8,28 @@ TEXTURE(0) depth_tex;
 TEXTURE(1) normal_tex;
 TEXTURE(2) view_0;       // colour times coverage, coverage; with mips
 TEXTURE(3) view_1;
-TEXTURE(4) height_0;     // above the plane
-TEXTURE(5) height_1;
-TEXTURE(6) screen;       // of the target's size
+TEXTURE(4) view_2;
+TEXTURE(5) height_0;     // above the plane
+TEXTURE(6) height_1;
+TEXTURE(7) height_2;
+TEXTURE(8) screen;       // of the target's size
 TARGET(0) target;
 PUSH { int div, has_screen; } push;
 
 vec2 vogel(int i, int n) { float r = sqrt((float(i) + 0.5) / float(n)), t = float(i) * 2.39996323; return r * vec2(cos(t), sin(t)); }
-vec4 look(TEXTURE2D view, TEXTURE2D heights, vec2 uv, float roughness, float z, float steepness) {
+vec4 look(TEXTURE2D view, TEXTURE2D heights, vec2 uv, float roughness, float z, float steepness, float fade) {
     vec2 size = vec2(textureSize(view, 0)), unit = 1 / size;
     // Radius in texels per unit of height: the lobe's opening angle times the way to the reflected point.
     float cone = sq(roughness) * 0.8 / max(steepness, 0.25) / (2 * g.tan_x * z) * size.x;
     vec2 stretch = vec2(mix(0.55, 1.0, steepness), 1); // a rough plane draws reflections out towards the viewer
-    float reach = min(cone * g.mirror_reach * 0.5, size.x * 0.06);
+    float reach = min(cone * fade * 0.5, size.x * 0.06);
     float height = 0, found = 0;
     if (reach > 0.7) {
         for (int i = 0; i < 8; ++i) {
             float h = nearest(heights, uv + vogel(i, 8) * stretch * reach * unit).x;
             if (h > 0) { height += h; ++found; }
         }
-        height = found > 0 ? height / found : g.object_size * 0.4;
+        height = found > 0 ? height / found : fade * 0.1;
     }
     float radius = min(cone * height, reach);
     if (radius < 0.7) return textureLod(SMOOTH(view), uv, 0);
@@ -47,8 +49,12 @@ void main() {
         vec2 uv = (vec2(full) + 0.5) * g.inv_size;
         uv.x = 1 - uv.x;                        // the views are turned, see world.vert
         float steepness = clamp(normalize(g.position - pos).y, 0.0, 1.0);
-        if (g.mirror_count > 1 && abs(pos.y - g.mirror_height.y) < abs(pos.y - g.mirror_height.x)) result = look(view_1, height_1, uv, nr.z, z, steepness);
-        else result = look(view_0, height_0, uv, nr.z, z, steepness);
+        int plane = 0;
+        for (int i = 1; i < int(g.mirror_count); ++i) if (abs(pos.y - g.mirror_level[i].x) < abs(pos.y - g.mirror_level[plane].x)) plane = i;
+        float fade = g.mirror_level[plane].y;
+        if (plane == 0) result = look(view_0, height_0, uv, nr.z, z, steepness, fade);
+        else if (plane == 1) result = look(view_1, height_1, uv, nr.z, z, steepness, fade);
+        else result = look(view_2, height_2, uv, nr.z, z, steepness, fade);
     } else if (push.has_screen != 0 && reflects(nr.a)) result = texelFetch(screen, p, 0);
     imageStore(target, p, result);
 }

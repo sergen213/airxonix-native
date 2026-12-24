@@ -22,8 +22,8 @@ constexpr std::array<Material, size_t(Surface::Count)> kMaterials = [] {
     const auto set = [&](Surface s, Material x) { m[size_t(s)] = x; };
     //                             rough  metal  spec   coat   relief grain  wrap   emit   refl
     set(Surface::Generic,         {0.55f, 0.00f, 0.040f, 0.00f, 0.5f, 0.0f, 0.15f, 0.f, 0.8f});
-    set(Surface::Ground,          {0.90f, 0.00f, 0.030f, 0.00f, 0.9f, 0.25f, 0.0f, 0.f, 0.3f}); // cloth, sand: matt, so that ...
-    set(Surface::Block,           {0.55f, 0.00f, 0.045f, 0.00f, 1.2f, 0.1f, 0.05f, 0.f, 0.7f}); // ... satin blocks differ from it in more than colour
+    set(Surface::Ground,          {0.46f, 0.00f, 0.040f, 0.00f, 2.2f, 0.15f, 0.0f, 0.f, 0.5f}); // open floor: a little glossy, ...
+    set(Surface::Block,           {0.80f, 0.00f, 0.040f, 0.00f, 6.0f, 0.2f, 0.05f, 0.f, 0.3f});  // ... raised blocks are matt, so that they differ in more than colour
     set(Surface::Frame,           {0.42f, 0.00f, 0.045f, 0.10f, 1.0f, 0.1f, 0.05f, 0.f, 0.8f});
     set(Surface::Ball,            {0.24f, 0.00f, 0.045f, 0.85f, 0.1f, 0.0f, 0.15f, 0.f, 1.0f});
     set(Surface::Vehicle,         {0.34f, 0.20f, 0.060f, 0.45f, 0.3f, 0.0f, 0.10f, 0.f, 0.9f});
@@ -31,6 +31,7 @@ constexpr std::array<Material, size_t(Surface::Count)> kMaterials = [] {
     set(Surface::Bonus,           {0.34f, 0.00f, 0.045f, 0.35f, 0.3f, 0.0f, 0.15f, 0.f, 0.9f});
     set(Surface::Glow,            {1.00f, 0.00f, 0.000f, 0.00f, 0.0f, 0.0f, 0.00f, 1.f, 0.0f});
     set(Surface::Backdrop,        {1.00f, 0.00f, 0.000f, 0.00f, 0.0f, 0.0f, 0.00f, 0.f, 0.0f});
+    set(Surface::Water,           {0.16f, 0.00f, 0.090f, 0.00f, 1.0f, 0.0f, 0.00f, 0.f, 1.0f});
     set(Surface::Label,           {0.50f, 0.00f, 0.045f, 0.15f, 0.4f, 0.0f, 0.15f, 0.f, 0.7f});
     set(Surface::InterfaceMetal,  {0.30f, 0.80f, 0.500f, 0.00f, 0.3f, 0.0f, 0.05f, 0.f, 1.0f});
     set(Surface::InterfaceStone,  {0.60f, 0.00f, 0.040f, 0.20f, 0.8f, 0.1f, 0.10f, 0.f, 0.6f});

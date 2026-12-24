@@ -43,6 +43,7 @@ struct PipelineKey {                            // everything about a graphics p
     uint8_t blend = 0, src = 2, dst = 1;        // D3DBLEND factors for colour
     uint8_t alpha_keep = 0;                     // interface layer, destination alpha: 1 = follows the blend mode, 2 = *= (1 - source alpha)
     uint8_t depth_bias = 0;
+    uint8_t wire = 0;                           // edges of the triangles only, where DeviceInfo::lines
     Format color[2]{};
     Format depth = Format::None;
     bool operator==(const PipelineKey&) const = default;
@@ -58,6 +59,7 @@ enum class Indices : uint8_t { Meshes /* 32 bit, whole geometry buffer */, Trans
 struct DeviceInfo {
     std::string backend, name, driver;
     bool discrete = false, can_trace = false;
+    bool lines = true;                          // can draw the edges of triangles
     std::string tracing;                        // which way, for the log
     uint32_t sample_counts = 1;                 // bit mask
     uint32_t max_size = 4096;

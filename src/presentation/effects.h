@@ -38,6 +38,7 @@ public:
     // lights of short events at the end of scene.lights.
     void draw(const gfx::Frame&, const GameState&, float alpha, const Settings&, const FieldMesh&, uint32_t camera, render::Scene&, size_t& meshes);
     void clear();
+    double time(const GameState&, float alpha) const; // ms of game time shown; stands still during a pause
 
     const std::vector<Event>& events() const { return events_; }
     const std::vector<Capture>& captures() const { return captures_; }

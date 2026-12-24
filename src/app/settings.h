@@ -22,11 +22,15 @@ struct Settings {
     bool vsync = true;
     int fps_limit = 0, background_fps = 15;            // 0 = no limit
     double ui_scale = 1;
+    int cache_limit_mb = 512;                          // enlarged pictures kept on disk; 0 = no limit
 
     Preset preset = Preset::EnhancedHigh;
     render::Options graphics;                          // what the preset expanded to, then edited
     // Cosmetic additions of this game, drawn from the state of the simulation. Only used when graphics.enhanced is on.
     render::Level trail = render::Level::High;         // light and glow along the line being drawn
+    bool clean_counters = true;                        // score, time and lives without the black plate behind them
+    double counter_scale = 1;                          // their size, 0.75 .. 2
+    bool calm_water = false;                           // the plane below the field stands still
     render::Level capture = render::Level::High;       // what a newly filled area looks like for a moment
 
     int step_ms = 8;                                   // length of a simulation step: even, 6 .. 20
@@ -52,7 +56,7 @@ struct Settings {
     static Settings load(const std::filesystem::path&);
     bool save(const std::filesystem::path&) const;     // keeps unknown keys already in the file
     bool set(std::string_view key, std::string_view value); // "display.vsync"; false when unknown or invalid
-    void apply(Preset);                                // sets graphics, trail, capture and aspect; nothing else
+    void apply(Preset);                                // sets graphics, trail, capture, aspect and sound output; nothing else
 };
 std::string_view preset_name(Preset);                  // "enhanced-high"
 std::string_view preset_title(Preset);                 // "Enhanced High"

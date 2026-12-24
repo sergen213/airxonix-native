@@ -54,7 +54,7 @@ private:
     // A noisy screen-space result on its way through the denoiser.
     struct Signal { Image raw, blurred, history[2], age[2]; bool valid = false; };
     struct Targets {
-        Image depth, normal, motion, distance[2], hdr, hdr_ms, depth_ms, sun, sun_blurred, last_scene, mirror_view[2], mirror_height[2], mirror_depth, mirrored, taa[2], bloom, bloom_up, shadow, shadow_blocks, shadow_range;
+        Image depth, normal, motion, distance[2], hdr, hdr_ms, depth_ms, sun, sun_blurred, last_scene, mirror_view[kMaxMirrors], mirror_height[kMaxMirrors], mirror_depth, mirrored, taa[2], bloom, bloom_up, shadow, shadow_blocks, shadow_range;
         Image display[2], upscaled[2], edges, weights, classic, layer, layer_ms, layer_depth;
         Signal ambient, mirror, traced_sun;
     };
@@ -63,6 +63,7 @@ private:
         if (gpu_ && !gpu_->info().can_trace && o.enhanced && (o.rt_shadows || o.rt_reflections || o.rt_ambient_occlusion || o.rt_indirect))
             log::warn(Cat::Renderer, "{} cannot trace rays; the chosen ray tracing options use the rasterised versions", stats_.device);
     }
+    void read_times() { stats_.passes = gpu_->passes(); stats_.gpu_ms = gpu_->gpu_ms(); }
     void apply_options() {
         options_ = wanted_;
         if (losses_.classic_only()) options_.enhanced = false;
@@ -205,7 +206,7 @@ bool FrameRenderer::fixed(Image& i, const void* data, uint32_t w, uint32_t h, Fo
 }
 
 template <class F> void FrameRenderer::each_target(F&& f) {
-    for (Image* i : {&t_.depth, &t_.normal, &t_.motion, &t_.distance[0], &t_.distance[1], &t_.hdr, &t_.hdr_ms, &t_.depth_ms, &t_.sun, &t_.sun_blurred, &t_.last_scene, &t_.mirror_view[0], &t_.mirror_view[1], &t_.mirror_height[0], &t_.mirror_height[1], &t_.mirror_depth, &t_.mirrored, &t_.taa[0], &t_.taa[1], &t_.bloom, &t_.bloom_up,
+    for (Image* i : {&t_.depth, &t_.normal, &t_.motion, &t_.distance[0], &t_.distance[1], &t_.hdr, &t_.hdr_ms, &t_.depth_ms, &t_.sun, &t_.sun_blurred, &t_.last_scene, &t_.mirror_view[0], &t_.mirror_view[1], &t_.mirror_view[2], &t_.mirror_height[0], &t_.mirror_height[1], &t_.mirror_height[2], &t_.mirror_depth, &t_.mirrored, &t_.taa[0], &t_.taa[1], &t_.bloom, &t_.bloom_up,
                      &t_.shadow, &t_.shadow_blocks, &t_.shadow_range, &t_.display[0], &t_.display[1], &t_.upscaled[0], &t_.upscaled[1], &t_.edges, &t_.weights, &t_.classic, &t_.layer, &t_.layer_ms, &t_.layer_depth}) f(*i);
     for (Signal* s : {&t_.ambient, &t_.mirror, &t_.traced_sun}) for (Image* i : {&s->raw, &s->blurred, &s->history[0], &s->history[1], &s->age[0], &s->age[1]}) f(*i);
 }
@@ -327,6 +328,7 @@ void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent s
     g.last_view_projection = view_projection(p.last_cameras.size() == p.cameras.size() ? p.last_cameras[p.scene_camera] : c, half_pixel_[0], half_pixel_[1]);
     g.right = c.right; g.tan_x = c.tan_x; g.down = c.down; g.tan_y = c.tan_y; g.forward = c.forward; g.near_z = c.near_z; g.position = c.position;
     g.seconds = float(std::fmod(scene.seconds, 3600.0));
+    g.water_seconds = float(std::fmod(scene.water_seconds, 1000.0)); // every layer of waves has moved by whole tiles then
     g.frame = frame_;
     g.toward_sun = l.toward_light;
     g.sun_color = scene.sun_color * (o.lighting == Level::Off ? 1.0f : 1.3f * l.strength);
@@ -359,6 +361,8 @@ void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent s
     g.texture_sampler = o.textures == Level::Off && !o.enhanced ? 0 : 2;
     g.mip_bias = std::min(std::log2(o.render_scale), 0.f) - (taa ? 0.5f : 0.f);
     g.multisampled = samples_ > 1;
+    g.debug_view = uint32_t(o.debug_view);
+    g.lowest = p.low.y - object_size_ * 0.5f;
     std::ranges::copy(kMaterials, g.materials);
 
     const bool traced = rays_wanted();
@@ -437,7 +441,6 @@ void FrameRenderer::fit_shadow_maps(const Prepared& p, const FittedLight& l) {
 void FrameRenderer::choose_mirrors(const Scene& scene, const Prepared& p) {
     Globals& g = globals_;
     g.mirror_count = 0;
-    g.mirror_reach = object_size_ * 4;
     g.mirrors_traced = rays_wanted() && options_.rt_reflections;
     if (!options_.enhanced || (options_.reflections < Level::Medium && !g.mirrors_traced) || options_.materials == Level::Off) return;
     const float near = object_size_ * 0.06f;
@@ -445,14 +448,15 @@ void FrameRenderer::choose_mirrors(const Scene& scene, const Prepared& p) {
         const Scene::Mirror& m = scene.mirrors[i];
         if (p.cameras[p.scene_camera].position.y <= m.height + near) continue;
         const bool used = std::ranges::any_of(p.draws, [&](const PreparedDraw& d) {
-            if (!d.now.current || d.interface || d.state.blend || !d.lit || d.round || !mirrors(polished(kMaterials[size_t(d.surface)], d.polish))) return false;
+            if (!d.now.current || d.interface || d.state.blend || (!d.lit && d.surface != Surface::Water) || d.round || !mirrors(polished(kMaterials[size_t(d.surface)], d.polish))) return false;
             const Bounds b = bounds_of(d.now);
             return b.low.y < m.height + near && b.high.y > m.height - near && b.low.x < m.high_x && b.high.x > m.low_x && b.low.z < m.high_z && b.high.z > m.low_z;
         });
         if (!used) continue;
         const float area[4] = {m.low_x, m.low_z, m.high_x, m.high_z};
         std::ranges::copy(area, g.mirror_area[g.mirror_count]);
-        g.mirror_height[g.mirror_count++] = m.height;
+        const float level[4] = {m.height, m.reach > 0 ? m.reach : object_size_ * 4, 0, 0};
+        std::ranges::copy(level, g.mirror_level[g.mirror_count++]);
     }
 }
 
@@ -649,16 +653,18 @@ bool FrameRenderer::draw_mirror_views(const Prepared& p, Extent size) {
         if (!ensure(view, {size.w, size.h, kHdr, kColor | kCompute, kLevels, 1, true}) || !ensure(heights, {size.w, size.h, Format::R16f, kColor})) return false;
         gpu.begin_rendering({{&view, true}, {&heights, true}}, {&t_.mirror_depth, true, 0, true}, size.w, size.h);
         gpu.bind_images({});
-        const float above = globals_.mirror_height[m] + object_size_ * 0.02f;
+        const float above = globals_.mirror_level[m][0] + object_size_ * 0.02f;
         const auto seen = [&](const PreparedDraw& d) { return d.now.current && !d.interface && !d.backdrop && bounds_of(d.now).high.y > above; };
         const WorldPush push{m, 1};
+        // A plane below the ground sees the board from underneath, where its meshes are open.
+        const bool underneath = std::ranges::any_of(p.draws, [&](const PreparedDraw& d) { return d.surface == Surface::Ground && d.now.current && !d.interface && bounds_of(d.now).high.y > above; });
         if (gpu.bind(solid)) {
-            gpu.cull(true);
+            gpu.cull(!underneath);
             gpu.depth_state(true, true, kNearerOrEqual, true);
             gpu.push(Device::bytes(push));
             for (uint32_t i = 0; i < p.draws.size(); ++i) {
                 const PreparedDraw& d = p.draws[i];
-                if (!d.state.blend && d.surface != Surface::Ground && seen(d) && drawn(d)) draw_world(d, i);
+                if (!d.state.blend && (seen(d) || (underneath && d.surface == Surface::Ground && d.now.current && !d.interface)) && drawn(d)) draw_world(d, i);
             }
         }
         for (uint32_t i = 0; i < p.draws.size(); ++i) {
@@ -818,7 +824,8 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
     if (const uint32_t planes = rt_mirror ? 0 : globals_.mirror_count) {
         if (!draw_mirror_views(p, {mw, mh}) || !ensure(t_.mirrored, {mw, mh, kHdr, kCompute})) return false;
         const struct { int32_t div, has_screen; } push{mirror_div, mirror != &black_};
-        gpu.compute("mirror planes", Shader::Mirror, {{&distance()}, {&t_.normal}, {&t_.mirror_view[0]}, {planes > 1 ? &t_.mirror_view[1] : &black_}, {&t_.mirror_height[0]}, {planes > 1 ? &t_.mirror_height[1] : &black_}, {mirror}}, {{&t_.mirrored}}, mw, mh, Device::bytes(push));
+        gpu.compute("mirror planes", Shader::Mirror, {{&distance()}, {&t_.normal}, {&t_.mirror_view[0]}, {planes > 1 ? &t_.mirror_view[1] : &black_}, {planes > 2 ? &t_.mirror_view[2] : &black_}, {&t_.mirror_height[0]},
+                     {planes > 1 ? &t_.mirror_height[1] : &black_}, {planes > 2 ? &t_.mirror_height[2] : &black_}, {mirror}}, {{&t_.mirrored}}, mw, mh, Device::bytes(push));
         mirror = &t_.mirrored;
     }
 
@@ -867,6 +874,16 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
                 draw_world(p.draws[item.index], item.index);
             }
         }
+        if (o.debug_view == DebugView::Wireframe && gpu.info().lines) {
+            PipelineKey wire = k;
+            wire.fragment = Shader::WireFragment; wire.wire = wire.depth_bias = 1;
+            if (gpu.bind(wire)) {
+                gpu.depth_bias(2);
+                gpu.push(Device::bytes(WorldPush{0, 1}));
+                gpu.depth_state(true, false, kNearerOrEqual, true);
+                for (const Item& item : p.order) if (item.type == Item::World && solid(p.draws[item.index])) draw_world(p.draws[item.index], item.index);
+            }
+        }
         gpu.timestamp("shading");
         // Light adds up in any order, so everything transparent comes last.
         PipelineKey glow = k;
@@ -876,7 +893,7 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
         for (const Item& item : p.order) {
             if (item.type != Item::World) continue;
             const PreparedDraw& d = p.draws[item.index];
-            if (d.interface || (!d.state.blend && !d.particles)) continue;
+            if (d.interface || (!d.state.blend && !d.particles) || o.debug_view != DebugView::None) continue;
             PipelineKey& x = d.particles ? dots : glow;
             x.blend = d.state.blend; x.src = d.state.blend ? d.state.src_blend : 2; x.dst = d.state.blend ? d.state.dst_blend : 1;
             if (!gpu.bind(x)) continue;
@@ -963,7 +980,8 @@ Image* FrameRenderer::post(Image* scene, Extent size, Extent output, bool hdr_ou
         scene = &t_.taa[parity_];
     }
     if (linear) {
-        const float bloom = o.reduced_effects ? o.bloom * 0.4f : o.bloom;
+        const bool plain = o.debug_view != DebugView::None; // values as they are, not a pleasant picture
+        const float bloom = plain ? 0 : o.reduced_effects ? o.bloom * 0.4f : o.bloom;
         if (bloom > 0) {
             // The half-size copy for the next frame's reflections already exists: start from it, one level further down.
             const bool copied = copied_scene_ && scene == &t_.hdr;
@@ -981,7 +999,7 @@ Image* FrameRenderer::post(Image* scene, Extent size, Extent output, bool hdr_ou
         }
         float white, peak;
         light_levels(white, peak);
-        const struct { float exposure, contrast, saturation, bloom, peak, white_nits; int32_t hdr; } push{o.exposure, o.contrast, o.saturation, bloom > 0 ? bloom * 0.8f : 0, hdr_output ? std::max(peak / white, 1.f) : 1.f, white, hdr_output};
+        const struct { float exposure, contrast, saturation, bloom, peak, white_nits; int32_t hdr; } push{plain ? 1 : o.exposure, plain ? 1 : o.contrast, plain ? 1 : o.saturation, bloom > 0 ? bloom * 0.8f : 0, plain ? 1e4f : hdr_output ? std::max(peak / white, 1.f) : 1.f, white, hdr_output};
         gpu.compute("tone mapping", Shader::Tonemap, {{scene}, {bloom > 0 ? &t_.bloom_up : &black_}}, {{&t_.display[next]}}, size.w, size.h, Device::bytes(push));
         scene = &t_.display[next];
         next ^= 1;
@@ -1165,8 +1183,7 @@ bool FrameRenderer::render(const Scene& scene, const UiLayer* ui, Image& target,
     gpu.end_rendering();
     gpu.timestamp("present");
 
-    stats_.passes = gpu.passes();
-    stats_.gpu_ms = gpu.gpu_ms();
+    read_times();
     stats_.video_memory = gpu.memory_in_use();
     stats_.hdr = hdr_output;
     return true;
@@ -1204,6 +1221,7 @@ bool FrameRenderer::draw_offscreen(const Scene& scene, int width, int height, st
         out->width = width; out->height = height;
         out->rgba.resize(size_t(width) * size_t(height));
         ok = gpu_->finish() && gpu_->take_copy(out->rgba.data());
+        read_times();
     }
     if (!ok) error = "the frame could not be drawn";
     return ok;
@@ -1234,6 +1252,7 @@ bool FrameRenderer::capture(const Scene& scene, const UiLayer* ui, int width, in
     out.width = width; out.height = height;
     out.rgba.resize(size_t(width) * size_t(height));
     if (!gpu_->finish() || !gpu_->take_copy(out.rgba.data())) return fail("the graphics device was lost");
+    read_times();
     gpu_->release(target);
     return true;
 }

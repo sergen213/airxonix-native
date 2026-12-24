@@ -7,16 +7,6 @@ namespace airxonix {
 namespace {
 using gfx::WorldVertex;
 
-// One axis: from `a` with speed `va`, to `b` with speed `vb`, after `time` of `step`.
-float along_axis(float a, float va, float b, float vb, float step, float time) {
-    const float turned = va - vb;
-    if (va * vb < 0) {
-        const float turn = (b - vb * step - a) / turned;     // when the two straight lines meet
-        if (turn >= 0 && turn <= step) return time < turn ? a + va * time : b - vb * (step - time);
-    }
-    return mix(a, b, time / step);
-}
-
 Attitude attitude_of(Vec3 a, Vec3 b) {                       // of two directions that move with the ball
     Attitude t;
     t.x = normalized(a);
@@ -33,15 +23,6 @@ int ball_subdivisions(render::Level geometry) {
     case render::Level::Ultra: return 3;
     default: return 2;
     }
-}
-
-Vec3 ball_position(const BallState& before, const BallState& now, float step_ms, float alpha) {
-    if (alpha >= 1 || step_ms <= 0) return now.position;
-    const float reach = (std::max(std::fabs(before.velocity_x), std::fabs(now.velocity_x)) + std::max(std::fabs(before.velocity_z), std::fabs(now.velocity_z))) * step_ms;
-    if (before.kind != now.kind || distance_on_ground(before.position, now.position) > reach * 1.5f + kCellSize / 2) return now.position;
-    const float time = alpha * step_ms;
-    return {along_axis(before.position.x, before.velocity_x, now.position.x, now.velocity_x, step_ms, time), mix(before.position.y, now.position.y, alpha),
-            along_axis(before.position.z, before.velocity_z, now.position.z, now.velocity_z, step_ms, time)};
 }
 
 const BallMeshes::Shape* BallMeshes::shape_of(const gfx::Frame& f, const gfx::WorldDraw& d, int subdivisions) {

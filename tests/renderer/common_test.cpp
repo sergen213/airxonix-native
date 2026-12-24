@@ -214,10 +214,10 @@ TEST(DynamicScale, KeepsItsLimitAndIgnoresSpikes) {
     DynamicScale s;
     for (int i = 0; i < 1000; ++i) EXPECT_EQ(s.update(i % 50 ? 5.f : 60.f, 10, 0.5f), 1) << i;
 }
-TEST(Materials, PolishMakesGroundAMirrorAndNothingElseGlossy) {
-    EXPECT_FALSE(mirrors(kMaterials[size_t(Surface::Ground)]));
-    EXPECT_TRUE(mirrors(polished(kMaterials[size_t(Surface::Ground)], 1)));
-    EXPECT_FALSE(mirrors(polished(kMaterials[size_t(Surface::Block)], -1)));
-    EXPECT_GT(kMaterials[size_t(Surface::Ground)].roughness, kMaterials[size_t(Surface::Block)].roughness + 0.2f); // captured and open ground answer light differently
+TEST(Materials, PolishTurnsAnyFloorIntoAMirrorOrMakesItMatt) {
+    for (const Surface s : {Surface::Ground, Surface::Block, Surface::Frame}) {
+        EXPECT_TRUE(mirrors(polished(kMaterials[size_t(s)], 1))) << int(s);
+        EXPECT_FALSE(mirrors(polished(kMaterials[size_t(s)], -1))) << int(s);
+    }
 }
 } // namespace

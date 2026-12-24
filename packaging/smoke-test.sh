@@ -9,7 +9,7 @@
 #
 # Checks: content gate over the unpacked image, all libraries resolve, --version, --help, --runtime-info, the errors of an
 # import without usable media, the launcher or editor on Qt's offscreen platform, and the bundled innoextract. With
-# AXY_GAME_DIR=<your installed AirXonix> also 3000 steps of the game, and with AXY_MEDIA=<your installer, archive or disc
+# AIRXONIX_GAME_DIR=<your installed AirXonix> also 3000 steps of the game, and with AXY_MEDIA=<your installer, archive or disc
 # image> an import, a repair and a full verification with the bundled tools; without them these are reported as SKIPPED.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -19,7 +19,7 @@ if [[ ${1-} == --engine ]]; then engine=${2:?}; shift 2; fi
 image=$(realpath "${1:?IMAGE.AppImage}")
 [[ -x $image ]] || { echo "smoke-test: $image is not executable" >&2; exit 1; }
 game=''
-[[ -z ${AXY_GAME_DIR-} ]] || game=$(realpath "$AXY_GAME_DIR")
+[[ -z ${AIRXONIX_GAME_DIR-} ]] || game=$(realpath "$AIRXONIX_GAME_DIR")
 media=''
 [[ -z ${AXY_MEDIA-} ]] || media=$(realpath "$AXY_MEDIA")
 [[ -z $media || -f $media ]] || { echo "smoke-test: AXY_MEDIA must be a file" >&2; exit 1; }
@@ -116,7 +116,7 @@ if [ -n "$game" ]; then
     cat "$work/output"
     echo "ok       3000 steps of the game"
 else
-    echo "SKIPPED  3000 steps of the game: AXY_GAME_DIR is not set"
+    echo "SKIPPED  3000 steps of the game: AIRXONIX_GAME_DIR is not set"
 fi
 '
 scratch=''

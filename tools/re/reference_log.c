@@ -16,7 +16,7 @@
  *   poke <step> <address hex> <value hex>   writes 32 bits, for example to bring the end of the time closer
  *   draw <step> <1|0>             0: Direct3D's draw calls and vertex buffer locks do nothing, which is ten times faster and leaves
  *                                 the program itself alone;
- *                                 switch on at least one step before a picture
+ *                                 switch on two steps before a picture, off two steps after it
  *   shot <step> <name>            picture of the window: <prefix><name>.bmp
  *   dump <step> <name>           all writable data of the program: <prefix><name>.data
  *   stop <step>
@@ -66,7 +66,7 @@ static int read_schedule(const char* path) {
         if (!strcmp(what, "dt") && sscanf(line, "%*s %u %u", &e.step, &e.a) == 2) e.what = DT;
         else if (!strcmp(what, "key") && sscanf(line, "%*s %u %x %u", &e.step, &e.a, &e.b) == 3) e.what = KEY;
         else if (!strcmp(what, "poke") && sscanf(line, "%*s %u %x %x", &e.step, &e.a, &e.b) == 3) e.what = POKE;
-        else if (!strcmp(what, "shot") && sscanf(line, "%*s %u %63s", &e.step, e.name) == 2) e.what = SHOT;
+        else if (!strcmp(what, "shot") && sscanf(line, "%*s %u %63s", &e.step, e.name) == 2) { e.what = SHOT; ++e.step; }   /* the window shows each picture one flip late */
         else if (!strcmp(what, "draw") && sscanf(line, "%*s %u %u", &e.step, &e.a) == 2) e.what = DRAW;
         else if (!strcmp(what, "dump") && sscanf(line, "%*s %u %63s", &e.step, e.name) == 2) e.what = DUMP;
         else if (!strcmp(what, "stop") && sscanf(line, "%*s %u", &e.step) == 1) e.what = STOP;
@@ -146,7 +146,7 @@ static void picture(const char* name) {
     FILE* f = fopen(path, "wb");
     if (f) { fwrite(&h, sizeof h, 1, f); fwrite(&info.bmiHeader, sizeof info.bmiHeader, 1, f); fwrite(pixels, bytes, 1, f); fclose(f); }
     DeleteDC(to); DeleteObject(b); ReleaseDC(0, from);
-    say("picture %s, %ld x %ld, step %u", name, r.right, r.bottom, g_step);
+    say("picture %s, %ld x %ld, of step %u", name, r.right, r.bottom, g_step - 1);
 }
 
 static void after_picture(uint32_t return_address) {

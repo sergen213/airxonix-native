@@ -128,6 +128,7 @@ public:
     bool can_trace() const { return ray_query || ray_pipeline; }
     VkPipelineStageFlags2 ray_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     VkAccelerationStructureKHR world = VK_NULL_HANDLE; // bound with every pass set while it is not null
+    bool lines = false;                         // the edges of triangles can be drawn
     bool present_wait = false;                  // VK_KHR_present_wait and VK_KHR_present_id are on
     uint32_t scratch_alignment = 256;
     VkSampleCountFlags sample_counts = 1;
@@ -159,6 +160,7 @@ private:
     void load_cache();
     void save_cache();
     void recycle(Slot&);
+    void collect_times(Slot&);
     void destroy(Image&);
     void destroy(Buffer&);
     VkShaderModule module(Shader);

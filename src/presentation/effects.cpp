@@ -1,6 +1,7 @@
 #include "presentation/effects.h"
 #include <bit>
 #include "presentation/draw_sites.h"
+#include "presentation/motion.h"
 #include "presentation/surfaces.h"
 #include "presentation/vectors.h"
 
@@ -33,6 +34,7 @@ double Effects::duration(Kind k) {
     }
     return 0;
 }
+double Effects::time(const GameState& s, float alpha) const { return clock_ - (stands_still(s.screen) ? 0 : (1 - double(alpha)) * s.step_ms); }
 void Effects::clear() { events_.clear(); captures_.clear(); have_last_ = false; }
 
 void Effects::start(Kind k, Vec3 position, Vec3 color, Vec3 direction, float ground, uint64_t salt) {
@@ -202,8 +204,9 @@ void Effects::draw_event(const Event& e, double now, render::Scene& scene, size_
         flash(e.color, 0.05f, 1.6f);
         break;
     case Kind::Landing:
-        puff(2 + amount_ / 6, 0.14f, 0.006f, 0.009f);
-        ring(0.004f, 0.016f, 0.25f, e.color, 0.5f);
+        spray(batch(Surface::Generic, {0.55f, 0.36f, 0.22f}), amount_ / 2, 0.04f, 0.04f, 0.3f, 0.0005f); // chips of the ground
+        puff(2 + amount_ / 6, 0.2f, 0.006f, 0.009f);
+        ring(0.004f, 0.018f, 0.55f, {1, 0.78f, 0.5f}, 0.5f);
         break;
     case Kind::TrailHit:
         spray(batch(Surface::Glow, {1, 0.6f, 0.25f}), amount_ * 2 / 3, 0.05f, 0.05f, 0.3f, 0.0005f);
@@ -295,7 +298,7 @@ void Effects::draw_trail(const GameState& s, const GameState* before, float alph
     Batch *calm = &batch(Surface::Glow, kTrailColor), *fire = &batch(Surface::Glow, kFireColor);
 
     const auto centre = [&](size_t i) { return cell_centre(trail[i].cell_x, trail[i].cell_z, kAboveFloor); };
-    const Vec3 player = before && before->player.drawing_trail && s.player.drawing_trail ? mix(before->player.position, s.player.position, alpha) : s.player.position;
+    const Vec3 player = player_position(before, s, alpha);
     const bool joined = s.player.drawing_trail && distance_on_ground(player, centre(trail.size() - 1)) < 3 * kCellSize;
     const size_t points = trail.size() + (joined ? 1 : 0);
     const auto point = [&](size_t i) { return i < trail.size() ? centre(i) : Vec3{player.x, kAboveFloor, player.z}; };
@@ -353,7 +356,7 @@ void Effects::draw_pieces(const gfx::Frame& f, const gfx::Frame* previous, float
 void Effects::draw(const gfx::Frame& f, const GameState& s, float alpha, const Settings& settings, const FieldMesh& field, uint32_t camera, render::Scene& scene, size_t& meshes) {
     if (!have_last_ || camera >= f.cameras.size()) return;
     right_ = f.cameras[camera].right; down_ = f.cameras[camera].down;
-    const double now = clock_ - (stands_still(s.screen) ? 0 : (1 - double(alpha)) * s.step_ms);
+    const double now = time(s, alpha);
     const GameState* before = state_of(scene.previous.get());
     used_ = 0;
     draw_trail(s, before, alpha, now);

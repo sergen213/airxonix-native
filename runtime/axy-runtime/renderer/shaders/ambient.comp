@@ -15,8 +15,8 @@ void main() {
     if (any(greaterThanEqual(p, imageSize(target)))) return;
     ivec2 full = min(p * push.div, ivec2(g.size) - 1);
     float z = texelFetch(depth_tex, p, push.div - 1).x;
-    if (z > 900) { imageStore(target, p, vec4(0, 0, 0, 1)); return; }
     vec2 pixel = vec2(full) + 0.5;
+    if (beyond(z, world_at(pixel, z))) { imageStore(target, p, vec4(0, 0, 0, 1)); return; }
     vec3 pos = view_at(pixel, z);
     vec3 nw = decode_normal(texelFetch(normal_tex, full, 0).xy);
     vec3 n = vec3(dot(nw, g.right), dot(nw, g.down), dot(nw, g.forward));

@@ -1,4 +1,5 @@
 #include "renderer/texture_cache.h"
+#include <algorithm>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -36,8 +37,9 @@ struct Picture {
 // Pictures that went through 16 bits per pixel have steps of 8 (red, blue) and 4 (green) in 255, which enlarging would turn
 // into visible terraces. True when every value is one that such a pixel can have.
 bool has_steps(const std::vector<uint32_t>& rgba) {
-    const auto five = [](uint32_t v) { return v == ((v >> 3) << 3 | v >> 5) || !(v & 7); };
-    const auto six = [](uint32_t v) { return v == ((v >> 2) << 2 | v >> 6) || !(v & 3); };
+    const auto one_of = [](uint32_t v, uint32_t most) { return v == ((v * most + 127) / 255 * 255 + most / 2) / most; }; // rounded, as gfx::Texture stores them
+    const auto five = [&](uint32_t v) { return one_of(v, 31); };
+    const auto six = [&](uint32_t v) { return one_of(v, 63); };
     return std::ranges::all_of(rgba, [&](uint32_t c) { return five(c & 255) && six(c >> 8 & 255) && five(c >> 16 & 255); });
 }
 // Mean of the neighbours that differ by no more than one step. A channel moves by at most the half step that was lost, and
@@ -199,7 +201,7 @@ Pixels enlarge(const std::vector<uint32_t>& rgba, int width, int height, int fac
 
 uint64_t TextureCache::checksum(const std::vector<uint32_t>& rgba, int width, int height) { return hash_bytes(rgba.data(), rgba.size() * 4, uint64_t(width) << 32 | uint32_t(height)); }
 
-TextureCache::TextureCache(const CacheConfig& c) : directory_(c.directory / "textures"), game_(safe_name(c.game_id)) {}
+TextureCache::TextureCache(const CacheConfig& c) : directory_(c.directory / "textures"), game_(safe_name(c.game_id)), limit_(c.limit_bytes) {}
 TextureCache::~TextureCache() {
     stop_ = true;
     if (worker_.joinable()) { worker_.request_stop(); wake_.notify_all(); }
@@ -241,11 +243,14 @@ void TextureCache::work(std::stop_token t) {
         }
         const fs::path file = file_of(j);
         auto made = load(file, j.checksum, j.width, j.height, j.factor);
-        if (!made) {
+        std::error_code ec;
+        if (made) { if (limit_) fs::last_write_time(file, fs::file_time_type::clock::now(), ec); } // recently used
+        else {
             Pixels p = enlarge(*j.source, j.width, j.height, j.factor, &stop_);
             if (!p) return;
             made = std::make_shared<EnlargedTexture>(EnlargedTexture{j.width * j.factor, j.height * j.factor, std::move(p)});
             if (!store(file, j.checksum, j.factor, *made)) log::warn(log::Cat::Renderer, "cannot write {}", file.string());
+            else if (std::string why; limit_ && !trim_texture_cache(directory_.parent_path(), game_, limit_, why)) log::warn(log::Cat::Renderer, "cannot shrink the texture cache: {}", why);
         }
         const std::lock_guard lock(mutex_);
         done_[j.key] = std::move(made);
@@ -253,12 +258,42 @@ void TextureCache::work(std::stop_token t) {
     }
 }
 
-uint64_t texture_cache_bytes(const fs::path& directory, const std::string& game_id) {
-    uint64_t sum = 0;
-    std::error_code ec;
+namespace {
+struct Kept { fs::path path; uint64_t bytes; fs::file_time_type used; bool outdated; };
+// Only files this module writes.
+std::vector<Kept> kept_files(const fs::path& directory, const std::string& game_id) {
     const fs::path root = game_id.empty() ? directory / "textures" : directory / "textures" / safe_name(game_id);
-    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) if (it->is_regular_file(ec)) sum += it->file_size(ec);
-    return sum;
+    const std::string current = std::format("-edge{}-", kEnlargeVersion);
+    std::vector<Kept> files;
+    std::error_code listing, ec;
+    for (fs::recursive_directory_iterator it(root, listing), end; !listing && it != end; it.increment(listing)) {
+        if (it->path().extension() != ".axytex") continue;
+        const uint64_t bytes = it->file_size(ec);
+        if (ec) continue;                       // removed meanwhile by another process
+        files.push_back({it->path(), bytes, it->last_write_time(ec), !it->path().filename().string().contains(current)});
+    }
+    return files;
+}
+} // namespace
+
+CacheUsage texture_cache_usage(const fs::path& directory, const std::string& game_id) {
+    CacheUsage u;
+    for (const Kept& f : kept_files(directory, game_id)) { u.bytes += f.bytes; ++u.pictures; u.outdated += f.outdated; }
+    return u;
+}
+bool trim_texture_cache(const fs::path& directory, const std::string& game_id, uint64_t limit, std::string& error) {
+    std::vector<Kept> files = kept_files(directory, game_id);
+    uint64_t sum = 0;
+    for (const Kept& f : files) sum += f.bytes;
+    std::ranges::sort(files, [](const Kept& a, const Kept& b) { return a.outdated != b.outdated ? a.outdated : a.used < b.used; });
+    for (const Kept& f : files) {
+        if (!f.outdated && sum <= limit) break;
+        std::error_code ec;
+        fs::remove(f.path, ec);
+        if (ec) { error = f.path.string() + ": " + ec.message(); return false; }
+        sum -= f.bytes;
+    }
+    return true;
 }
 bool clear_texture_cache(const fs::path& directory, const std::string& game_id, std::string& error) {
     const fs::path root = game_id.empty() ? directory / "textures" : directory / "textures" / safe_name(game_id);

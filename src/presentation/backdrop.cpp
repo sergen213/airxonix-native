@@ -115,10 +115,9 @@ std::optional<float> backdrop_drift(const gfx::Frame* previous, const gfx::Frame
 
 void build_backdrop(float drift, render::Scene::Mesh& m) {
     struct Row { float z, light; };
-    constexpr Row kRows[] = {{-3, 1}, {0, 1}, {1.2f, 0}, {7, 0}}; // the original darkens it towards the horizon
-    constexpr float kLeft = -5, kRight = 6;
+    constexpr Row kRows[] = {{kBackdropNear, 1}, {0, 1}, {1.2f, 0}, {kBackdropFar, 0}}; // the original darkens it towards the horizon
     m.vertices.clear(); m.indices.clear();
-    for (const Row& r : kRows) for (const float x : {kLeft, kRight})
+    for (const Row& r : kRows) for (const float x : {kBackdropLeft, kBackdropRight})
         m.vertices.push_back({{x, kBackdropHeight, r.z}, r.light, {0, 1, 0}, x * kBackdropRepeats, r.z * kBackdropRepeats + drift});
     for (uint32_t r = 0; r + 1 < std::size(kRows); ++r)
         for (const uint32_t k : {0u, 2u, 3u, 0u, 3u, 1u}) m.indices.push_back(r * 2 + k);

@@ -15,6 +15,7 @@
 #include "guest/guest.h"
 #include "launcher/media.h"
 #include "launcher/profiles.h"
+#include "renderer/texture_cache.h"
 #include "version.h"
 
 using namespace airxonix;
@@ -135,6 +136,7 @@ int main(int argc, char** argv) {
         const auto found = axy::installer::Installer(game_description(), c.paths).list();
         if (!found.empty()) c.settings.game_dir = found.front().game_dir;
     }
+    axy::render::set_cache_config({c.paths.cache, "airxonix"});
     if (c.action == A::RuntimeInfo) { std::fputs(runtime_info(c).c_str(), stdout); return 0; }
     if (c.action == A::Diagnostics) return write_diagnostics(c);
     if (c.action == A::SelfTest) return self_test(c, fs::read_symlink("/proc/self/exe"));

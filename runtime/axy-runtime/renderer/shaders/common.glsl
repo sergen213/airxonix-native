@@ -4,7 +4,10 @@
 const float kPi = 3.14159265;
 const uint kNoTexture = 0xff;
 const uint kLit = 1, kBackdrop = 2, kInterface = 4, kKeepAlpha = 8, kRound = 16;
-const uint kGround = 1, kGlow = 8;             // of enum class Surface
+const uint kGround = 1, kGlow = 8, kWater = 10;             // of enum class Surface
+
+// enum class DebugView
+const uint kViewAlbedo = 1, kViewNormals = 2, kViewWireframe = 3, kViewOcclusion = 4, kViewSunShadow = 5, kViewIndirect = 6, kViewReflections = 7, kViewLights = 8, kViewDepth = 9;
 
 struct Vertex { vec3 pos; uint normal; vec2 uv; uint light; uint reserved; };
 struct Draw {
@@ -36,15 +39,16 @@ UNIFORMS(0) Globals {
     vec3 bounce; float exposure;
     vec2 size, inv_size;                        // of the scene in pixels
     vec2 jitter; uint frame, light_count;
-    float sun_size; int shadow_taps; float reflect_level; float mirror_reach; // height above a mirror at which reflections have faded
+    float sun_size; int shadow_taps; float reflect_level; float water_seconds;
     uint has_sun, has_ambient, has_reflection, material_level;
     int texture_sampler; float mip_bias; uint cascade_count; uint multisampled;
-    Material materials[14];
+    Material materials[15];
     Light lights[32];
     vec4 spheres[32];                           // centre, radius
-    vec4 mirror_area[2];                        // low x, low z, high x, high z
-    vec2 mirror_height; uint mirror_count, sphere_count;
-    uint sphere_shadows, sphere_occlusion, mirrors_traced; float pad;
+    vec4 mirror_area[3];                        // low x, low z, high x, high z
+    vec4 mirror_level[3];                       // height, height above it at which reflections have faded
+    uint mirror_count, sphere_count, sphere_shadows, sphere_occlusion;
+    uint mirrors_traced, debug_view; float lowest, pad;
 } g;
 BUFFER(1) Vertices { Vertex vertices[]; };
 BUFFER(2) Indices { uint indices[]; };
@@ -83,6 +87,9 @@ vec3 world_at(vec2 pixel, float distance) {
 }
 vec3 view_to_screen(vec3 world, mat4 m) { vec4 c = m * vec4(world, 1); return vec3((c.xy / c.w * 0.5 + 0.5), c.w); } // uv and distance
 
+// Sky, or water far below all objects: nothing there needs occlusion, bounced light or traced shadows.
+bool beyond(float z, vec3 world) { return z > 900 || world.y < g.lowest; }
+
 float gradient_noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 uint hash(uint x) { x = (x ^ 61u) ^ (x >> 16); x *= 9u; x ^= x >> 4; x *= 0x27d4eb2d; return x ^ (x >> 15); }
 uint random_state;
@@ -113,10 +120,12 @@ bool mirrors(Material m) { return m.reflect_scale * (m.clearcoat > 0.3 ? 1.0 : 1
 int mirror_at(vec3 pos, vec3 n) {
     for (uint i = 0; i < g.mirror_count; ++i) {
         vec4 area = g.mirror_area[i];
-        if (n.y > 0.8 && abs(pos.y - g.mirror_height[i]) < g.object_size * 0.06 && all(greaterThan(pos.xz, area.xy)) && all(lessThan(pos.xz, area.zw))) return int(i);
+        if (n.y > 0.8 && abs(pos.y - g.mirror_level[i].x) < g.object_size * 0.06 && all(greaterThan(pos.xz, area.xy)) && all(lessThan(pos.xz, area.zw))) return int(i);
     }
     return -1;
 }
+// Surroundings with nothing but their painted light.
+bool painted(Draw d) { return (d.flags & kBackdrop) != 0 && d.surface != kGround && d.surface != kWater; }
 // The normal target's alpha says what a pixel needs: 0 = nothing, 1/3 = lies on a mirror plane, 2/3 = round object, 1 = anything else that reflects.
 const float kPlain = 0, kOnMirror = 1.0 / 3, kRoundPixel = 2.0 / 3, kReflective = 1;
 bool reflects(float code) { return code > 0.5; }

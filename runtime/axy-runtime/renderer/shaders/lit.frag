@@ -22,6 +22,16 @@ float height_of(vec4 c) { return dot(c.rgb, vec3(0.3, 0.6, 0.1)); }
 
 // The screen-space results were computed for the front surface of each pixel, at full or half size. Takes the
 // neighbours that belong to this surface.
+// What the inspector shows; `albedo` in linear light, the rest as display grey.
+vec3 grey(float v) { return to_linear(vec3(clamp(v, 0.0, 1.0))); }
+vec3 inspect(vec3 albedo, vec3 n, float distance) {
+    if (g.debug_view == kViewAlbedo) return albedo;
+    if (g.debug_view == kViewNormals) return to_linear(n * 0.5 + 0.5);
+    if (g.debug_view == kViewWireframe) return albedo * 0.15;
+    if (g.debug_view == kViewDepth) return grey(exp(-distance / (g.object_size * 30)));
+    return vec3(0);
+}
+
 vec4 screen_value(TEXTURE2D t, float distance, vec2 shift) { // shift: in pixels
     ivec2 size = textureSize(t, 0);
     bool full = size.x == int(g.size.x);
@@ -96,8 +106,28 @@ void main() {
     n = normalize(n - (slope - n * dot(slope, n)));
 
 #ifndef INTERFACE
+    if (d.surface == kWater) {                  // painted light below, waves, highlights and mirror on top
+        float level = max(tint.r, max(tint.g, tint.b)), waves = m.relief * 0.06, scale = 1 / (g.object_size * 26);
+        vec2 p = in_position.xz * scale, drift = vec2(g.water_seconds) * 0.001; // whole turns after 1000 s, see fill_globals()
+        vec2 bump = texture(TILED(noise_tex), p + drift * vec2(9, 5)).xy + texture(TILED(noise_tex), p.yx * 1.7 + drift * vec2(-7, 11)).yx + texture(TILED(noise_tex), p * 3.9 + drift * vec2(13, -17)).xy * 0.5 - 1.25;
+        vec3 wave = normalize(vec3(-bump.x * waves * 4, 1, -bump.y * waves * 4));
+        Shade x = Shade(vec3(0), vec3(m.specular), wave, v, vec3(1), m.roughness, 0, 0);
+        float lit_by_sun = g.has_sun != 0 ? screen_value(sun_mask, distance, vec2(0)).r : 1;
+        vec3 color = albedo * shade * (1 - 2 * dot(bump, bump) * waves) + direct(x, toward_sun, g.sun_color * lit_by_sun, sq(g.sun_size) * 0.25) * level * 0.5;
+        vec3 seen = environment(reflect(-v, wave), m.roughness) * g.ambient * 1.3 * kPlaneSurroundings * 0.5;
+        if (g.has_reflection != 0 && g.reflect_level > 0) {
+            vec2 shift = vec2(dot(wave - n, g.right) / g.tan_x, dot(wave - n, g.down) / g.tan_y) * g.size * (g.object_size * 2 / distance);
+            vec4 mirror = screen_value(reflection_tex, distance, shift);
+            seen = seen * (1 - mirror.a) + mirror.rgb;
+        }
+        vec3 reflected = seen * environment_response(vec3(m.specular), m.roughness, clamp(dot(wave, v), 0.0, 1.0)) * m.reflect_scale * level * step(0.5, float(g.material_level));
+        color += reflected;
+        if (g.debug_view != 0) color = g.debug_view == kViewReflections ? seen : g.debug_view == kViewOcclusion || g.debug_view == kViewSunShadow ? grey(lit_by_sun) : inspect(albedo, wave, distance);
+        out_color = vec4(color, 0);
+        return;
+    }
     if (backdrop && d.surface != kGround) { // painted surroundings keep their painted light
-        out_color = vec4(albedo * (shade + d.glow * g.emissive), 0);
+        out_color = vec4(g.debug_view != 0 ? inspect(albedo, n, distance) : albedo * (shade + d.glow * g.emissive), 0);
         return;
     }
 #endif
@@ -106,6 +136,8 @@ void main() {
         vec3 color = albedo * shade * boost;
 #ifdef INTERFACE
         color = to_srgb(albedo * shade);
+#else
+        if (g.debug_view != 0) color = inspect(albedo, n, distance);
 #endif
         out_color = vec4(color, (d.flags & kKeepAlpha) != 0 ? texel.a : 0);
         return;
@@ -119,7 +151,10 @@ void main() {
     x.roughness = m.roughness; x.clearcoat = specular ? m.clearcoat : 0;
     float metal = specular ? m.metal : 0;
     if (textured && g.material_level >= 2) x.roughness = clamp(x.roughness + (0.25 - luma(texel.rgb)) * 0.25, 0.06, 1.0); // dark spots of a picture are its gaps
-    x.f0 = specular ? mix(vec3(m.specular), albedo, metal) : vec3(0);
+    // Games fade objects with their colour, down to black: the shine goes with it.
+    float level = max(tint.r, max(tint.g, tint.b));
+    x.clearcoat *= level;
+    x.f0 = specular ? mix(vec3(m.specular * level), albedo, metal) : vec3(0);
     x.albedo = albedo * (1 - metal * 0.75);
     x.hue = hue_of(albedo);
 
@@ -135,6 +170,7 @@ void main() {
     if (g.has_ambient != 0) surroundings = screen_value(ambient_tex, distance, vec2(0));
 #endif
     float ao = surroundings.a * open_to_sky;
+    vec3 reflected = vec3(0), lights = vec3(0);
     vec3 color = direct(x, toward_sun, g.sun_color * shadow, sq(g.sun_size) * 0.25);
     vec3 occlusion = max(vec3(ao), ((ao * (2.0404 * x.albedo - 0.3324) - 4.7951 * x.albedo + 0.6417) * ao + 2.7552 * x.albedo + 0.6903) * ao); // light between bright surfaces
     color += x.albedo * (irradiance(x.n) * g.ambient * occlusion + surroundings.rgb);
@@ -158,7 +194,8 @@ void main() {
             coat_scene = coat_scene * (1 - mirror.a) + mirror.rgb;
         }
 #endif
-        float strength = m.reflect_scale * g.reflect_level;
+        float strength = m.reflect_scale * g.reflect_level * mix(level, 1.0, metal);
+        reflected = scene * strength;
         color += scene * environment_response(x.f0, x.roughness, nv) * x.hue * strength;
         if (x.clearcoat > 0) color = color * (1 - 0.3 * x.clearcoat * pow(1 - nv, 5.0)) + coat_scene * (0.012 + 0.9 * pow(1 - nv, 5.0)) * mix(x.hue, vec3(1), 0.3) * x.clearcoat * strength;
     }
@@ -172,9 +209,18 @@ void main() {
         vec3 l = g.lights[i].position - in_position;
         float r2 = dot(l, l), range = g.lights[i].radius;
         if (r2 >= range * range) continue;
-        color += direct(x, l * inversesqrt(max(r2, 1e-12)), g.lights[i].color * point_light(r2, range) * mix(ao, 1.0, 0.4), 0.01);
+        lights += direct(x, l * inversesqrt(max(r2, 1e-12)), g.lights[i].color * point_light(r2, range) * mix(ao, 1.0, 0.4), 0.01);
     }
+    color += lights;
     color += x.albedo * m.emission * g.emissive;
+    if (g.debug_view != 0) {
+        color = inspect(albedo, n, distance);
+        if (g.debug_view == kViewOcclusion) color = grey(ao);
+        if (g.debug_view == kViewSunShadow) color = grey(shadow * smoothstep(0.0, 0.06, dot(x.n, toward_sun)));
+        if (g.debug_view == kViewIndirect) color = irradiance(x.n) * g.ambient * ao + surroundings.rgb;
+        if (g.debug_view == kViewReflections) color = reflected;
+        if (g.debug_view == kViewLights) color = lights;
+    }
     out_color = vec4(color, 0);
 #endif
 }

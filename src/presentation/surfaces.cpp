@@ -1,6 +1,7 @@
 #include "presentation/surfaces.h"
 #include <array>
 #include "presentation/draw_sites.h"
+#include "presentation/motion.h"
 #include "presentation/vectors.h"
 
 namespace airxonix {
@@ -106,7 +107,7 @@ void collect_lights(const gfx::Frame& f, const GameState* before, const GameStat
     const float time = float(seconds);
     const auto device = std::ranges::find_if(f.world_draws, [](const gfx::WorldDraw& d) { return is(d, kDevice); });
     const bool flying = device != f.world_draws.end();
-    const Vec3 player = between(before ? before->player.position : now->player.position, now->player.position);
+    const Vec3 player = player_position(before, *now, alpha);
 
     // What can kill comes first, then what the player steers by, then ornament.
     if (now->chaser.present) {

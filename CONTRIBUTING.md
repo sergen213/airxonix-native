@@ -3,7 +3,7 @@
 - Read [AGENTS.md](AGENTS.md): layout, conventions, hard rules.
 - **Never add game files**, art, sound, levels or text from the game, decompiler output, or anything derived from them, also
   not in issues. Describe formats and addresses in your own words. `packaging/check_repository.py` checks tracked and new files.
-- The game's registration checks run unmodified. Changes that analyse or avoid them are not accepted.
+- The game's registration check runs unmodified. Changes that analyse or avoid it are not accepted.
 - Do not copy code from projects without a licence. Reused code goes into a `third_party` directory with its licence and gets
   an entry in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - State how you know something: address, measurement, or "hypothesis".

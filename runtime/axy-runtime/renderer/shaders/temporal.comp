@@ -22,8 +22,7 @@ void main() {
     int level = push.div - 1;                   // half size: the first mip holds exactly these pixels
     float z = texelFetch(depth_tex, p, level).x, age = 0;
     vec2 uv = (vec2(full) + 0.5) * g.inv_size - texelFetch(motion_tex, full, 0).xy;
-    if (push.valid != 0 && z < 900 && all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)))) {
-        vec3 pos = world_at(vec2(full) + 0.5, z);
+    if (push.valid != 0 && (push.masked != 0 ? z < 900 : !beyond(z, world_at(vec2(full) + 0.5, z))) && all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)))) {
         vec2 at = (uv * g.size - 0.5) / float(push.div);   // a texel stands for the first pixel of its block
         ivec2 base = ivec2(floor(at));
         vec2 f = at - vec2(base);

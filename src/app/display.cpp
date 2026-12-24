@@ -362,6 +362,10 @@ void Display::draw(double dt) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "AirXonix", error.c_str(), window_);
         quit_ = true;
     }
+    if (renderer_->stats().classic_only && !classic_only_told_) {
+        classic_only_told_ = true;
+        notice("The graphics device failed twice. The classic picture stays on until the next start.");
+    }
     stats_.cpu.push_back(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begin).count());
     stats_.gpu.push_back(renderer_->stats().gpu_ms);
 }

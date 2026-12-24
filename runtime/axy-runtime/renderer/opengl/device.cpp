@@ -90,7 +90,7 @@ public:
         glFlush();
         return true;
     }
-    bool finish() override { context_->activate(); glFinish(); return !lost_; }
+    bool finish() override { context_->activate(); glFinish(); collect_times(now()); return !lost_; }
     bool lost() const override { return lost_; }
     void lose() override { lost_ = true; }
     void wait_idle() override { context_->activate(); glFinish(); }
@@ -224,6 +224,7 @@ private:
     struct Framebuffer { std::array<GLuint, 3> images; GLuint id; };
 
     Slot& now() { return slots_[slot_]; }
+    void collect_times(Slot&);
     // Shader writes to images become visible to what follows; needed once after any number of them.
     void settle(GLbitfield what = GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT) { if (written_) glMemoryBarrier(what); }
     bool make_buffer(Buffer&, size_t bytes, bool mapped);
@@ -348,6 +349,13 @@ OpenGLDevice::~OpenGLDevice() {
     glDeleteVertexArrays(1, &vertex_array_);
 }
 
+void OpenGLDevice::collect_times(Slot& s) {     // of a slot whose work is done
+    if (s.names.size() < 2) return;
+    std::array<uint64_t, kQueries> t;
+    for (size_t i = 0; i < s.names.size(); ++i) { GLuint64 v = 0; glGetQueryObjectui64v(s.queries[i], GL_QUERY_RESULT, &v); t[i] = v; }
+    times_.collect(s.names, {t.data(), s.names.size()}, ~0ull, 1e-6);
+    s.names.clear();
+}
 bool OpenGLDevice::begin() {
     if (lost_) return false;
     context_->activate();
@@ -362,11 +370,7 @@ bool OpenGLDevice::begin() {
             lost_ = true;
             return false;
         }
-        if (s.names.size() > 1) {
-            std::array<uint64_t, kQueries> t;
-            for (size_t i = 0; i < s.names.size(); ++i) { GLuint64 v = 0; glGetQueryObjectui64v(s.queries[i], GL_QUERY_RESULT, &v); t[i] = v; }
-            times_.collect(s.names, {t.data(), s.names.size()}, ~0ull, 1e-6);
-        }
+        collect_times(s);
     }
     s.names.clear();
     s.chunk = s.used = 0;
@@ -568,6 +572,8 @@ bool OpenGLDevice::bind(const PipelineKey& k) {
     // Alpha is "how much of what lies below shows through"; opaque draws replace it by 0.
     glBlendFuncSeparate(blend_factor(k.src), blend_factor(k.dst), GL_ZERO, k.alpha_keep == 2 ? GLenum(GL_ONE_MINUS_SRC_ALPHA) : k.alpha_keep && (k.dst == 5 || k.dst == 6) ? blend_factor(k.dst) : GLenum(GL_ONE));
     enable(GL_POLYGON_OFFSET_FILL, k.depth_bias);
+    enable(GL_POLYGON_OFFSET_LINE, k.depth_bias);
+    glPolygonMode(GL_FRONT_AND_BACK, k.wire ? GL_LINE : GL_FILL);
     return true;
 }
 } // namespace

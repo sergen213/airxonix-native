@@ -13,7 +13,7 @@ std::function<bool(uint32_t caller, uint32_t source, float (&xyz)[3])> hud_place
 
 // The engine stretches 2D pictures, digits, text and particles with the width. This undoes it: every quad gets its 4:3
 // proportions back and stays at its corner or in the middle. Backgrounds fill the width without being stretched: patterns
-// repeat, planes go on (backdrop.h).
+// repeat, planes go on (backdrop.h). The counters then get their style (counters.h).
 // Call it once on the finished frame in Host::present(): the engine emits its text only at the very end of a frame.
 void place_interface(gfx::Frame&, Screen);
 void place_interface(gfx::Frame&);          // screen from the attached state

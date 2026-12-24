@@ -27,6 +27,6 @@ upper limit, so balls, mines and the line stay readable.
 | `graphics.capture` | off, low, medium = weaker band, high = the cells glow on behind it |
 | `graphics.particles` | pieces per event: 0, 6, 12, 18, 28. Off also leaves the original's flat crumbs. |
 | `graphics.reduced_flashing` | no pulse, no flash, no ring; a captured area brightens evenly and slowly |
-| `graphics.reduced_effects` | as above, and nothing flies |
+| `graphics.reduced_effects` | as above, and no added sparks, dust or bursts; pieces the original itself throws stay |
 
 At most 48 events and three captures exist at a time. A cut (new level, new attempt, another screen) removes them.

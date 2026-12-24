@@ -16,7 +16,7 @@ void main() {
     vec2 corner = vec2(uint[](0, 1, 1, 0, 1, 0)[VERTEX_INDEX], uint[](0, 0, 1, 0, 1, 1)[VERTEX_INDEX]);
     vec3 pos = p.position + (c.right * corner.x + c.down * corner.y) * p.size;
 #ifdef MIRROR
-    gl_Position = g.view_proj * vec4(pos.x, 2 * g.mirror_height[push.index] - pos.y, pos.z, 1);
+    gl_Position = g.view_proj * vec4(pos.x, 2 * g.mirror_level[push.index].x - pos.y, pos.z, 1);
     gl_Position.x = -gl_Position.x;             // as in world.vert
 #else
     gl_Position = c.view_proj * vec4(pos, 1);

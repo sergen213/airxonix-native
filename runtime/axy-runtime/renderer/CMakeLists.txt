@@ -8,7 +8,7 @@ find_program(AXY_SPIRV_VAL NAMES spirv-val)
 set(shaders
     WorldClassic|world.vert|CLASSIC WorldLit|world.vert| WorldPrepass|world.vert|PREPASS WorldShadow|world.vert|SHADOW WorldMirror|world.vert|MIRROR
     TlVertex|tl.vert| ParticlesVertex|particles.vert| ParticlesMirror|particles.vert|MIRROR Fullscreen|fullscreen.vert| SpriteVertex|sprite.vert|
-    ClassicFragment|classic.frag| TlFragment|classic.frag|TL TlSceneFragment|classic.frag|TL,LINEAR ParticleClassicFragment|classic.frag|PARTICLE PrepassFragment|prepass.frag| LitFragment|lit.frag| InterfaceFragment|lit.frag|INTERFACE
+    ClassicFragment|classic.frag| TlFragment|classic.frag|TL TlSceneFragment|classic.frag|TL,LINEAR ParticleClassicFragment|classic.frag|PARTICLE PrepassFragment|prepass.frag| LitFragment|lit.frag| WireFragment|wire.frag| InterfaceFragment|lit.frag|INTERFACE
     GlowFragment|glow.frag| ParticleFragment|glow.frag|PARTICLE MirrorFragment|mirror.frag| MirrorGlow|glow.frag|MIRROR MirrorParticle|glow.frag|PARTICLE,MIRROR PresentFragment|present.frag| SpriteFragment|sprite.frag|
     SmaaEdgeVertex|smaa.vert|PASS=0 SmaaWeightVertex|smaa.vert|PASS=1 SmaaBlendVertex|smaa.vert|PASS=2
     SmaaEdge|smaa.frag|PASS=0 SmaaWeight|smaa.frag|PASS=1 SmaaBlend|smaa.frag|PASS=2
@@ -51,8 +51,13 @@ endforeach()
 file(CONFIGURE OUTPUT ${generated}/shader_list.inc CONTENT "${shader_list}")
 file(CONFIGURE OUTPUT ${generated}/shader_code.inc CONTENT "${shader_code}")
 
+# Enlarged textures on disk; also for programs without a renderer.
+add_library(axy_texture_cache STATIC common/texture_cache.cpp)
+target_include_directories(axy_texture_cache PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(axy_texture_cache PUBLIC axy_core PRIVATE Threads::Threads)
+
 add_library(axy_renderer STATIC window.cpp
-    common/mesh.cpp common/prepare.cpp common/texture_cache.cpp common/device.cpp common/geometry.cpp common/textures.cpp common/frame_renderer.cpp
+    common/mesh.cpp common/prepare.cpp common/device.cpp common/geometry.cpp common/textures.cpp common/frame_renderer.cpp
     vulkan/api.cpp vulkan/gpu.cpp vulkan/shaders.cpp vulkan/vma.cpp vulkan/raytracing.cpp vulkan/swapchain.cpp vulkan/device.cpp
     ${shader_files})
 target_include_directories(axy_renderer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${generated})
@@ -60,7 +65,7 @@ target_include_directories(axy_renderer SYSTEM PRIVATE ${AXY_VULKAN_HEADERS} ${A
 # {.sType = ...} leaves the rest zero on purpose.
 target_compile_options(axy_renderer PRIVATE -Wno-missing-field-initializers)
 set_source_files_properties(vulkan/vma.cpp PROPERTIES COMPILE_OPTIONS -w)
-target_link_libraries(axy_renderer PUBLIC SDL3::SDL3 axy_gfx PRIVATE axy_core Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(axy_renderer PUBLIC SDL3::SDL3 axy_gfx axy_texture_cache PRIVATE axy_core Threads::Threads ${CMAKE_DL_LIBS})
 include(opengl/opengl.cmake)
 
 find_package(PNG)

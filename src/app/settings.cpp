@@ -8,6 +8,7 @@ template <> struct fields::Names<render::Backend> { static constexpr std::string
 template <> struct fields::Names<Level> { static constexpr std::string_view v[] = {"off", "low", "medium", "high", "ultra"}; };
 template <> struct fields::Names<AntiAliasing> { static constexpr std::string_view v[] = {"off", "msaa2", "msaa4", "msaa8", "fxaa", "smaa", "taa"}; };
 template <> struct fields::Names<render::Upscaler> { static constexpr std::string_view v[] = {"bilinear", "fsr1"}; };
+template <> struct fields::Names<render::DebugView> { static constexpr std::string_view v[] = {"none", "albedo", "normals", "wireframe", "ambient_occlusion", "sun_shadow", "indirect", "reflections", "light_influence", "depth"}; };
 template <> struct fields::Names<airxonix::WindowMode> { static constexpr std::string_view v[] = {"windowed", "borderless", "fullscreen"}; };
 template <> struct fields::Names<airxonix::Aspect> { static constexpr std::string_view v[] = {"original", "wide"}; };
 template <> struct fields::Names<airxonix::SoundOutput> { static constexpr std::string_view v[] = {"original", "clean", "headphones"}; };
@@ -21,9 +22,10 @@ template <class S, class V> void visit(S& s, V&& f) {
     f("game.record_replays", s.record_replays); f("game.practice", s.practice); f("game.ghost", s.ghost); f("game.checkpoints", s.checkpoints);
     f("display.renderer", s.renderer); f("display.window_mode", s.window_mode); f("display.width", s.width, 0, 16384); f("display.height", s.height, 0, 16384);
     f("display.display", s.display, 0, 64); f("display.aspect", s.aspect); f("display.vsync", s.vsync); f("display.fps_limit", s.fps_limit, 0, 1000);
-    f("display.background_fps", s.background_fps, 1, 1000); f("display.ui_scale", s.ui_scale, 0.5, 3);
+    f("display.background_fps", s.background_fps, 1, 1000); f("display.ui_scale", s.ui_scale, 0.5, 3); f("graphics.cache_limit_mb", s.cache_limit_mb, 0, 65536);
     auto& g = s.graphics;
     f("graphics.preset", s.preset); f("graphics.enhanced", g.enhanced); f("graphics.smooth", g.smooth); f("graphics.trail", s.trail); f("graphics.capture", s.capture);
+    f("graphics.clean_counters", s.clean_counters); f("graphics.counter_scale", s.counter_scale, 0.75, 2); f("graphics.calm_water", s.calm_water);
     f("graphics.textures", g.textures); f("graphics.geometry", g.geometry); f("graphics.materials", g.materials); f("graphics.lighting", g.lighting);
     f("graphics.max_lights", g.max_lights, 0, 64); f("graphics.ambient", g.ambient, 0, 2); f("graphics.emissive", g.emissive, 0, 4);
     f("graphics.shadows", g.shadows); f("graphics.contact_shadows", g.contact_shadows); f("graphics.ambient_occlusion", g.ambient_occlusion);
@@ -44,7 +46,7 @@ template <class S, class V> void visit(S& s, V&& f) {
     f("input.wasd", s.wasd);
     f("input.pad_dead_zone", s.pad_dead_zone, 0, 0.9); f("input.pad_snap", s.pad_snap, 0, 0.4); f("input.rumble", s.rumble); f("input.buffer_ms", s.input_buffer_ms, 0, 250);
     f("launcher.skip", s.skip_launcher); f("launcher.language", s.launcher_language); f("launcher.theme", s.launcher_theme);
-    f("debug.log_level", s.log_level); f("debug.overlay", s.overlay);
+    f("debug.log_level", s.log_level); f("debug.overlay", s.overlay); f("debug.view", s.graphics.debug_view);
 }
 constexpr std::string_view kTitles[] = {"Classic", "Enhanced Low", "Enhanced Medium", "Enhanced High", "Enhanced Ultra", "Ray Tracing High", "Ray Tracing Ultra", "Steam Deck", "Custom"};
 } // namespace
@@ -56,6 +58,7 @@ Settings Settings::load(const std::filesystem::path& p) {
     s.apply(s.preset);
     if (Preset preset; fields::parse(ini.get("graphics.preset"), preset)) s.apply(preset); // keys missing from the file follow the preset
     visit(s, fields::Reader{ini});
+    s.graphics.low_latency = s.low_latency;
     s.step_ms &= ~1;                                   // an odd step would make balls faster than everything else
     return s;
 }
@@ -78,11 +81,12 @@ void Settings::apply(Preset p) {
     const auto all = [&](Level l) { g.geometry = g.materials = g.lighting = g.shadows = g.ambient_occlusion = g.indirect = g.reflections = g.particles = trail = capture = l; };
     g.enhanced = true;
     trail = capture = Level::High;
+    if (sound_output == SoundOutput::Original) sound_output = SoundOutput::Clean; // headphones stay chosen
     aspect = Aspect::Wide;
     switch (p) {
     case Preset::Classic:
         g.enhanced = false; g.smooth = false; g.aa = AntiAliasing::Off; g.textures = Level::Off; g.bloom = 0;
-        trail = capture = Level::Off; aspect = Aspect::Original;
+        trail = capture = Level::Off; aspect = Aspect::Original; sound_output = SoundOutput::Original;
         break;
     case Preset::EnhancedLow:
         all(Level::Low); g.indirect = g.reflections = g.ambient_occlusion = Level::Off; g.contact_shadows = false; g.textures = Level::Low; g.bloom = 0; g.aa = AntiAliasing::Fxaa; g.max_lights = 4;
@@ -109,6 +113,7 @@ void Settings::apply(Preset p) {
         g.rt_quality = p == Preset::RayTracingUltra ? Level::Ultra : Level::High;
     }
     g.hdr = graphics.hdr; g.reference_white = graphics.reference_white; g.peak_white = graphics.peak_white; g.ui_brightness = graphics.ui_brightness;
+    g.low_latency = graphics.low_latency; g.debug_view = graphics.debug_view;
     g.reduced_effects = graphics.reduced_effects; g.reduced_flashing = graphics.reduced_flashing;
     graphics = g;
 }

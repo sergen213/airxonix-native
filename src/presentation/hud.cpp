@@ -3,6 +3,7 @@
 #include <cmath>
 #include <span>
 #include "presentation/backdrop.h"
+#include "presentation/counters.h"
 #include "presentation/draw_sites.h"
 
 namespace airxonix {
@@ -25,26 +26,7 @@ bool is_grown_picture(std::span<const gfx::TlVertex> quad, float width) {
     const auto extent = [&](auto member) { const auto [low, high] = std::ranges::minmax(quad, {}, member); return high.*member - low.*member; };
     return quad.size() == 4 && std::fabs(extent(&gfx::TlVertex::y) - width) < 1.5f && std::fabs(extent(&gfx::TlVertex::u) - extent(&gfx::TlVertex::v)) < 0.004f;
 }
-} // namespace
-
-bool place_hud(double aspect, uint32_t caller, float (&xyz)[3]) {
-    if (!is_wide(aspect) || caller != draw_site::kAdvertisement) return false;
-    constexpr float kCameraDepth = -0.3f;          // this camera looks along +z; at distance 1 the original sees 1 to each side
-    xyz[0] += float(aspect / kOriginalAspect - 1) * (xyz[2] - kCameraDepth);
-    return true;
-}
-
-std::function<bool(uint32_t, uint32_t, float (&)[3])> hud_placer(double aspect) {
-    if (!is_wide(aspect)) return {};
-    return [aspect](uint32_t caller, uint32_t, float (&xyz)[3]) { return place_hud(aspect, caller, xyz); };
-}
-
-void place_interface(gfx::Frame& f) {
-    if (const GameState* s = state_of(&f)) place_interface(f, s->screen);
-}
-
-void place_interface(gfx::Frame& f, Screen screen) {
-    if (f.height <= 0 || !is_wide(double(f.width) / f.height)) return;
+void undo_stretching(gfx::Frame& f, Screen screen) {
     widen_backdrop(f);
     const float width = float(f.width), k = float(kOriginalAspect * f.height / f.width);
     const bool corners = in_level(screen) || screen == Screen::MainMenu || screen == Screen::Closing; // elsewhere it is one centred page
@@ -70,5 +52,28 @@ void place_interface(gfx::Frame& f, Screen screen) {
             for (gfx::TlVertex& v : quad) v.x = anchor + (v.x - anchor) * k;
         }
     }
+}
+} // namespace
+
+bool place_hud(double aspect, uint32_t caller, float (&xyz)[3]) {
+    if (!is_wide(aspect) || caller != draw_site::kAdvertisement) return false;
+    constexpr float kCameraDepth = -0.3f;          // this camera looks along +z; at distance 1 the original sees 1 to each side
+    xyz[0] += float(aspect / kOriginalAspect - 1) * (xyz[2] - kCameraDepth);
+    return true;
+}
+
+std::function<bool(uint32_t, uint32_t, float (&)[3])> hud_placer(double aspect) {
+    if (!is_wide(aspect)) return {};
+    return [aspect](uint32_t caller, uint32_t, float (&xyz)[3]) { return place_hud(aspect, caller, xyz); };
+}
+
+void place_interface(gfx::Frame& f) {
+    if (const GameState* s = state_of(&f)) place_interface(f, s->screen);
+}
+
+void place_interface(gfx::Frame& f, Screen screen) {
+    if (f.height <= 0) return;
+    if (is_wide(double(f.width) / f.height)) undo_stretching(f, screen);
+    if (in_level(screen)) restyle_counters(f, current_counter_style());
 }
 } // namespace airxonix

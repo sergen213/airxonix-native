@@ -7,6 +7,7 @@
 namespace fs = std::filesystem;
 using namespace axy::render;
 namespace {
+uint64_t cache_bytes(const std::filesystem::path& directory, const std::string& game) { return texture_cache_usage(directory, game).bytes; }
 struct TextureCacheTest : ::testing::Test {
     fs::path dir = fs::temp_directory_path() / ("axy-cache-test-" + std::to_string(std::random_device{}()));
     ~TextureCacheTest() override { std::error_code ec; fs::remove_all(dir, ec); }
@@ -66,8 +67,8 @@ TEST_F(TextureCacheTest, IsReadBackAndRepairsDamage) {
     for (const auto& e : fs::recursive_directory_iterator(dir)) if (e.is_regular_file()) file = e.path();
     ASSERT_FALSE(file.empty());
     EXPECT_NE(file.string().find("game-a"), std::string::npos);
-    EXPECT_GT(texture_cache_bytes(dir, "game-a"), 64u * 64 * 4);
-    EXPECT_EQ(texture_cache_bytes(dir, "game-b"), 0u);
+    EXPECT_GT(cache_bytes(dir, "game-a"), 64u * 64 * 4);
+    EXPECT_EQ(cache_bytes(dir, "game-b"), 0u);
     const auto written = fs::last_write_time(file);
     { TextureCache c({dir, "game-a"}); EXPECT_EQ(*fetch(c, p, 32, 2)->rgba, first); }
     EXPECT_EQ(fs::last_write_time(file), written) << "a valid file must not be computed again";
@@ -75,7 +76,7 @@ TEST_F(TextureCacheTest, IsReadBackAndRepairsDamage) {
     { TextureCache c({dir, "game-a"}); EXPECT_EQ(*fetch(c, p, 32, 2)->rgba, first); }
     std::string error;
     EXPECT_TRUE(clear_texture_cache(dir, "game-a", error)) << error;
-    EXPECT_EQ(texture_cache_bytes(dir, ""), 0u);
+    EXPECT_EQ(cache_bytes(dir, ""), 0u);
 }
 TEST_F(TextureCacheTest, CancelDropsWaitingWork) {
     TextureCache c({dir, "game"});
@@ -92,7 +93,8 @@ TEST(Enlarge, SmoothsTheStepsOfSixteenBitPictures) {
     const auto exact = [](float x) { return 96.f + 64.f * x / float(n); };
     for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
         const uint32_t v = uint32_t(exact(float(x) + 0.5f)), five = v >> 3, six = v >> 2;
-        p.push_back((five << 3 | five >> 2) | (six << 2 | six >> 4) << 8 | (five << 3 | five >> 2) << 16 | 0xff000000u);
+        const uint32_t wide = (five * 255 + 15) / 31;
+        p.push_back(wide | (six * 255 + 31) / 63 << 8 | wide << 16 | 0xff000000u);
     }
     const auto roughness = [&](const std::vector<uint32_t>& rgba) { // of the slope of red over the middle
         double sum = 0;
@@ -102,5 +104,25 @@ TEST(Enlarge, SmoothsTheStepsOfSixteenBitPictures) {
     auto fine = p;
     fine[0] = 0xff010101u;                      // not a 16-bit picture: left as it is
     EXPECT_LT(roughness(*enlarge(p, n, n, 2)), roughness(*enlarge(fine, n, n, 2)) * 0.8);
+}
+TEST(TextureCacheFiles, KeepsToItsLimitOldestFirst) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("axy-cache-limit-" + std::to_string(getpid())), game = root / "textures" / "test";
+    fs::create_directories(game);
+    const auto file = [&](const char* name, int age) {
+        const fs::path p = game / name;
+        std::ofstream(p, std::ios::binary) << std::string(1000, 'x');
+        fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::hours(age));
+        return p;
+    };
+    const std::string current = "-edge" + std::to_string(kEnlargeVersion) + "-2x.axytex";
+    const fs::path oldest = file(("a" + current).c_str(), 9), middle = file(("b" + current).c_str(), 5), newest = file(("c" + current).c_str(), 1), outdated = file("d-edge0-2x.axytex", 0), foreign = file("notes.txt", 99);
+    const CacheUsage u = texture_cache_usage(root, "test");
+    EXPECT_EQ(u.bytes, 4000u); EXPECT_EQ(u.pictures, 4u); EXPECT_EQ(u.outdated, 1u);
+    std::string error;
+    ASSERT_TRUE(trim_texture_cache(root, "test", 2000, error)) << error;
+    EXPECT_FALSE(fs::exists(outdated)); EXPECT_FALSE(fs::exists(oldest));
+    EXPECT_TRUE(fs::exists(middle)); EXPECT_TRUE(fs::exists(newest)); EXPECT_TRUE(fs::exists(foreign));
+    fs::remove_all(root);
 }
 } // namespace

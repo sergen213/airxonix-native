@@ -6,7 +6,9 @@
 #include "presentation/ball_mesh.h"
 #include "presentation/effects.h"
 #include "presentation/field_mesh.h"
+#include "presentation/counters.h"
 #include "presentation/hud.h"
+#include "presentation/motion.h"
 #include "presentation/scene.h"
 #include "presentation/surfaces.h"
 #include "synthetic.h"
@@ -206,6 +208,78 @@ TEST(WidePicture, TheSurroundingsDriftWithoutAJumpWhenTheyStartAgain) {
     EXPECT_FALSE(backdrop_drift(nullptr, *FrameBuilder().frame, 1));
 }
 
+// ---------------------------------------------------------------------------------------------- counters
+
+namespace {
+// A page with one bright bar on black in each 16 x 20 cell, drawn as the engine draws its digits.
+FrameBuilder with_counters(double aspect) {
+    FrameBuilder b(aspect);
+    auto pixels = std::make_shared<std::vector<uint32_t>>(256 * 256, 0xff000000u);
+    for (int y = 4; y < 16; ++y) for (int x = 0; x < 256; ++x) if (x % 16 >= 6 && x % 16 < 10) (*pixels)[size_t(y * 256 + x)] = 0xff20c0ffu;
+    b.frame->textures[3] = {77, 1, 256, 256, pixels};
+    const float w = float(b.frame->width), column = w / 40;
+    b.picture(column * 2, 8, column * 3, 48, 0.0625f, 0, 0.125f, 0.078125f);
+    b.picture(w - column, 920, w, 960, 0.125f, 0, 0.1875f, 0.078125f);
+    return b;
+}
+struct StyleGuard { ~StyleGuard() { set_counter_style({}); } };
+} // namespace
+
+TEST(Counters, GrowTowardsTheirOwnCorner) {
+    StyleGuard guard;
+    for (const double aspect : kAspects) for (const float scale : {0.75f, 1.f, 1.5f, 2.f}) {
+        FrameBuilder b = with_counters(aspect);
+        set_counter_style({scale, false});
+        place_interface(*b.frame, Screen::Play);
+        const Bounds left = bounds(*b.frame, 0), right = bounds(*b.frame, 1);
+        EXPECT_NEAR(left.left, 64 * scale, 0.2f); EXPECT_NEAR(left.top, 8 * scale, 0.2f); EXPECT_NEAR(left.width(), 32 * scale, 0.2f);
+        EXPECT_NEAR(right.right, b.frame->width, 0.2f); EXPECT_NEAR(right.bottom, 960, 0.2f); EXPECT_NEAR(right.height(), 40 * scale, 0.2f);
+        EXPECT_EQ(b.frame->textures.size(), 4u);               // still the game's own picture
+    }
+}
+TEST(Counters, NeverMeetInTheMiddle) {
+    StyleGuard guard;
+    FrameBuilder b;
+    b.picture(0, 920, 520, 960);                               // a long word, as in a translation
+    b.picture(980, 920, 1280, 960);
+    set_counter_style({2, false});
+    place_interface(*b.frame, Screen::Play);
+    EXPECT_LT(bounds(*b.frame, 0).right, bounds(*b.frame, 1).left);
+    EXPECT_GT(bounds(*b.frame, 0).width(), 520);
+}
+TEST(Counters, LoseTheirPlateButNotTheirPlace) {
+    StyleGuard guard;
+    FrameBuilder plain = with_counters(16.0 / 9), clean = with_counters(16.0 / 9);
+    place_interface(*plain.frame, Screen::Play);
+    set_counter_style({1, true});
+    place_interface(*clean.frame, Screen::Play);
+    const auto& d = clean.frame->tl_draws[0];
+    ASSERT_NE(d.state.texture, 3);
+    EXPECT_TRUE(d.state.blend); EXPECT_EQ(d.state.src_blend, 5); EXPECT_EQ(d.state.dst_blend, 6);
+    // Both drawn over a bright ground: the bar has the same colour at the same place, the ground shows beside it.
+    const auto draw = [](FrameBuilder& b) {
+        b.frame->order.insert(b.frame->order.begin(), {gfx::OrderItem::Clear, 0});
+        b.frame->clears.push_back({0xffffffffu});
+        return gfx::rasterize(*b.frame, b.frame->width, b.frame->height);
+    };
+    const auto before = draw(plain), after = draw(clean);
+    const Bounds box = bounds(*plain.frame, 0);
+    const auto pixel = [&](const gfx::Image& i, float x, float y) { return i.rgba[size_t(int(box.top + y) * i.width + int(box.left + x))]; };
+    const uint32_t was = pixel(before, 16, 20), is = pixel(after, 16, 20);
+    for (const int shift : {0, 8, 16}) EXPECT_NEAR(int(was >> shift & 255), int(is >> shift & 255), 12);
+    EXPECT_LT(pixel(before, 2, 20) & 255, 10u);                // the plate
+    EXPECT_GT(pixel(after, 2, 20) & 255, 240u);                // the ground
+    EXPECT_LT(pixel(after, 10, 20) & 255, 170u);               // the outline beside the bar
+}
+TEST(Counters, ClassicAtItsOwnSizeIsUntouched) {
+    Settings s;
+    EXPECT_EQ(counter_style(s), CounterStyle{});               // clean_counters is on, but Classic is not Enhanced
+    s.graphics.enhanced = true;
+    EXPECT_TRUE(counter_style(s).clean);
+    s.counter_scale = 9;
+    EXPECT_FLOAT_EQ(counter_style(s).scale, 2);
+}
+
 // ---------------------------------------------------------------------------------------------- field
 
 namespace {
@@ -235,7 +309,7 @@ TEST(FieldMesh, TheShownBorderStaysWithinATenthOfACell) {
     const auto s = broken_field();
     for (const Level level : {Level::Off, Level::Low, Level::Medium, Level::High, Level::Ultra}) {
         FieldMesh mesh;
-        mesh.update(nullptr, *s, 1, field_shape(level));
+        mesh.update(nullptr, *s, 1, field_shape(level), {});
         ASSERT_FALSE(mesh.indices().empty());
         for (const auto& v : mesh.vertices()) {
             const float x = (v.pos.x - kFieldMinimum) / kCellSize, z = (v.pos.z - kFieldMinimum) / kCellSize;
@@ -252,7 +326,7 @@ TEST(FieldMesh, HasNoCracksAndNoWrongSides) {
     const auto s = broken_field();
     for (const Level level : {Level::Off, Level::Low, Level::Medium, Level::High, Level::Ultra}) {
         FieldMesh mesh;
-        mesh.update(nullptr, *s, 1, field_shape(level));
+        mesh.update(nullptr, *s, 1, field_shape(level), {});
         std::map<std::pair<Key, Key>, int> edges;
         const auto &v = mesh.vertices(); const auto& index = mesh.indices();
         for (size_t t = 0; t < index.size(); t += 3) {
@@ -273,7 +347,7 @@ TEST(FieldMesh, HasNoCracksAndNoWrongSides) {
 TEST(FieldMesh, CoversEveryFilledCellAndNoOther) {
     const auto s = broken_field();
     FieldMesh mesh;
-    mesh.update(nullptr, *s, 1, field_shape(Level::High));
+    mesh.update(nullptr, *s, 1, field_shape(Level::High), {});
     std::set<std::pair<int, int>> covered;
     for (size_t t = 0; t < mesh.indices().size(); t += 3) {
         const auto& v = mesh.vertices();
@@ -294,14 +368,14 @@ TEST(FieldMesh, RisesSmoothlyAndIsOnlyRebuiltWhenItChanges) {
     b->rising_heights[3] = 0.004f;
     FieldMesh mesh;
     const FieldShape shape = field_shape(Level::High);
-    mesh.update(a.get(), *b, 0.5f, shape);
+    mesh.update(a.get(), *b, 0.5f, shape, {});
     EXPECT_NEAR(mesh.height(15, 15), 0.002f, 1e-6f);
-    mesh.update(a.get(), *b, 1, shape);
+    mesh.update(a.get(), *b, 1, shape, {});
     EXPECT_NEAR(mesh.height(15, 15), 0.004f, 1e-6f);
     const uint64_t version = mesh.version();
-    mesh.update(b.get(), *b, 0.3f, shape);
+    mesh.update(b.get(), *b, 0.3f, shape, {});
     EXPECT_EQ(mesh.version(), version);
-    mesh.update(b.get(), *b, 0.3f, field_shape(Level::Low));
+    mesh.update(b.get(), *b, 0.3f, field_shape(Level::Low), {});
     EXPECT_NE(mesh.version(), version);
 }
 
@@ -322,6 +396,25 @@ TEST(Balls, JumpWhenTheyCannotHaveComeThere) {
     BallState other = a;
     other.kind = BallKind::HardFirst;
     EXPECT_EQ(ball_position(a, other, 8, 0), other.position);
+}
+TEST(Mines, TouchTheTurningPointAndFallStraight) {
+    const MineState a{{0.500f, 0, 0.603f}, 0.0002f, 0.0003f}, b{{0.5016f, 0, 0.6026f}, 0.0002f, -0.0003f};
+    EXPECT_NEAR(mine_position(a, b, 8, 0.5f).x, 0.5008f, 1e-6f);
+    const float turn = (0.6026f + 0.0003f * 8 - 0.603f) / 0.0006f;     // ms
+    EXPECT_NEAR(mine_position(a, b, 8, turn / 8).z, 0.603f + 0.0003f * turn, 1e-6f);
+    const MineState landed{{0.5f, 0, 0.6f}, 0, 0}, next{{0.5f, 0.4f, 0.6f}, 0, 0};
+    EXPECT_EQ(mine_position(landed, next, 8, 0.3f), next.position);
+}
+TEST(Player, TurnsInTheMiddleOfACell) {
+    auto a = playing_state(), b = playing_state();
+    a->player.from = {10, 10}; a->player.to = {11, 10}; a->player.position = cell_centre(10.9f, 10, kFilledHeight);
+    b->player.from = {11, 10}; b->player.to = {11, 11}; b->player.position = cell_centre(11, 10.1f, kFilledHeight);
+    EXPECT_NEAR(length(player_position(a.get(), *b, 0.5f) - cell_centre(11, 10, kFilledHeight)), 0, 1e-6f);
+    EXPECT_NEAR(player_position(a.get(), *b, 0.25f).z, cell_centre(0, 10).z, 1e-6f);
+    EXPECT_EQ(player_position(a.get(), *b, 1), b->player.position);
+    EXPECT_EQ(player_position(nullptr, *b, 0.5f), b->player.position);
+    b->player.position = cell_centre(40, 40);                  // a new attempt
+    EXPECT_EQ(player_position(a.get(), *b, 0.5f), b->player.position);
 }
 TEST(Balls, KeepRadiusTextureAndAttitude) {
     FrameBuilder before, now;
@@ -367,7 +460,7 @@ struct EffectRun {
         scene.previous = last; scene.current = f;
         scene.lights.clear(); scene.hidden.clear(); scene.meshes.clear();
         meshes = 0;
-        field.update(nullptr, *s, 1, field_shape(Level::High));
+        field.update(nullptr, *s, 1, field_shape(Level::High), {});
         effects.observe(*f, s.get(), settings);
         effects.draw(*f, *s, alpha, settings, field, 0, scene, meshes);
         last = f;
@@ -479,7 +572,7 @@ TEST(Effects, TheTrailShinesOnItsCellsAndKeepsLow) {
         for (const auto& v : glow) {
             ASSERT_LE(v.light, Effects::kMostGlow);
             ASSERT_LT(v.pos.y, 0.001f);
-            if (v.light > 0.2f) ASSERT_NEAR(v.pos.x, cell_centre(21, 0).x, kCellSize);
+            if (v.light > 0.2f) { ASSERT_NEAR(v.pos.x, cell_centre(21, 0).x, kCellSize); }
         }
     }
     Settings off = enhanced();
@@ -504,7 +597,7 @@ TEST(Effects, ReducedFlashingLeavesNoFastChanges) {
         EXPECT_TRUE(run.scene.lights.empty());
         float area = 0;
         for (const auto& m : run.scene.meshes) if (m.texture != gfx::kNoTexture) for (const auto& v : m.vertices) area = std::max(area, v.light);
-        if (i) ASSERT_NEAR(area, last, 0.03f);
+        if (i) { ASSERT_NEAR(area, last, 0.03f); }
         last = area;
     }
 }
@@ -587,6 +680,45 @@ TEST(Scene, NothingGlidesAcrossACut) {
     EXPECT_EQ(scene.previous, nullptr);
     ASSERT_EQ(scene.spheres.size(), 1u);
     EXPECT_FLOAT_EQ(scene.spheres[0].centre.x, 0.504f);
+}
+TEST(Scene, TheWaterStandsStillWhenAsked) {
+    Settings settings = enhanced(), calm = settings, reduced = settings;
+    calm.calm_water = true; reduced.graphics.reduced_effects = true;
+    const auto s = playing_state();
+    auto paused = playing_state();
+    paused->screen = Screen::Pause;
+    const auto moved = [&](const Settings& with, const std::shared_ptr<GameState>& state) {
+        static uint64_t tick = 1000;
+        render::Scene scene;
+        gfx::FramePtr last = play_frame(state, ++tick);
+        build_scene(nullptr, last, 1, 0, with, scene);
+        const double begin = scene.water_seconds;
+        for (int i = 0; i < 10; ++i) { const auto next = play_frame(state, ++tick); build_scene(last, next, 1, i, with, scene); last = next; }
+        return scene.water_seconds - begin;
+    };
+    EXPECT_NEAR(moved(settings, s), 0.08, 1e-6);
+    EXPECT_EQ(moved(settings, paused), 0);
+    EXPECT_EQ(moved(calm, s), 0);
+    EXPECT_EQ(moved(reduced, s), 0);
+}
+TEST(Scene, MinesAndTheDeviceGetTheirPlaceBetweenTheSteps) {
+    auto a = playing_state(), b = playing_state();
+    a->mine_count = b->mine_count = 1;
+    a->mines[0] = {{0.500f, 0, 0.603f}, 0.0002f, 0}; b->mines[0] = {{0.5016f, 0, 0.603f}, 0.0002f, 0};
+    a->player.from = {10, 0}; a->player.to = {11, 0}; a->player.position = cell_centre(10.9f, 0, kFilledHeight);
+    b->player.from = {11, 0}; b->player.to = {11, 1}; b->player.position = cell_centre(11, 0.1f, kFilledHeight);
+    const auto frame = [](const std::shared_ptr<GameState>& s, uint64_t tick) {
+        FrameBuilder f;
+        f.field();
+        f.ball(0x418949, s->mines[0].position + Vec3{0, 0.01f, 0});
+        f.ball(0x41eb39, s->player.position, 0, 0.004f, 0x2100);
+        return f.with(s, tick);
+    };
+    render::Scene scene;
+    build_scene(frame(a, 1), frame(b, 2), 0.5f, 0, enhanced(), scene);
+    ASSERT_EQ(scene.placed.size(), 2u);
+    EXPECT_NEAR(length(scene.placed[0].origin - Vec3{0.5008f, 0.01f, 0.603f}), 0, 1e-6f);
+    EXPECT_NEAR(length(scene.placed[1].origin - cell_centre(11, 0, kFilledHeight)), 0, 1e-6f);
 }
 TEST(Scene, FlatShadowsStayOnlyWithoutRealOnes) {
     const auto s = playing_state();

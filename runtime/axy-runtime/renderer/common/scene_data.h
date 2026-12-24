@@ -34,16 +34,17 @@ struct Globals {
     Vec3 bounce; float exposure;
     float size[2], inv_size[2];
     float jitter[2]; uint32_t frame, light_count;
-    float sun_size; int32_t shadow_taps; float reflect_level, mirror_reach;
+    float sun_size; int32_t shadow_taps; float reflect_level, water_seconds;
     uint32_t has_sun, has_ambient, has_reflection, material_level;
     int32_t texture_sampler; float mip_bias; uint32_t cascade_count, multisampled;
-    Material materials[14];
+    Material materials[15];
     LightData lights[32];
     Scene::Sphere spheres[32];
-    float mirror_area[2][4];                    // low x, low z, high x, high z
-    float mirror_height[2]; uint32_t mirror_count, sphere_count;
-    uint32_t sphere_shadows, sphere_occlusion, mirrors_traced /* by rays, so there are no views */; float pad;
+    float mirror_area[3][4];                    // low x, low z, high x, high z
+    float mirror_level[3][4];                   // height, reach
+    uint32_t mirror_count, sphere_count, sphere_shadows, sphere_occlusion;
+    uint32_t mirrors_traced /* by rays, so there are no views */, debug_view; float lowest /* point of any object */, pad;
 };
-static_assert(size_t(Surface::Count) == 14 && kMaxSpheres == 32 && kMaxMirrors == 2);
+static_assert(size_t(Surface::Count) == 15 && kMaxSpheres == 32 && kMaxMirrors == 3);
 static_assert(offsetof(Globals, spheres) % 16 == 0 && offsetof(Globals, mirror_area) % 16 == 0 && sizeof(Globals) % 16 == 0);
 } // namespace axy::render

@@ -119,8 +119,8 @@ TEST_F(Media, MissingSoundBankIsNamedWithItsConsequence) {
 // ---- what the game needs ----------------------------------------------------------------------------------------
 // airxonix-probe exits with 1 when the original program crashes. Sound is switched on: that is where a missing file hurts.
 TEST_F(Media, RealGameStartsWithoutTheFilesThatAreNotRequired) {
-    const char* original = std::getenv("AXY_GAME_DIR");
-    if (!original) GTEST_SKIP() << "AXY_GAME_DIR is not set";
+    const char* original = std::getenv("AIRXONIX_GAME_DIR");
+    if (!original) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
     if (!fs::exists(AIRXONIX_PROBE)) GTEST_SKIP() << "airxonix-probe is not built";
     ::setenv("SDL_AUDIO_DRIVER", "dummy", 1);
     ::setenv("PROBE_SOUND", "1", 1);

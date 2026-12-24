@@ -41,11 +41,13 @@ void main() {
     out_draw = INSTANCE_INDEX;
 #else
 #ifdef MIRROR // turned left to right as well, so that triangles keep their facing
-    gl_Position = g.view_proj * vec4(pos.x, 2 * g.mirror_height[push.index] - pos.y, pos.z, 1);
+    gl_Position = g.view_proj * vec4(pos.x, 2 * g.mirror_level[push.index].x - pos.y, pos.z, 1);
     gl_Position.x = -gl_Position.x;
 #else
     gl_Position = (d.flags & kInterface) != 0 ? c.view_proj * vec4(pos, 1) : g.view_proj * vec4(pos, 1);
 #endif
+    // Surroundings lie behind everything, whatever distance their few large polygons claim.
+    if (painted(d)) gl_Position.z = gl_Position.w * 1e-7;
     out_position = pos;
     out_normal = unpack_normal(a.normal);
     out_light = unpackHalf2x16(a.light);

@@ -17,6 +17,7 @@ namespace axy::render {
 struct CacheConfig {
     std::filesystem::path directory;            // empty: $XDG_CACHE_HOME/axy-runtime (or ~/.cache/axy-runtime)
     std::string game_id = "generic";            // caches of different games never mix
+    uint64_t limit_bytes = 0;                   // of the enlarged textures of this game; 0 = no limit
     bool operator==(const CacheConfig&) const = default;
 };
 // Where the renderers keep their pipeline and texture caches. Call before opening a renderer.
@@ -47,6 +48,7 @@ private:
     std::filesystem::path file_of(const Job&) const;
     std::filesystem::path directory_;
     std::string game_;
+    uint64_t limit_ = 0;
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     std::deque<Job> jobs_;
@@ -57,6 +59,9 @@ private:
 };
 
 // Disk usage and removal, also usable without a renderer (launcher). An empty game_id means every game.
-uint64_t texture_cache_bytes(const std::filesystem::path& directory, const std::string& game_id);
+struct CacheUsage { uint64_t bytes = 0; uint32_t pictures = 0, outdated = 0 /* of these, made by another kEnlargeVersion: never read again */; };
+CacheUsage texture_cache_usage(const std::filesystem::path& directory, const std::string& game_id);
+// Removes outdated files, then the ones not used for longest, until `limit_bytes` are kept. The cache does this itself after storing.
+bool trim_texture_cache(const std::filesystem::path& directory, const std::string& game_id, uint64_t limit_bytes, std::string& error);
 bool clear_texture_cache(const std::filesystem::path& directory, const std::string& game_id, std::string& error);
 } // namespace axy::render

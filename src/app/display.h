@@ -71,7 +71,7 @@ private:
     bool focused_ = true, visible_ = true, user_paused_ = false, typing_ = false, fullscreen_ = false, quit_ = false;
     SDL_Gamepad* pad_ = nullptr;
     std::unordered_map<uint64_t, int> held_;      // source -> virtual key
-    bool keep_stats_ = false, audio_set_ = false;
+    bool keep_stats_ = false, audio_set_ = false, classic_only_told_ = false;
     int stick_keys_ = 0;                          // what stick_direction() gave last
     double wall_ = 0;                             // for notices, runs on during a pause
     double seconds_ = 0, replay_speed_ = 1;

@@ -19,6 +19,9 @@ enum class Level : uint8_t { Off, Low, Medium, High, Ultra };
 enum class AntiAliasing { Off, Msaa2, Msaa4, Msaa8, Fxaa, Smaa, Taa };
 enum class Upscaler { Bilinear, Fsr1 };
 
+// Enhanced only: shows one part of the scene's lighting instead of the picture; the interface stays as it is.
+enum class DebugView : uint8_t { None, Albedo, Normals, Wireframe, AmbientOcclusion, SunShadow, Indirect, Reflections, LightInfluence, Depth };
+
 struct Options {
     bool enhanced = false;
     bool smooth = true;                         // interpolate between simulation steps
@@ -43,7 +46,7 @@ struct Options {
     bool dynamic_resolution = false;            // Enhanced: lowers the scene's scale while the GPU needs longer than ...
     float target_frame_ms = 16.6f;              // ... this for a picture, ...
     float lowest_scale = 0.6f;                  // ... to no less than this share of render_scale
-    bool low_latency = false;                   // draw() returns once its picture is on the display: one picture in flight
+    bool low_latency = false;                   // draw() returns once its picture is shown (without vsync: finished), so none waits in a queue
     Upscaler upscaler = Upscaler::Fsr1;
     // Hardware ray tracing (Vulkan ray query). Ignored where Stats::ray_query is false.
     bool rt_shadows = false, rt_reflections = false, rt_ambient_occlusion = false, rt_indirect = false;
@@ -51,6 +54,7 @@ struct Options {
     bool denoise = true;
     bool hdr = false;
     float reference_white = 0, peak_white = 0, ui_brightness = 1; // nits, 0 = what the display reports (else 203 and 1000); ui relative to reference white
+    DebugView debug_view = DebugView::None;
     bool operator==(const Options&) const = default;
 };
 
@@ -64,6 +68,7 @@ enum class Surface : uint8_t {
     Ball, Vehicle, Mine, Bonus,
     Glow,                                       // gives light, takes none; as a mesh it adds to what lies behind it
     Backdrop,                                   // surroundings with painted light, far away: casts nothing, never measured
+    Water,                                      // surroundings that move and mirror: painted light, slow waves, highlights of the sun
     Label,                                      // lettering and signs inside the scene
     InterfaceMetal, InterfaceStone,             // buttons and symbols
     Shadow,                                     // drawn blob shadow: hidden while real shadows are on
@@ -76,11 +81,12 @@ struct SurfaceTag {
     float glow = 0;                             // own light, as a fraction of the surface colour
 };
 
-constexpr size_t kMaxSpheres = 32, kMaxMirrors = 2;
+constexpr size_t kMaxSpheres = 32, kMaxMirrors = 3;
 struct Scene {
     gfx::FramePtr previous, current;            // previous may be null
     float alpha = 1;                            // 0 = previous, 1 = current
     double seconds = 0;                         // presentation time, for cosmetic animation only
+    double water_seconds = 0;                   // moves the waves of Surface::Water; keep it constant to freeze them
     std::vector<SurfaceTag> surfaces;           // one per current->world_draws, or empty
     float teleport_distance = 0.03f;            // an origin that moves further than this in one step jumps instead of gliding
     std::vector<PointLight> lights;
@@ -90,7 +96,7 @@ struct Scene {
     std::vector<Sphere> spheres;
     // Horizontal planes, at most kMaxMirrors, whose glossy pixels reflect a mirrored view of the scene instead of searching the
     // screen for what they reflect.
-    struct Mirror { float height = 0, low_x = 0, low_z = 0, high_x = 0, high_z = 0; };
+    struct Mirror { float height = 0, low_x = 0, low_z = 0, high_x = 0, high_z = 0; float reach = 0; /* height above the plane at which reflections have faded; 0 = 4 object sizes */ };
     std::vector<Mirror> mirrors;
     float object_size = 0;                      // usual diameter of a moving object, the scale of shadows and occlusion; 0 = guessed from the meshes
     gfx::Vec3 sky{0.45f, 0.6f, 0.85f}, sun_color{1, 0.96f, 0.88f}, ground_bounce{0.3f, 0.28f, 0.2f}; // linear
@@ -108,6 +114,10 @@ struct Scene {
     };
     std::vector<Mesh> meshes;
     std::vector<uint32_t> hidden;
+    // Exact places of world draws on the displayed picture, for objects that turned between the two steps; without an entry an
+    // origin moves on the straight line between them. Vertices blend as always.
+    struct Placed { uint32_t draw; gfx::Vec3 origin; };
+    std::vector<Placed> placed;
     // Lines in world space for diagnostics, drawn on top.
     struct Line { gfx::Vec3 a, b; uint32_t rgba; };
     std::vector<Line> lines;

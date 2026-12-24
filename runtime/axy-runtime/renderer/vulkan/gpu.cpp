@@ -145,6 +145,7 @@ bool Gpu::create_device(std::string& error) {
     use12.descriptorBindingPartiallyBound = f12.descriptorBindingPartiallyBound;
     VkPhysicalDeviceFeatures2 features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &use12};
     features.features.samplerAnisotropy = have.features.samplerAnisotropy;
+    features.features.fillModeNonSolid = lines = have.features.fillModeNonSolid;
     features.features.shaderSampledImageArrayDynamicIndexing = have.features.shaderSampledImageArrayDynamicIndexing;
     features.features.shaderStorageImageWriteWithoutFormat = features.features.shaderStorageImageExtendedFormats = VK_TRUE;
     if (!f12.descriptorBindingPartiallyBound) { error = std::format("{} has no partially bound descriptors", device_name); return false; }
@@ -457,15 +458,16 @@ uint64_t Gpu::memory_in_use() const {
 
 // ------------------------------------------------------------------------------------------------ frames
 
+void Gpu::collect_times(Slot& s) {              // of a slot whose work is done
+    if (!s.submitted || !s.queries || s.names.size() < 2) return;
+    uint64_t t[kQueries]{};
+    const uint32_t n = uint32_t(s.names.size());
+    const uint64_t mask = timestamp_bits_ >= 64 ? ~0ull : (1ull << timestamp_bits_) - 1;
+    if (vkGetQueryPoolResults(device, s.queries, 0, n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) times.collect(s.names, {t, n}, mask, double(properties.limits.timestampPeriod) * 1e-6);
+    s.names.clear();
+}
 void Gpu::recycle(Slot& s) {
-    if (s.submitted && s.queries && s.names.size() > 1) {
-        uint64_t t[kQueries]{};
-        const uint32_t n = uint32_t(s.names.size());
-        if (vkGetQueryPoolResults(device, s.queries, 0, n, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            const uint64_t mask = timestamp_bits_ >= 64 ? ~0ull : (1ull << timestamp_bits_) - 1;
-            times.collect(s.names, {t, n}, mask, double(properties.limits.timestampPeriod) * 1e-6);
-        }
-    }
+    collect_times(s);
     s.submitted = false;
     s.names.clear();
     for (VkAccelerationStructureKHR a : s.structures) vkDestroyAccelerationStructureKHR(device, a, nullptr);
@@ -530,7 +532,7 @@ bool Gpu::submit(VkSemaphore wait, VkSemaphore signal) {
 bool Gpu::wait_idle_slot() {
     Slot& s = now();
     if (!s.submitted) return false;
-    if (vkWaitForFences(device, 1, &s.done, VK_TRUE, 20'000'000'000) == VK_SUCCESS) return true;
+    if (vkWaitForFences(device, 1, &s.done, VK_TRUE, 20'000'000'000) == VK_SUCCESS) { collect_times(s); return true; }
     lost_ = true;
     return false;
 }
@@ -769,6 +771,7 @@ VkPipeline Gpu::pipeline(const PipelineKey& k) {
     VkPipelineRasterizationStateCreateInfo raster{.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.frontFace = VK_FRONT_FACE_CLOCKWISE; // the engine's visible polygons, y pointing down
     raster.lineWidth = 1;
+    raster.polygonMode = k.wire ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
     raster.depthBiasEnable = k.depth_bias;
     VkPipelineMultisampleStateCreateInfo samples{.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     samples.rasterizationSamples = VkSampleCountFlagBits(k.samples);

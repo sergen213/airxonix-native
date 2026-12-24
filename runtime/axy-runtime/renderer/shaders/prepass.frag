@@ -14,7 +14,7 @@ void main() {
     Draw d = draws[in_draw];
     vec3 normal = normalize(in_normal);
     Material m = material_of(d);
-    bool plain = (d.flags & kBackdrop) != 0 && d.surface != kGround || (d.flags & kLit) == 0;
+    bool plain = painted(d) || d.surface != kWater && (d.flags & kLit) == 0;
     float reflective = plain ? 0 : m.reflect_scale * max(m.clearcoat, max(m.metal, 1 - m.roughness));
     float roughness = m.clearcoat > 0.3 ? min(m.roughness, 0.25) : m.roughness;
     float code = (d.flags & kRound) != 0 ? kRoundPixel : plain ? kPlain : mirrors(m) && mirror_at(in_position, normal) >= 0 ? (g.mirrors_traced != 0 ? kReflective : kOnMirror) : reflective > 0.45 ? kReflective : kPlain;

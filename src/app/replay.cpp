@@ -27,7 +27,7 @@ bool from_hex(std::string_view s, std::string& out) {
 bool Replay::save(const std::filesystem::path& path, std::string& error) const {
     nlohmann::ordered_json h;
     h["game"] = game; h["edition"] = edition; h["application"] = application; h["created"] = created; h["step_ms"] = step_ms; h["screen_height"] = screen_height;
-    h["aspect"] = aspect; h["clock_start"] = clock_start; h["steps"] = steps; h["mode"] = mode; h["level"] = level; h["score"] = score; h["profile"] = profile;
+    h["aspect"] = aspect; h["clock_start"] = clock_start; h["sound"] = sound; h["steps"] = steps; h["mode"] = mode; h["level"] = level; h["score"] = score; h["profile"] = profile;
     if (!custom_level.empty()) h["custom_level"] = custom_level;
     h["files"] = nlohmann::ordered_json::object();
     for (const auto& [name, data] : files) h["files"][name] = to_hex(data);
@@ -60,7 +60,7 @@ bool Replay::load(const std::filesystem::path& path, Replay& r, std::string& err
     r = {};
     try {
         r.game = h.at("game"); r.edition = h.at("edition"); r.application = h.value("application", ""); r.created = h.value("created", "");
-        r.step_ms = h.at("step_ms"); r.screen_height = h.at("screen_height"); r.aspect = h.at("aspect"); r.clock_start = h.at("clock_start"); r.steps = h.at("steps");
+        r.step_ms = h.at("step_ms"); r.screen_height = h.at("screen_height"); r.aspect = h.at("aspect"); r.clock_start = h.at("clock_start"); r.sound = h.at("sound"); r.steps = h.at("steps");
         r.mode = h.value("mode", -1); r.level = h.value("level", 0); r.score = h.value("score", 0); r.profile = h.value("profile", ""); r.custom_level = h.value("custom_level", "");
         for (const auto& [name, data] : h.at("files").items()) {
             // Written into the game's folder later, so nothing but the game's small save files.

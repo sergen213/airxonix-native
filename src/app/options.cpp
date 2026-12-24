@@ -12,7 +12,8 @@ General
   --help, --version
   --launcher, --skip-launcher          show the launcher, or never show it
   --editor [arguments]                 open the editor
-  --inspect-resources, --inspect-levels, --inspect-simulation  open one page of the editor
+  --inspect-resources, --inspect-levels, --inspect-simulation, --inspect-graphics
+                                       open one page of the editor
 
 Installation
   --import-media FILE                  import from an installer, archive, disc image or directory
@@ -47,6 +48,8 @@ Diagnostics
   --self-test [--self-test-json FILE]
   --benchmark [SECONDS], --benchmark-gpu, --benchmark-simulation
   --debug, --log-level trace|debug|info|warn|error         --overlay
+  --debug-view NAME                    none|albedo|normals|wireframe|ambient_occlusion|
+                                       sun_shadow|indirect|reflections|light_influence|depth
   --safe-mode                          OpenGL, window, classic picture, no sound; settings are not changed
   --headless --steps N                 run without a window, as fast as possible, and print what happened
       --shot STEP:FILE                 write a picture (.png) or a frame file (.frame)
@@ -75,7 +78,7 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
         {"--render-scale", "graphics.render_scale"}, {"--upscaler", "graphics.upscaler"}, {"--anti-aliasing", "graphics.anti_aliasing"}, {"--lighting-quality", "graphics.lighting"},
         {"--shadow-quality", "graphics.shadows"}, {"--reflection-quality", "graphics.reflections"}, {"--ambient-occlusion", "graphics.ambient_occlusion"}, {"--particle-quality", "graphics.particles"},
         {"--geometry-quality", "graphics.geometry"}, {"--trail-quality", "graphics.trail"}, {"--capture-quality", "graphics.capture"}, {"--rt-shadows", "raytracing.shadows"}, {"--rt-reflections", "raytracing.reflections"},
-        {"--rt-ao", "raytracing.ambient_occlusion"}, {"--rt-indirect", "raytracing.indirect"}, {"--profile", "game.profile"}, {"--language", "launcher.language"}, {"--log-level", "debug.log_level"}};
+        {"--rt-ao", "raytracing.ambient_occlusion"}, {"--rt-indirect", "raytracing.indirect"}, {"--profile", "game.profile"}, {"--language", "launcher.language"}, {"--log-level", "debug.log_level"}, {"--debug-view", "debug.view"}};
     // Presets first, so that the order on the command line does not matter for single settings.
     for (size_t i = 0; i < args.size(); ++i) {
         Preset p;
@@ -98,6 +101,7 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
         else if (a == "--inspect-resources") { c.action = A::Editor; c.editor_args = {"--page", "resources"}; }
         else if (a == "--inspect-levels") { c.action = A::Editor; c.editor_args = {"--page", "levels"}; }
         else if (a == "--inspect-simulation") { c.action = A::Editor; c.editor_args = {"--page", "simulation"}; }
+        else if (a == "--inspect-graphics") { c.action = A::Editor; c.editor_args = {"--page", "graphics"}; }
         else if (a == "--data-dir" || a == "--config-dir") value(v);
         else if (a == "--game-dir") { if (value(v)) s.game_dir = std::filesystem::absolute(v); }
         else if (a == "--save-dir") { if (value(v)) { s.save_dir = std::filesystem::absolute(v); c.save_dir_given = true; } }
@@ -105,7 +109,7 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
         else if (a == "--windowed") s.window_mode = WindowMode::Windowed;
         else if (a == "--borderless") s.window_mode = WindowMode::Borderless;
         else if (a == "--fullscreen") s.window_mode = WindowMode::Fullscreen;
-        else if (a == "--low-latency") s.low_latency = true;
+        else if (a == "--low-latency") s.low_latency = s.graphics.low_latency = true;
         else if (a == "--classic" || a == "--enhanced") {}
         else if (a == "--preset") value(v);
         else if (a == "--ray-tracing") {

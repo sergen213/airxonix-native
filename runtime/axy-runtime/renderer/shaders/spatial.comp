@@ -21,8 +21,9 @@ void main() {
     ivec2 full = min(p * push.div, ivec2(g.size) - 1);
     int level = push.div - 1;                   // half size: the first mip holds exactly these pixels
     float z = texelFetch(depth_tex, p, level).x;
-    if (z > 900 || push.masked != 0 && !reflects(texelFetch(normal_tex, full, 0).a)) { imageStore(target, p, c); return; }
-    vec3 pos = world_at(vec2(full) + 0.5, z), n = decode_normal(texelFetch(normal_tex, full, 0).xy);
+    vec3 pos = world_at(vec2(full) + 0.5, z);
+    if ((push.masked != 0 ? z > 900 : beyond(z, pos)) || push.masked != 0 && !reflects(texelFetch(normal_tex, full, 0).a)) { imageStore(target, p, c); return; }
+    vec3 n = decode_normal(texelFetch(normal_tex, full, 0).xy);
     float spread = 1;
     if (push.by_age != 0) { float age = texelFetch(age_tex, p, 0).r * 255; spread = clamp(2.2 - age * 0.08, 0.6, 2.0); }
     float plane = 1 / (z * 0.004 * float(push.step_size) + g.object_size * 0.01);

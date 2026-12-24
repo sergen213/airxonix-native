@@ -24,6 +24,7 @@ inline constexpr std::initializer_list<uint32_t> kGlints = {0x418a5e, 0x418a9c, 
 inline constexpr std::initializer_list<uint32_t> kBonusDraws = {0x41883a, 0x418866, 0x418892, 0x4188be, 0x4188ea, 0x418916, 0x419343, 0x419d46, 0x41acf6, 0x41c16f, 0x41caad};
 inline constexpr std::initializer_list<uint32_t> kTrailPosts = {0x418ccc, 0x41c39a, 0x41ccdb};
 inline constexpr std::initializer_list<uint32_t> kDevice = {0x41eb2a, 0x41eb39, 0x41aeec};
+inline constexpr uint32_t kDevicePartsBegin = 0x41eb2a, kDevicePartsEnd = 0x41ebe7; // rotor, body and lamps, all drawn around the device's position
 inline constexpr std::initializer_list<uint32_t> kDeviceLamps = {0x41eb72, 0x41eb98, 0x41ebbf, 0x41ebe6};
 inline constexpr std::initializer_list<uint32_t> kChaserBody = {0x413c9b, 0x41c3e0, 0x41cd21};
 inline constexpr std::initializer_list<uint32_t> kChaserDome = {0x413d2d, 0x41c41a, 0x41cd5b};

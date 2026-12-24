@@ -5,7 +5,10 @@
 namespace airxonix {
 namespace {
 constexpr float kSame = 1e-6f;                             // heights closer than this are one level
-constexpr float kTopLight = 0.8f, kWallLight = 0.5f, kWallLightSlope = -0.1f; // the original's: front 0.5, facing right 0.4, facing left 0.6
+constexpr float kWallFoot = 0.5f;                          // light at the bottom of a wall of full height, share of the light at its top
+constexpr float kBevelShine = 1.25f;                       // a worn edge is a little lighter than what it joins
+constexpr float kFloor = 0.8f;                             // the original's floor is darker than its tops
+constexpr float kFloorAtWall = 0.62f, kFloorNearCorner = 0.8f; // the same for the floor beside a wall and beside the corner of one
 constexpr uint32_t kNoVertex = ~0u;
 constexpr float edge(int cell) { return kFieldMinimum + float(cell) * kCellSize; }
 constexpr float texture_of(float world) { return (world - kFieldMinimum) * kFieldTextureRepeats; }
@@ -23,7 +26,7 @@ FieldShape field_shape(render::Level geometry) {
     }
 }
 
-void FieldMesh::update(const GameState* previous, const GameState& current, float alpha, const FieldShape& shape) {
+void FieldMesh::update(const GameState* previous, const GameState& current, float alpha, const FieldShape& shape, const gfx::Light& light) {
     const bool moving = previous && alpha < 1 && (previous->field != current.field || previous->rising_heights != current.rising_heights);
     size_t at = 0;
     for (int z = -kMargin; z < kFieldCells + kMargin; ++z) for (int x = -kMargin; x < kFieldCells + kMargin; ++x, ++at) {
@@ -35,16 +38,20 @@ void FieldMesh::update(const GameState* previous, const GameState& current, floa
         wanted_[at] = h;
     }
     const bool same_shape = shape.bevel == shape_.bevel && shape.corner == shape_.corner && shape.corner_steps == shape_.corner_steps;
-    if (version_ && same_shape && wanted_ == heights_) return;
+    const bool same_light = light.toward == light_.toward && light.strength == light_.strength && light.ambient == light_.ambient;
+    if (version_ && same_shape && same_light && wanted_ == heights_) return;
     heights_ = wanted_;
     shape_ = shape;
+    light_ = light;
     ++version_;
     rebuild();
+    rebuild_floor();
 }
 
-uint32_t FieldMesh::add(Vec3 p, Vec3 n, float depth) {
-    const float light = n.y > 0.5f ? kTopLight : kWallLight + kWallLightSlope * n.x;
-    vertices_.push_back({p, light, n, texture_of(p.x + n.x * depth), texture_of(p.z + n.z * depth)});
+float FieldMesh::light_at(Vec3 n) const { return light_.ambient + light_.strength * std::max(-dot(n, light_.toward), 0.f); }
+
+uint32_t FieldMesh::add(Vec3 p, Vec3 n, float depth, float share) {
+    vertices_.push_back({p, light_at(n) * share, n, texture_of(p.x + n.x * depth), texture_of(p.z + n.z * depth)});
     return uint32_t(vertices_.size() - 1);
 }
 
@@ -59,6 +66,11 @@ void FieldMesh::rebuild() {
         for (int dz = -1; dz <= 1 && flat; ++dz) for (int dx = -1; dx <= 1; ++dx) flat &= std::fabs(heights_[index(x + dx, z + dz)] - h) < kSame;
         if (flat) flat_cell(x, z, h); else edge_cell(x, z, h);
     }
+    // The underside, which only the plane below reflects.
+    const uint32_t first = uint32_t(vertices_.size());
+    const float left = edge(-kBorderCells), right = edge(kFieldCells + kBorderCells), near = left - kPanelForward;
+    for (const auto& [x, z] : {std::pair{left, near}, {right, near}, {right, right}, {left, right}}) add({x, kBorderBottom, z}, {0, -1, 0}, 0, 0.5f);
+    for (const uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) indices_.push_back(first + k);
 }
 
 void FieldMesh::flat_cell(int x, int z, float h) {
@@ -131,10 +143,12 @@ void FieldMesh::edge_cell(int x, int z, float h) {
 
     // One upright piece of the outline: the bevel between the top's vertices and the wall, then the wall itself.
     const auto strip = [&](uint32_t top_a, uint32_t top_b, Vec3 wall_a, Vec3 wall_b, Vec3 normal_a, Vec3 normal_b, float bottom) {
-        const uint32_t v = add(wall_a, normal_a, h - wall_a.y);
-        add(wall_b, normal_b, h - wall_b.y);
-        add({wall_a.x, bottom, wall_a.z}, normal_a, h - bottom);
-        add({wall_b.x, bottom, wall_b.z}, normal_b, h - bottom);
+        const float crest = shape_.bevel > 0 ? kBevelShine : 1;
+        const uint32_t v = add(wall_a, normal_a, h - wall_a.y, crest);
+        add(wall_b, normal_b, h - wall_b.y, crest);
+        const float foot = mix(1, kWallFoot, std::clamp((h - bottom) / kFilledHeight, 0.f, 1.f)); // a low step stays bright
+        add({wall_a.x, bottom, wall_a.z}, normal_a, h - bottom, foot);
+        add({wall_b.x, bottom, wall_b.z}, normal_b, h - bottom, foot);
         if (shape_.bevel > 0) for (const uint32_t k : {top_a, v, v + 1, top_a, v + 1, top_b}) indices_.push_back(k);
         for (const uint32_t k : {v, v + 2, v + 3, v, v + 3, v + 1}) indices_.push_back(k);
     };
@@ -149,11 +163,19 @@ void FieldMesh::edge_cell(int x, int z, float h) {
     }
 }
 
-void build_floor(render::Scene::Mesh& m) {
-    constexpr float kLight = 0.69f;
-    const float low = kFieldMinimum, high = edge(kFieldCells);
-    m.vertices.clear();
-    for (const auto& [x, z] : {std::pair{low, low}, {low, high}, {high, high}, {high, low}}) m.vertices.push_back({{x, 0, z}, kLight, {0, 1, 0}, texture_of(x), texture_of(z)});
-    m.indices.assign({0, 1, 2, 0, 2, 3});
+void FieldMesh::rebuild_floor() {
+    floor_vertices_.clear(); floor_indices_.clear();
+    const float light = light_at({0, 1, 0}) * kFloor;
+    for (int z = 0; z <= kFieldCells; ++z) for (int x = 0; x <= kFieldCells; ++x) {
+        int walls = 0;                                     // among the four cells that meet here; a rising one counts by its height
+        float height = 0;
+        for (const int dz : {-1, 0}) for (const int dx : {-1, 0}) { const float h = heights_[index(x + dx, z + dz)]; walls += h > kSame; height = std::max(height, h); }
+        const float dark = walls == 0 ? 1 : mix(1, walls == 1 ? kFloorNearCorner : kFloorAtWall, height / kFilledHeight);
+        floor_vertices_.push_back({{edge(x), 0, edge(z)}, light * dark, {0, 1, 0}, texture_of(edge(x)), texture_of(edge(z))});
+    }
+    for (int z = 0; z < kFieldCells; ++z) for (int x = 0; x < kFieldCells; ++x) {
+        const uint32_t a = uint32_t(z * (kFieldCells + 1) + x), b = a + kFieldCells + 1;
+        for (const uint32_t k : {a, b, b + 1, a, b + 1, a + 1}) floor_indices_.push_back(k);
+    }
 }
 } // namespace airxonix

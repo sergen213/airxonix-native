@@ -139,6 +139,20 @@ TEST_P(Drawing, InterpolationEndsAtBothSteps) {
     EXPECT_GT(compare(middle, draw(still(a), classic(true))).mean, 0.2);
     EXPECT_GT(compare(middle, draw(still(b), classic(true))).mean, 0.2);
 }
+TEST_P(Drawing, PlacedDrawsLeaveTheStraightLine) {
+    Scene s = still(synthetic::scene(0.030f));
+    s.previous = synthetic::scene(0.020f);
+    s.alpha = 0.5f;
+    s.hidden = {1};                             // the drawn shadow would stay on the line
+    const auto on_line = draw(s, classic(true));
+    const Vec3 corner{0.038f, 0.0145f, 0};      // turned at a wall further right
+    s.placed = {{2, corner}};
+    const auto placed = draw(s, classic(true));
+    Scene there = still(synthetic::scene(corner.x));
+    there.hidden = {1};
+    EXPECT_LT(compare(placed, draw(there, classic(true))).mean, 0.05);
+    EXPECT_GT(compare(placed, on_line).mean, 0.2);
+}
 TEST_P(Drawing, RealShadowsReplaceDrawnOnes) {
     const auto f = synthetic::scene();
     Options o = enhanced();
@@ -190,6 +204,58 @@ TEST_P(Drawing, InterfaceInTheMiddleOfTheSceneStaysOnTop) {
     EXPECT_GT(brightness(i, symbol.x, symbol.y), 60);
     EXPECT_LT(channel(i.rgba[5], 0), 8);        // the picture behind the scene is still there, above the horizon
     EXPECT_GT(channel(i.rgba[5], 2), 30);
+}
+TEST_P(Drawing, TransparentPicturesCoverByTheirAlpha) {
+    auto texels = std::make_shared<std::vector<uint32_t>>(); // yellow: solid, half and not at all
+    for (int i = 0; i < 48 * 16; ++i) texels->push_back((i % 48 < 16 ? 0xffu : i % 48 < 32 ? 0x80u : 0u) << 24 | 0x0020e0f0u);
+    gfx::State s = synthetic::state(1, 8);
+    s.blend = true; s.src_blend = 5; s.dst_blend = 6;
+    synthetic::Builder with_scene, flat;
+    for (auto* b : {&with_scene, &flat}) {
+        b->texture(synthetic::checker(1, 0xff404040u, 0xff404040u)).texture({99, 1, 48, 16, texels});
+        if (b == &with_scene) b->add(synthetic::plane(0.12f, 0, 0.8f), {}, 1, synthetic::state(0, 8));
+        else b->rectangle(0, 0, 640, 480, 0xff406080u, synthetic::state(0xff, 8));
+    }
+    const auto background = draw(still(with_scene.done()), enhanced());
+    const auto plain = std::make_shared<gfx::Frame>(*with_scene.done());
+    for (auto* b : {&with_scene, &flat}) b->rectangle(200, 300, 240, 80, 0xffffffffu, s);
+    const auto half = [](int a, int b) { return (a * 128 + b * 127) / 255; };
+    const auto check = [&](const gfx::Image& i, const gfx::Image& below, const char* name) {
+        const auto at = [](const gfx::Image& p, int x) { return p.rgba[size_t(340 * 640 + x)]; };
+        for (int c = 0; c < 3; ++c) {
+            const int yellow = channel(0x0020e0f0u, c);
+            EXPECT_NEAR(channel(at(i, 240), c), yellow, 1) << name;
+            EXPECT_NEAR(channel(at(i, 320), c), half(yellow, channel(at(below, 320), c)), 2) << name;
+            EXPECT_NEAR(channel(at(i, 400), c), channel(at(below, 400), c), 1) << name;
+        }
+    };
+    check(draw(still(with_scene.done()), enhanced()), background, "Enhanced");
+    for (const bool smooth : {false, true}) check(draw(still(with_scene.done()), classic(smooth)), draw(still(plain), classic(smooth)), smooth ? "smooth Classic" : "Classic");
+}
+TEST_P(Drawing, WaterMovesMirrorsAndFreezes) {
+    synthetic::Builder b(synthetic::camera({0, 0.13f, -0.15f}, 0.75f));
+    b.texture(synthetic::checker(1, 0xff706050u, 0xff706050u)).texture(synthetic::checker(2, 0xff2040d0u, 0xff2040d0u));
+    b.add(synthetic::plane(1.f, -0.04f, 0.5f), {}, 1, synthetic::state(0));
+    b.add(synthetic::box({0.04f, 0.004f, 0.04f}), {0, 0.004f, 0.02f}, 2, synthetic::state(1));
+    Scene s = still(b.done());
+    s.surfaces = {{Surface::Water}, {Surface::Block, false, 0, 1}};
+    s.object_size = 0.01f;
+    s.mirrors = {{-0.04f, -1, -1, 1, 1, 0.1f}};
+    Options o = enhanced();
+    o.reflections = Level::High;
+    const auto first = draw(s, o), same = draw(s, o);
+    EXPECT_LT(compare(first, same).mean, 0.02);
+    s.seconds = 5;
+    EXPECT_LT(compare(first, draw(s, o)).mean, 0.02) << "presentation time alone does not move it";
+    s.water_seconds = 5;
+    EXPECT_GT(compare(first, draw(s, o)).mean, 0.3);
+    s.water_seconds = 1000;
+    EXPECT_LT(compare(first, draw(s, o)).mean, 0.05) << "seamless when the time wraps";
+    s.water_seconds = 0;
+    const Pixel image = project(*s.current, {0, -0.084f, -0.02f}, 640, 480); // the box's front edge, seen in the plane
+    s.mirrors.clear();
+    o.reflections = Level::Low;
+    EXPECT_GT(brightness(first, image.x, image.y), brightness(draw(s, o), image.x, image.y) + 3);
 }
 TEST_P(Drawing, PointLightsAddLightNearThem) {
     Scene s = still(synthetic::scene());
@@ -322,7 +388,7 @@ Board board(std::vector<Vec3> balls, float polish = 0, gfx::Camera camera = synt
     Board out;
     b.add(synthetic::plane(0.1f, 0, 0.9f), {}, 0x100, synthetic::state(0, 8));
     b.add(synthetic::box({0.02f, kBlockHeight / 2, 0.1f}), {-0.08f, kBlockHeight / 2, 0}, 0x200, synthetic::state(2));
-    out.scene.surfaces = {{Surface::Ground, false, polish}, {Surface::Block, false, polish > 0 ? polish : -1}};
+    out.scene.surfaces = {{Surface::Ground, false, polish}, {Surface::Block, false, polish}};
     for (uint32_t i = 0; i < balls.size(); ++i) {
         b.add(synthetic::sphere(kBallRadius, 20, 28), balls[i], 0x300, synthetic::state(1), {1, 1, 1}, i);
         out.scene.surfaces.push_back({Surface::Ball});
@@ -345,7 +411,7 @@ TEST_P(Drawing, SpheresCastTheShadowsOfTheirMeshes) {
         o.shadows = Level::Ultra; o.ambient_occlusion = Level::Off; o.contact_shadows = false;
         const auto exact = draw(b.scene, o, 1280, 960);
         const Pixel middle = project(*b.scene.current, shadow_on(0, centre), 1280, 960), open = project(*b.scene.current, {0.06f, 0, -0.04f}, 1280, 960);
-        EXPECT_LT(brightness(exact, middle.x, middle.y, 1), brightness(exact, open.x, open.y) * 0.7) << "height " << height;
+        EXPECT_LT(brightness(exact, middle.x, middle.y, 1), brightness(exact, open.x, open.y) * 0.8) << "height " << height;
         b.scene.spheres.clear();
         const auto mapped = draw(b.scene, o, 1280, 960);
         const Difference d = compare(exact, mapped);
@@ -396,7 +462,7 @@ TEST_P(Drawing, PolishedGroundMirrorsWhatStandsOnIt) {
     };
     Options o = plain_light();
     o.reflections = Level::High; o.materials = Level::High;
-    for (const float polish : {0.f, 1.f}) {
+    for (const float polish : {-1.f, 1.f}) {
         Board b = board({centre}, polish);
         b.scene.surfaces[2].glow = 0.8f;        // its underside is in the shade otherwise
         const auto picture = draw(b.scene, o, 1280, 960);
@@ -414,6 +480,48 @@ TEST_P(Drawing, PolishedGroundMirrorsWhatStandsOnIt) {
     o.rt_reflections = true;
     const Difference d = compare(planar, draw(b.scene, o, 1280, 960));
     EXPECT_LT(d.mean, 1.5); EXPECT_LT(d.over8, 0.02);
+}
+TEST_P(Drawing, BlackObjectsDoNotShine) { // games fade out by colour
+    synthetic::Builder b;
+    b.texture(synthetic::checker(1, 0xff909090u, 0xffb0b0b0u));
+    b.add(synthetic::plane(0.12f, 0, 0.8f), {}, 1, synthetic::state(0, 8), {0, 0, 0});
+    b.add(synthetic::sphere(0.02f), {0, 0.0201f, 0}, 2, synthetic::state(0), {0, 0, 0});
+    Scene s = still(b.done());
+    s.surfaces = {{Surface::Ground, false, 1}, {Surface::Ball}};
+    s.mirrors = {{0, -0.1f, -0.1f, 0.1f, 0.1f}};
+    s.lights.push_back({{0.01f, 0.05f, -0.03f}, {2, 2, 2}, 0.2f});
+    Options o = enhanced();
+    o.reflections = o.materials = Level::Ultra;
+    int brightest = 0;
+    for (const uint32_t c : draw(s, o).rgba) for (int k = 0; k < 3; ++k) brightest = std::max(brightest, channel(c, k));
+    EXPECT_LE(brightest, 2);
+}
+TEST_P(Drawing, DebugViewsShowTheirPartOfTheLight) {
+    Board b = board({{0.02f, kBallRadius, 0.01f}, {-0.02f, 0.02f, -0.03f}}, 1);
+    b.scene.lights.push_back({{0.07f, 0.01f, -0.04f}, {2, 0, 0}, 0.03f});
+    Options o = enhanced();
+    o.bloom = 1; o.exposure = 2;                // must not matter
+    const auto view = [&](DebugView v) { o.debug_view = v; return draw(b.scene, o); };
+    const auto at = [&](const gfx::Image& i, Vec3 p) { const Pixel x = project(*b.scene.current, p, 640, 480); return i.rgba[size_t(x.y * 640 + x.x)]; };
+    const Vec3 open{0.03f, 0, -0.06f}, ball = b.balls[0], lamp{0.07f, 0, -0.04f}, shaded = shadow_on(0, b.balls[1]);
+    const uint32_t blue = at(view(DebugView::Albedo), ball);
+    EXPECT_NEAR(channel(blue, 2), 0xd0, 22); EXPECT_NEAR(channel(blue, 0), 0x20, 22); // the texture's own colour (its pattern adds up to 31)
+    const uint32_t up = at(view(DebugView::Normals), open);
+    EXPECT_NEAR(channel(up, 0), 128, 12); EXPECT_GT(channel(up, 1), 245); EXPECT_NEAR(channel(up, 2), 128, 12);
+    const auto shadow = view(DebugView::SunShadow);
+    EXPECT_LT(channel(at(shadow, shaded), 0), 40); EXPECT_GT(channel(at(shadow, open), 0), 250);
+    const auto occlusion = view(DebugView::AmbientOcclusion);
+    EXPECT_GT(channel(at(occlusion, open), 1), 235); EXPECT_LT(channel(at(occlusion, {0.0245f, 0, 0.007f}), 1), 215);
+    const auto lights = view(DebugView::LightInfluence);
+    EXPECT_GT(channel(at(lights, lamp), 0), 60); EXPECT_LT(channel(at(lights, open), 0), 3);
+    const auto depth = view(DebugView::Depth);
+    EXPECT_GT(channel(at(depth, {0.03f, 0, -0.08f}), 0), channel(at(depth, {0.03f, 0, 0.08f}), 0) + 10);
+    EXPECT_GT(brightness(view(DebugView::Indirect), 320, 300), 20);
+    EXPECT_GT(compare(view(DebugView::Reflections), view(DebugView::Albedo)).mean, 1);
+    const auto wire = view(DebugView::Wireframe);
+    size_t lines = 0;
+    for (const uint32_t c : wire.rgba) lines += channel(c, 0) > 120 && channel(c, 2) > channel(c, 0);
+    EXPECT_GT(lines, 1500u); EXPECT_LT(lines, wire.rgba.size() / 3);
 }
 TEST_P(Drawing, OwnLightShowsInTheDark) {
     Board b = board({{0.02f, kBallRadius, 0}});

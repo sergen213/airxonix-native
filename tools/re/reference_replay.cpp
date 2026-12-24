@@ -7,8 +7,8 @@
 //
 //   --trace <file>      one line of values per step, for making schedules
 //   without steps.bin   only plays the schedule; for making schedules, pictures and dumps
-//   --from-round        for recordings with a real clock: takes frame times from the recording, and the state of the random generator
-//                       once, at the start of the first round; steps are matched from there
+//   --from-round        for recordings with a real clock, whose menus take another number of steps: when the first level start is reached,
+//                       takes over the recorded state once; from there on plays with the recorded frame times and compares
 // Exit status: 0 = nothing differs, 1 = something does or the run failed, 2 = usage.
 #include <algorithm>
 #include <array>
@@ -40,7 +40,7 @@ constexpr Field kFields[] = {
     {"level", kLevelNumber, 4}, {"filled cells", kInitialFilledCells, 8}, {"field", kFieldGrid, 4224}, {"rising heights", kRisingHeights, 64},
     {"player cells", kPlayerFromCellX, 24}, {"player position", kPlayerX, 16}, {"player limit", kPlayerSpeedLimit, 4}, {"player died", kPlayerDied, 4},
     {"trail active", kTrailActive, 4}, {"trail length", kTrailLength, 4}, {"trail", kTrailCells, 2048}, {"trail fire", kTrailFireTimer, 4},
-    {"ball count", kBallCount, 4}, {"balls", kBalls, 0x500}, {"mine count", kMineCount, 4}, {"mines", kMines, 224}, {"digger", kDiggerX, 40}, {"chaser", kChaserX, 40},
+    {"wall particles", kWallParticles, 96 * 24}, {"ball count", kBallCount, 4}, {"balls", kBalls, 0x500}, {"mine count", kMineCount, 4}, {"mines", kMines, 224}, {"digger", kDiggerX, 40}, {"chaser", kChaserX, 40},
     {"bonuses", kBonuses, 144}, {"bonus signs", kBonusLabels, 96}, {"life bonus progress", kLifeBonusProgress, 4}, {"enemy speed", kEnemySpeedFactor, 4},
     {"input", kInputForward, 32}, {"camera", kCameraX, 12}, {"brightness", kPictureBrightness, 4}, {"camera effects", kCameraPullBack, 24},
 };
@@ -91,7 +91,6 @@ const uint8_t* recorded(const Recorded& r, uint32_t at) {
     }
     std::abort();
 }
-uint32_t recorded_word(const Recorded& r, uint32_t at) { uint32_t v; std::memcpy(&v, recorded(r, at), 4); return v; }
 
 uint32_t g_return_address = 0;
 
@@ -143,15 +142,18 @@ struct Player final : win32::Host {
         out << "P6\n" << image.width << " " << image.height << "\n255\n";
         for (const uint32_t c : image.rgba) out.write(reinterpret_cast<const char*>(&c), 3);
     }
-    // The first picture of the first level start is the common point of two runs with different clocks: until then only menus ran.
+    // The first picture of the first level start is the common point of two runs with different clocks: until then only menus ran, and the
+    // round was set up with another random number. The loop of the level start keeps values of its own on the stack, so its first
+    // step has to have the recorded length already: the title before it is played with the frame times recorded at its end.
     void match() {
-        if (g_return_address != 0x41b543) return;
-        for (size_t i = 0; i < g_recorded.size(); ++i) {
-            if (g_recorded[i].head.return_address != 0x41b543) continue;
-            offset = i + 1 - step;
-            matched = true;
-            return;
-        }
+        constexpr uint32_t kTitle = 0x41bbb0, kLevelStart = 0x41b543;
+        const auto first = std::ranges::find(g_recorded, kLevelStart, [](const Recorded& r) { return r.head.return_address; });
+        if (first == g_recorded.begin() || first == g_recorded.end()) return;
+        if (g_return_address == kTitle) std::memcpy(guest::ptr(REFERENCE_FRAME_TIMES), first[-1].head.frame_times, 16);
+        if (g_return_address != kLevelStart) return;
+        offset = size_t(first - g_recorded.begin()) + 1 - step;
+        matched = true;
+        for (const auto& range : kReferenceRanges) std::memcpy(guest::ptr(range.at), recorded(*first, range.at), range.bytes);
     }
     void between_steps() override {
         ++step;
@@ -167,7 +169,8 @@ struct Player final : win32::Host {
             for (int b = 0; b < number(kBallCount); ++b) std::fprintf(trace, ",%.2f,%.2f", double(guest::ref<Ball>(kBalls + b * uint32_t(sizeof(Ball))).cell_x), double(guest::ref<Ball>(kBalls + b * uint32_t(sizeof(Ball))).cell_z));
             std::fputc('\n', trace);
         }
-        for (auto [it, end] = g_schedule.equal_range(step); it != end; ++it) {
+        const uint32_t recorded_step = step + (matched ? uint32_t(offset) : 0);
+        for (auto [it, end] = g_schedule.equal_range(recorded_step); it != end; ++it) {
             const Event& e = it->second;
             if (e.what == "dt") dt = e.a;
             if (e.what == "key") win32::post_key(e.a, 0, e.a >= 0x25 && e.a <= 0x28, e.b != 0, false);
@@ -177,7 +180,8 @@ struct Player final : win32::Host {
         }
         // The runtime has already moved its clock by the smallest step.
         win32::advance_time(dt - base_step);
-        if (step >= g_stop) guest::request_exit(0);
+        if (matched && recorded_step <= g_recorded.size()) std::memcpy(guest::ptr(REFERENCE_FRAME_TIMES), g_recorded[recorded_step - 1].head.frame_times, 16);
+        if (recorded_step >= g_stop) guest::request_exit(0);
     }
 };
 } // namespace

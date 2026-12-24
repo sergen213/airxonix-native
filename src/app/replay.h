@@ -18,6 +18,7 @@ struct Replay {
     int step_ms = 8, screen_height = 960;
     double aspect = 4.0 / 3.0;
     uint32_t clock_start = 60'000;
+    bool sound = true;                                                    // the game keeps this switch in its own data
     uint64_t steps = 0;
     int mode = -1, level = 0, score = 0;                                  // of the session's last state
     std::string profile;

@@ -67,7 +67,7 @@ void main() {
     vec3 from = pos + n * (z * 0.0012 + g.object_size * 0.012);
 #if defined(SUN)
     float lit = 1;
-    if (z < 900) {
+    if (!beyond(z, pos)) {
         if (dot(n, g.toward_sun) <= 0) lit = 0;
         else {
             float open = 0; mat3 b = basis(g.toward_sun);
@@ -81,7 +81,7 @@ void main() {
     imageStore(target, p, vec4(lit));
 #elif defined(AMBIENT)
     vec4 result = texelFetch(raster, min(p, textureSize(raster, 0) - 1), 0);
-    if (z < 900) {
+    if (!beyond(z, pos)) {
         float open = 0; vec3 light = vec3(0); mat3 b = basis(n);
         for (int i = 0; i < push.samples; ++i) {
             vec2 r = random2(); float a = r.x * 2 * kPi, s = sqrt(r.y);

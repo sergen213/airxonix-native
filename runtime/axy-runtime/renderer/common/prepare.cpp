@@ -279,7 +279,7 @@ const Prepared& Preparer::prepare(const Scene& scene, const PrepareOptions& o) {
         d.rgb = w.rgb; d.state = w.state; d.lit = w.lit; d.camera = w.camera; d.identity = identity_of(w);
         const SurfaceTag& tag = tags_[b.draw];
         d.surface = tag.surface; d.interface = tag.interface; d.polish = tag.polish; d.glow = tag.glow;
-        d.backdrop = !d.interface && !w.state.blend && (d.surface == Surface::Backdrop || (w.state.z_func == kAlways && (d.surface == Surface::Generic || d.surface == Surface::Ground || d.surface == Surface::Shadow)));
+        d.backdrop = !d.interface && !w.state.blend && (d.surface == Surface::Backdrop || d.surface == Surface::Water || (w.state.z_func == kAlways && (d.surface == Surface::Generic || d.surface == Surface::Ground || d.surface == Surface::Shadow)));
         d.now = {b.mesh, b.mesh, 1, w.origin};
         const Batch* from = blend ? match(b, teleport) : nullptr;
         if (from) {
@@ -288,6 +288,7 @@ const Prepared& Preparer::prepare(const Scene& scene, const PrepareOptions& o) {
             d.rgb = lerp(p.rgb, w.rgb, alpha);
             if (b.mesh != from->mesh) { d.now.previous = from->mesh; d.now.mix = alpha; }
         }
+        for (const Scene::Placed& x : scene.placed) if (x.draw == b.draw) d.now.origin = x.origin;
         if (w.kind == Kind::Particles) {
             place(d);
             d.first_particle = uint32_t(out_.particles.size());
@@ -314,7 +315,7 @@ const Prepared& Preparer::prepare(const Scene& scene, const PrepareOptions& o) {
             PreparedDraw d;
             d.now = {mesh, mesh, 1, {}};
             d.rgb = m.rgb; d.surface = m.surface; d.camera = m.camera; d.state.texture = m.texture; d.polish = m.polish; d.glow = m.glow;
-            d.backdrop = m.surface == Surface::Backdrop;
+            d.backdrop = m.surface == Surface::Backdrop || m.surface == Surface::Water;
             if (m.surface == Surface::Glow) { d.state.blend = true; d.state.src_blend = d.state.dst_blend = 2; d.state.z_write = false; } // light adds up over what is behind it
             d.identity = 0xfff00000ull << 32 | i;
             place(d);

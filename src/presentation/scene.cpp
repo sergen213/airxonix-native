@@ -1,9 +1,11 @@
 #include "presentation/scene.h"
 #include "presentation/backdrop.h"
 #include "presentation/ball_mesh.h"
+#include "presentation/counters.h"
 #include "presentation/draw_sites.h"
 #include "presentation/effects.h"
 #include "presentation/field_mesh.h"
+#include "presentation/motion.h"
 #include "presentation/surfaces.h"
 #include "presentation/vectors.h"
 
@@ -12,6 +14,7 @@ namespace {
 using render::Level;
 using render::Surface;
 constexpr float kMovingObject = 0.007f;            // between a ball and the device
+constexpr float kWaterShade = 0.8f;                // of the painted plane, which gets reflections and highlights on top
 
 // Everything that is kept from one picture to the next. Main thread only, one game at a time.
 class SceneBuilder {
@@ -22,6 +25,7 @@ private:
     bool add_field(const gfx::Frame&, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, const render::Options&, render::Scene&);
     void add_flat_shadows(const gfx::Frame&, render::Scene&);
     void add_balls(const gfx::Frame&, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, const render::Options&, render::Scene&);
+    void place_moving(const gfx::Frame&, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, render::Scene&);
 
     FieldMesh field_;
     uint64_t shown_field_ = 0;                     // version of it in the scene
@@ -43,31 +47,29 @@ bool SceneBuilder::add_field(const gfx::Frame& f, const gfx::Frame* previous, co
     if (!border) return false;
     world_camera_ = border->camera;
     const auto floor = std::ranges::find_if(f.world_draws, draw_site::is_floor);
-    field_.update(before, now, alpha, field_shape(o.geometry));
+    field_.update(before, now, alpha, field_shape(o.geometry), f.light);
 
-    render::Scene::Mesh& territory = next_mesh(scene);
-    if (shown_in_ != &scene || shown_field_ != field_.version() || territory.vertices.size() != field_.vertices().size() || territory.surface != Surface::Block) {
-        territory.vertices = field_.vertices(); territory.indices = field_.indices();
-        shown_in_ = &scene; shown_field_ = field_.version();
-    }
-    territory.camera = border->camera; territory.surface = Surface::Block; territory.texture = border->state.texture; territory.rgb = border->rgb;
-    territory.polish = territory.glow = 0;
-    if (floor != f.world_draws.end()) {
+    const bool changed = shown_in_ != &scene || shown_field_ != field_.version();
+    shown_in_ = &scene; shown_field_ = field_.version();
+    const auto show = [&](const gfx::WorldDraw& d, Surface surface, const std::vector<gfx::WorldVertex>& vertices, const std::vector<uint32_t>& indices) {
         render::Scene::Mesh& m = next_mesh(scene);
-        build_floor(m);
-        m.camera = floor->camera; m.surface = Surface::Ground; m.texture = floor->state.texture; m.rgb = floor->rgb; m.polish = m.glow = 0;
-    }
+        if (changed || m.vertices.size() != vertices.size() || m.surface != surface) { m.vertices = vertices; m.indices = indices; }
+        m.camera = d.camera; m.surface = surface; m.texture = d.state.texture; m.rgb = d.rgb; m.polish = m.glow = 0;
+    };
+    show(*border, Surface::Block, field_.vertices(), field_.indices());
+    if (floor != f.world_draws.end()) show(*floor, Surface::Ground, field_.floor_vertices(), field_.floor_indices());
     for (uint32_t i = 0; i < f.world_draws.size(); ++i) if (draw_site::is_field(f.world_draws[i])) scene.hidden.push_back(i);
     if (const auto drift = backdrop_drift(previous, f, alpha)) {
         const gfx::WorldDraw* plane = find_draw(f, draw_site::kBackdrop);
         render::Scene::Mesh& m = next_mesh(scene);
         build_backdrop(*drift, m);
-        m.camera = plane->camera; m.surface = Surface::Backdrop; m.texture = plane->state.texture; m.rgb = plane->rgb; m.polish = m.glow = 0;
+        m.camera = plane->camera; m.surface = Surface::Water; m.texture = plane->state.texture; m.rgb = plane->rgb * kWaterShade; m.polish = m.glow = 0;
         scene.hidden.push_back(uint32_t(plane - f.world_draws.data()));
     }
     const float edge = kBorderCells * kCellSize, high = kFieldMinimum + kFieldCells * kCellSize;
     scene.mirrors.push_back({0, kFieldMinimum, kFieldMinimum, high, high});
     scene.mirrors.push_back({kFilledHeight, kFieldMinimum - edge, kFieldMinimum - edge, high + edge, high + edge});
+    scene.mirrors.push_back({kBackdropHeight, kBackdropLeft, kBackdropNear, kBackdropRight, kBackdropFar, 0.1f});
     return true;
 }
 
@@ -121,12 +123,33 @@ void SceneBuilder::add_balls(const gfx::Frame& f, const gfx::Frame* previous, co
     }
 }
 
+// Mines and the device are drawn by the renderer from the game's meshes; only their way between the steps is told to it.
+void SceneBuilder::place_moving(const gfx::Frame& f, const gfx::Frame* previous, const GameState& now, const GameState* before, float alpha, render::Scene& scene) {
+    if (!previous || !before) return;
+    const Vec3 player = player_position(before, now, alpha);
+    const auto device_part = [](const gfx::WorldDraw& d) { return draw_site::within(d, draw_site::kDevicePartsBegin, draw_site::kDevicePartsEnd); };
+    uint32_t mine = 0;
+    for (uint32_t i = 0; i < f.world_draws.size(); ++i) {
+        const gfx::WorldDraw& d = f.world_draws[i];
+        if (draw_site::is(d, draw_site::kMineDraws)) {
+            const uint32_t index = mine++;
+            if (index >= now.mine_count || before->mine_count != now.mine_count) continue;
+            const MineState& m = now.mines[index];
+            if (distance_on_ground(d.origin, m.position) < kCellSize / 4) scene.placed.push_back({i, d.origin + (mine_position(before->mines[index], m, float(now.step_ms), alpha) - m.position)});
+        } else if (device_part(d)) {
+            const auto was = std::ranges::find_if(previous->world_draws, [&](const gfx::WorldDraw& w) { return w.source == d.source && w.occurrence == d.occurrence && device_part(w); });
+            if (was == previous->world_draws.end()) continue;
+            scene.placed.push_back({i, player + mix(was->origin - before->player.position, d.origin - now.player.position, alpha)}); // the lamps circle around it
+        }
+    }
+}
+
 void SceneBuilder::build(const gfx::FramePtr& previous, const gfx::FramePtr& current, float alpha, double seconds, const Settings& settings, render::Scene& scene) {
     scene.current = current;
     scene.previous = previous && current && !current->discontinuity ? previous : nullptr;
     scene.alpha = scene.previous ? alpha : 1;
     scene.seconds = seconds;
-    scene.hidden.clear(); scene.lights.clear(); scene.spheres.clear(); scene.mirrors.clear();
+    scene.hidden.clear(); scene.lights.clear(); scene.spheres.clear(); scene.mirrors.clear(); scene.placed.clear();
     scene.object_size = 0;
     meshes_ = 0;
     if (!current) { scene.surfaces.clear(); scene.meshes.clear(); return; }
@@ -140,8 +163,10 @@ void SceneBuilder::build(const gfx::FramePtr& previous, const gfx::FramePtr& cur
     if (now && in_level(now->screen)) {
         scene.object_size = kMovingObject;
         const bool field = add_field(*current, scene.previous.get(), *now, before, scene.alpha, o, scene);
+        if (!settings.calm_water && !o.reduced_effects) scene.water_seconds = effects_.time(*now, scene.alpha) * 0.001;
         if (field && o.shadows == Level::Off) add_flat_shadows(*current, scene);
         add_balls(*current, scene.previous.get(), *now, before, scene.alpha, o, scene);
+        place_moving(*current, scene.previous.get(), *now, before, scene.alpha, scene);
         if (o.materials != Level::Off)             // real highlights take the place of the painted ones
             for (uint32_t i = 0; i < current->world_draws.size(); ++i) if (draw_site::is(current->world_draws[i], draw_site::kGlints)) scene.hidden.push_back(i);
         if (field) effects_.draw(*current, *now, scene.alpha, settings, field_, world_camera_, scene, meshes_);
@@ -154,6 +179,7 @@ void SceneBuilder::build(const gfx::FramePtr& previous, const gfx::FramePtr& cur
 
 void build_scene(const gfx::FramePtr& previous, const gfx::FramePtr& current, float alpha, double seconds, const Settings& settings, render::Scene& scene) {
     static SceneBuilder builder;
+    set_counter_style(counter_style(settings));
     builder.build(previous, current, alpha, seconds, settings, scene);
 }
 } // namespace airxonix

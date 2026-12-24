@@ -138,14 +138,14 @@ TEST(Bindings, DefaultsDoNotCollide) {
 TEST(ReplayFile, RoundTrip) {
     Dir d; std::string error;
     Replay r;
-    r.edition = "0123"; r.application = "9.9"; r.step_ms = 10; r.aspect = 16.0 / 9; r.clock_start = 4'000'000'000u; r.steps = 1'000'000; r.mode = 3; r.level = 12; r.score = -75;
+    r.edition = "0123"; r.application = "9.9"; r.step_ms = 10; r.aspect = 16.0 / 9; r.clock_start = 4'000'000'000u; r.steps = 1'000'000; r.sound = false; r.mode = 3; r.level = 12; r.score = -75;
     r.profile = "J\u00f6rg \"x\""; r.files["hscore.bin"] = std::string("\0\x01\xff\n\r", 5);
     r.events = {{7, key(0x25, 1)}, {7, key(0x25, 0)}, {900'000, {InputEvent::Text, 0, 0, 0, "\u011f \\n"}}};
     r.marks = {{100, "death", 2}}; r.hashes = {{250, 0xffffffffffffffffull}, {500, 1}};
     ASSERT_TRUE(r.save(d.path / "a.axyreplay", error)) << error;
     Replay b;
     ASSERT_TRUE(Replay::load(d.path / "a.axyreplay", b, error)) << error;
-    EXPECT_EQ(b.edition, r.edition); EXPECT_EQ(b.step_ms, 10); EXPECT_EQ(b.aspect, r.aspect); EXPECT_EQ(b.clock_start, r.clock_start); EXPECT_EQ(b.steps, r.steps);
+    EXPECT_EQ(b.edition, r.edition); EXPECT_EQ(b.step_ms, 10); EXPECT_EQ(b.aspect, r.aspect); EXPECT_EQ(b.clock_start, r.clock_start); EXPECT_FALSE(b.sound); EXPECT_EQ(b.steps, r.steps);
     EXPECT_EQ(b.score, -75); EXPECT_EQ(b.profile, r.profile); EXPECT_EQ(b.files, r.files); EXPECT_EQ(b.hashes, r.hashes);
     ASSERT_EQ(b.events.size(), r.events.size());
     for (size_t i = 0; i < r.events.size(); ++i) { EXPECT_EQ(b.events[i].step, r.events[i].step); EXPECT_EQ(b.events[i].input, r.events[i].input) << i; }

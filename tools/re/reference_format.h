@@ -24,7 +24,7 @@ static const struct ReferenceRange { uint32_t at, bytes; } kReferenceRanges[] = 
     {0x43f5e0, 4},                    /* random state */
     {0x535c20, 4},                    /* brightness */
     {0x544608, 0x544738 - 0x544608},  /* trail length, bonuses, digger, chaser, mine count */
-    {0x547d38, 0x547e28 - 0x547d38},  /* mines, ball count */
+    {0x547438, 0x547e28 - 0x547438},  /* wall particles: how many are free decides about random numbers; mines, ball count */
     {0x577e28, 0x578d30 - 0x577e28},  /* session, player, camera, input, labels, trail, balls */
     {0x579930, 0x5799a8 - 0x579930},  /* fire timer, rising heights, burst */
     {0x57ee3c, 4224},                 /* field */

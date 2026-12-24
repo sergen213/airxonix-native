@@ -13,6 +13,7 @@ namespace render = axy::render;
 void widen_backdrop(gfx::Frame&);
 
 inline constexpr float kBackdropHeight = -0.04f;
+inline constexpr float kBackdropLeft = -5, kBackdropRight = 6, kBackdropNear = -3, kBackdropFar = 7; // as Enhanced builds it
 inline constexpr float kBackdropRepeats = 8;       // of the pattern per world unit
 // The plane below the field without the hole that the original cuts out behind the field; `drift` = its slow movement in
 // texture units. Replaces the content of `mesh`.

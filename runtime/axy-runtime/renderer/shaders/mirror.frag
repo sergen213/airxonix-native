@@ -15,13 +15,14 @@ void main() {
     Draw d = draws[in_draw];
     vec3 albedo = to_linear(clamp(d.rgb, 0.0, 1.0));
     if (d.texture_id != kNoTexture) albedo *= texture(PICTURE_LIGHT(d.texture_id, g.texture_sampler), in_uv).rgb;
-    float height = in_position.y - g.mirror_height[push.index];
+    float height = in_position.y - g.mirror_level[push.index].x;
     if (height < g.object_size * 0.01) discard;
     Material m = material_of(d);
     vec3 color;
     if ((d.flags & kLit) == 0) color = albedo * pow(clamp(in_light.x, 0.0, 1.0), 2.2) * (m.emission > 0 ? g.emissive * 1.25 : 1);
     else {
         vec3 n = normalize(in_normal);
+        if (!gl_FrontFacing) n = -n;            // the underside of the board, seen from a plane below it
         Shade x = Shade(albedo, vec3(0), n, n, vec3(1), 1, 0, m.wrap);
         color = direct(x, g.toward_sun, g.sun_color, 0) + albedo * irradiance(n) * g.ambient;
         color *= pow(clamp(in_light.y, 0.0, 1.1), 2.2);
@@ -33,7 +34,7 @@ void main() {
         }
         color += albedo * m.emission * g.emissive;
     }
-    float coverage = 1 - smoothstep(0.25, 1.0, height / g.mirror_reach);
+    float coverage = 1 - smoothstep(0.25, 1.0, height / g.mirror_level[push.index].y);
     out_color = vec4(min(color, 8.0) * coverage, coverage);
     out_height = height;
 }

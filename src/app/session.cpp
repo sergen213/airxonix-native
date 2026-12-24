@@ -47,6 +47,8 @@ bool Session::start(std::string& error) {
     s.game_dir = set.game_dir; s.save_dir = options_.save_dir; s.registry_file = options_.registry_file;
     s.aspect = options_.aspect; s.sound = options_.sound; s.step_ms = uint32_t(set.step_ms); s.sleep_really = !options_.unlimited;
     s.master_volume = set.master_volume; s.music_volume = set.music_volume; s.effects_volume = set.effects_volume; s.audio_device = set.audio_device;
+    constexpr audio::Output kOutputs[] = {audio::Output::Original, audio::Output::Clean, audio::Output::Headphones};
+    s.sound_output = kOutputs[size_t(set.sound_output)];
     std::error_code ec;
     if (options_.replay || options_.scratch) {
         std::string t = (fs::temp_directory_path() / "airxonix-session-XXXXXX").string();
@@ -75,6 +77,8 @@ bool Session::start(std::string& error) {
         }
         if (!r.custom_level.empty() && !(level = parse_level(r.custom_level, error))) return false;
         s.step_ms = uint32_t(r.step_ms); s.aspect = r.aspect; s.height = r.screen_height; s.clock_start = r.clock_start;
+        s.sound = r.sound;
+        if (!options_.sound) s.master_volume = 0; // silent for the listener, not for the game
         timeline_.set_unlimited(options_.unlimited || options_.fast_forward_to);
         s.sleep_really = false;
     } else {
@@ -85,7 +89,7 @@ bool Session::start(std::string& error) {
         if (!options_.record_to.empty()) {
             recording_on_ = true;
             Replay& r = recording_;
-            r.edition = edition(set.game_dir); r.application = AXY_VERSION; r.step_ms = set.step_ms; r.aspect = s.aspect; r.screen_height = s.height; r.clock_start = s.clock_start; r.profile = set.profile;
+            r.edition = edition(set.game_dir); r.application = AXY_VERSION; r.step_ms = set.step_ms; r.aspect = s.aspect; r.screen_height = s.height; r.clock_start = s.clock_start; r.sound = s.sound; r.profile = set.profile;
             if (level) r.custom_level = to_text(*level);
             const std::time_t t = std::time(nullptr);
             std::tm tm{}; gmtime_r(&t, &tm);

@@ -1,6 +1,5 @@
 #pragma once
-// Balls with many more triangles than the original's: same centre, radius, attitude and texture mapping, and a path between
-// two steps that touches the wall at a bounce.
+// Balls with many more triangles than the original's: same centre, radius, attitude and texture mapping.
 #include <array>
 #include <vector>
 #include "presentation/snapshot.h"
@@ -8,10 +7,6 @@
 
 namespace airxonix {
 namespace render = axy::render;
-
-// The place at `alpha` between two steps. Velocities are in world units per ms. A ball that turned around in between goes on to
-// the turning point and comes back from it, on each axis for itself; one that could not have come here in this time jumps.
-gfx::Vec3 ball_position(const BallState& before, const BallState& now, float step_ms, float alpha);
 
 struct Attitude { gfx::Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1}; }; // images of the axes
 

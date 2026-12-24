@@ -15,6 +15,7 @@
 #include "gfx/frame_io.h"
 #include "gfx/reference.h"
 #include "guest/guest.h"
+#include "presentation/counters.h"
 #include "presentation/hud.h"
 #include "presentation/scene.h"
 
@@ -79,10 +80,25 @@ void list_draws(const gfx::Frame& f, const render::Scene& scene, const std::stri
     for (const auto& m : scene.meshes) std::fprintf(out, "mesh surface %d texture %u vertices %zu indices %zu\n", int(m.surface), m.texture, m.vertices.size(), m.indices.size());
     std::fclose(out);
 }
+// Steps worth looking at, for choosing shots and strips.
+void name_events(const airxonix::GameState& a, const airxonix::GameState& b, uint64_t step) {
+    const auto say = [&](const char* what, int index) { std::printf("event %lu %s %d\n", step, what, index); };
+    if (a.screen != b.screen) std::printf("event %lu screen %s\n", step, std::string(airxonix::screen_name(b.screen)).c_str());
+    if (!airxonix::in_level(a.screen) || !airxonix::in_level(b.screen)) return;
+    for (uint32_t i = 0; i < std::min(a.ball_count, b.ball_count); ++i) if (a.balls[i].velocity_x * b.balls[i].velocity_x < 0 || a.balls[i].velocity_z * b.balls[i].velocity_z < 0) say("ball bounces", int(i));
+    for (uint32_t i = 0; i < std::min(a.mine_count, b.mine_count); ++i) {
+        if (a.mines[i].velocity_x * b.mines[i].velocity_x < 0 || a.mines[i].velocity_z * b.mines[i].velocity_z < 0) say("mine bounces", int(i));
+        if (a.mines[i].position.y > 0 && b.mines[i].position.y <= 0) say("mine lands", int(i));
+    }
+    if (b.filled_cells > a.filled_cells) say("capture", b.filled_cells - a.filled_cells);
+    const auto along_x = [](const airxonix::GameState& s) { return s.player.from.x != s.player.to.x; };
+    if (!(a.player.from == a.player.to) && !(b.player.from == b.player.to) && along_x(a) != along_x(b)) say("player turns", 0);
+}
 int usage() {
     std::fputs("usage: airxonix-scene-shots <game> <save> <last step> [key:STEP:VK[:HELD]] [poke:STEP:ADDRESS:i|f|bVALUE] [shot:STEP:FILE]\n"
-               "       [preset:NAME] [size:WxH] [set:KEY=VALUE] [alpha:A] [raw]\n"
-               "  FILE .png = the renderer with the current settings, .ref.png = the software rasteriser, .frame, .txt = list of draws\n", stderr);
+               "       [preset:NAME] [size:WxH] [set:KEY=VALUE] [alpha:A] [raw] [events] [backend:vulkan|opengl] [strip:STEP:PREFIX]\n"
+               "  FILE .png = the renderer with the current settings, .ref.png = the software rasteriser, .frame, .txt = list of draws\n"
+               "  strip: ten pictures PREFIX0.png ... over two steps, as a fast display shows them, and the places of moving things\n", stderr);
     return 2;
 }
 } // namespace
@@ -96,6 +112,9 @@ int main(int argc, char** argv) {
     std::multimap<uint64_t, std::string> shots;
     int width = 1280, height = 960;
     float alpha = 1;
+    bool events = false;
+    render::Backend backend = render::Backend::Auto;
+    std::map<uint64_t, std::string> strips;
     for (int i = 4; i < argc; ++i) {
         const std::string a = argv[i];
         const char* rest = argv[i] + a.find(':') + 1;
@@ -111,12 +130,16 @@ int main(int argc, char** argv) {
             host.pokes.insert({t, {at, e[1], std::strtod(e + 2, nullptr)}});
         } else if (a.starts_with("shot:")) { const auto t = std::strtoull(rest, &e, 10); shots.insert({t, e + 1}); }
         else if (a == "raw") host.raw = true;
+        else if (a == "events") events = true;
+        else if (a.starts_with("backend:")) backend = std::string_view(rest) == "opengl" ? render::Backend::OpenGL : render::Backend::Vulkan;
+        else if (a.starts_with("strip:")) { const auto t = std::strtoull(rest, &e, 10); strips[t] = e + 1; }
         else if (a.starts_with("alpha:")) alpha = std::strtof(rest, nullptr);
         else if (a.starts_with("size:")) { if (std::sscanf(rest, "%dx%d", &width, &height) != 2) return usage(); }
         else if (a.starts_with("preset:")) { airxonix::Preset p; if (!airxonix::parse_preset(rest, p)) return usage(); settings.apply(p); }
         else if (a.starts_with("set:")) { const std::string_view kv = rest; const auto eq = kv.find('='); if (eq == kv.npos || !settings.set(kv.substr(0, eq), kv.substr(eq + 1))) { std::fprintf(stderr, "unknown setting %s\n", rest); return 2; } }
         else return usage();
     }
+    airxonix::set_counter_style(airxonix::counter_style(settings));
     airxonix::StartOptions o;
     o.game_dir = argv[1]; o.save_dir = argv[2]; o.registry_file = o.save_dir / "registry.ini";
     o.sound = false; o.sleep_really = false; o.aspect = std::max(4.0 / 3.0, double(width) / height);
@@ -125,8 +148,8 @@ int main(int argc, char** argv) {
     std::string error;
     if (!guest::init_memory()) { std::fprintf(stderr, "The memory below 4 GiB that the game needs is not available.\n"); return 1; } // before the graphics driver takes it
     std::unique_ptr<render::Renderer> renderer;
-    if (std::ranges::any_of(shots, [](const auto& s) { return s.second.ends_with(".png") && !s.second.ends_with(".ref.png"); })) {
-        renderer = render::open_offscreen(settings.graphics, error);
+    if (!strips.empty() || std::ranges::any_of(shots, [](const auto& s) { return s.second.ends_with(".png") && !s.second.ends_with(".ref.png"); })) {
+        renderer = render::open_offscreen(settings.graphics, error, backend);
         if (!renderer) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
     }
     if (!airxonix::start_game(o, host, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
@@ -163,6 +186,17 @@ int main(int argc, char** argv) {
             else { gfx::Image image; ok = renderer->capture(scene, nullptr, width, height, image, error) && save_png(image, file); }
             if (!ok) { std::fprintf(stderr, "could not write %s: %s\n", file.c_str(), error.c_str()); ++failures; }
         }
+        for (const auto& [first, prefix] : strips) if (step == first || step == first + 1) for (int i = 1; i <= 5; ++i) {
+            const int number = int(step - first) * 5 + i - 1;
+            airxonix::build_scene(previous, current, float(i) / 5, (double(step) + i * 0.2) * 0.008, settings, scene);
+            gfx::Image image;
+            if (!renderer->capture(scene, nullptr, width, height, image, error) || !save_png(image, prefix + std::to_string(number) + ".png")) ++failures;
+            std::printf("strip %d", number);
+            for (const auto& s : scene.spheres) std::printf(" ball %.6f %.6f", s.centre.x, s.centre.z);
+            for (const auto& p : scene.placed) std::printf(" %x %.6f %.6f", current->world_draws[p.draw].caller, p.origin.x, p.origin.z);
+            std::printf("\n");
+        }
+        if (events) if (const auto *a = airxonix::state_of(previous.get()), *b = airxonix::state_of(current.get()); a && b) name_events(*a, *b, step);
         previous = current;
         { std::lock_guard l(host.mutex); host.waiting.reset(); }
         host.changed.notify_all();

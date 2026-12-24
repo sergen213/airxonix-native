@@ -25,12 +25,13 @@ int usage() {
                "  --seconds S          presentation time\n"
                "  --tags FILE          surfaces: lines of '<surface> [caller=HEX] [texture=N] [uv=x0,y0,x1,y1] [camera=N] [polish=P] [glow=G] [interface]', first match counts\n"
                "  --spheres            gives every draw tagged 'ball' to the renderer as a sphere as well\n"
-               "  --mirror h,x0,z0,x1,z1   adds a horizontal mirror plane\n"
+               "  --mirror h,x0,z0,x1,z1[,reach]   adds a horizontal mirror plane\n"
                "  --object-size S      usual diameter of a moving object\n"
                "  --list               prints the frame's world draws\n"
                "  --light x,y,z,r,g,b,radius   adds a point light\n"
                "  --reference          the software rasteriser instead of the renderer\n"
-               "  --loop N             draws N frames and prints GPU and CPU times as JSON\n", stderr);
+               "  --times              prints the GPU times of the picture as JSON\n"
+               "  --loop N             the same over N more frames, as medians, with the CPU time of a frame\n", stderr);
     return 2;
 }
 bool number(std::string_view s, float& v) { return std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc(); }
@@ -52,7 +53,9 @@ bool set_option(render::Options& o, std::string_view key, std::string_view v) {
         {"aa", [&] { using A = render::AntiAliasing; return named<A>(v, {{"off", A::Off}, {"msaa2", A::Msaa2}, {"msaa4", A::Msaa4}, {"msaa8", A::Msaa8}, {"fxaa", A::Fxaa}, {"smaa", A::Smaa}, {"taa", A::Taa}}, o.aa); }},
         {"upscaler", [&] { return named<render::Upscaler>(v, {{"bilinear", render::Upscaler::Bilinear}, {"fsr1", render::Upscaler::Fsr1}}, o.upscaler); }},
         {"rt_shadows", [&] { return flag(o.rt_shadows); }}, {"rt_reflections", [&] { return flag(o.rt_reflections); }}, {"rt_ambient_occlusion", [&] { return flag(o.rt_ambient_occlusion); }}, {"rt_indirect", [&] { return flag(o.rt_indirect); }},
-        {"rt_quality", [&] { return level(o.rt_quality); }}, {"denoise", [&] { return flag(o.denoise); }}};
+        {"rt_quality", [&] { return level(o.rt_quality); }}, {"denoise", [&] { return flag(o.denoise); }},
+        {"debug_view", [&] { using D = render::DebugView; return named<D>(v, {{"none", D::None}, {"albedo", D::Albedo}, {"normals", D::Normals}, {"wireframe", D::Wireframe}, {"ambient_occlusion", D::AmbientOcclusion}, {"sun_shadow", D::SunShadow},
+                                                                               {"indirect", D::Indirect}, {"reflections", D::Reflections}, {"light_influence", D::LightInfluence}, {"depth", D::Depth}}, o.debug_view); }}};
     const auto it = keys.find(key);
     return it != keys.end() && it->second();
 }
@@ -68,7 +71,7 @@ bool read_tags(const char* file, const gfx::Frame& f, std::vector<render::Surfac
         if (!(words >> w)) continue;
         Rule r;
         if (!named<Surface>(w, {{"generic", Surface::Generic}, {"ground", Surface::Ground}, {"block", Surface::Block}, {"frame", Surface::Frame}, {"ball", Surface::Ball}, {"vehicle", Surface::Vehicle}, {"mine", Surface::Mine},
-                                {"bonus", Surface::Bonus}, {"glow", Surface::Glow}, {"backdrop", Surface::Backdrop}, {"label", Surface::Label}, {"interface_metal", Surface::InterfaceMetal}, {"interface_stone", Surface::InterfaceStone}, {"shadow", Surface::Shadow}}, r.surface)) return false;
+                                {"bonus", Surface::Bonus}, {"glow", Surface::Glow}, {"backdrop", Surface::Backdrop}, {"water", Surface::Water}, {"label", Surface::Label}, {"interface_metal", Surface::InterfaceMetal}, {"interface_stone", Surface::InterfaceStone}, {"shadow", Surface::Shadow}}, r.surface)) return false;
         while (words >> w) {
             if (w == "interface") r.interface = true;
             else if (w.starts_with("caller=")) r.caller = std::stol(w.substr(7), nullptr, 16);
@@ -108,7 +111,7 @@ void list(const gfx::Frame& f) {
         const gfx::WorldDraw& d = f.world_draws[i];
         const Box b = box_of(f, d);
         std::printf("%3zu camera %u caller %x kind %d texture %3d %s z %d/%d/%d %s vertices %4u triangles %4u rgb %.2f %.2f %.2f  x %.4f..%.4f y %.4f..%.4f z %.4f..%.4f\n", i, d.camera, d.caller, int(d.kind), d.state.texture,
-                    d.state.blend ? "blend" : "solid", d.state.z_enable, d.state.z_write, d.state.z_func, d.lit ? "lit  " : "unlit", d.vertex_count, d.index_count / 3, double(d.rgb.x), double(d.rgb.y), double(d.rgb.z),
+                    d.state.blend ? ("blend " + std::to_string(d.state.src_blend) + ">" + std::to_string(d.state.dst_blend)).c_str() : "solid", d.state.z_enable, d.state.z_write, d.state.z_func, d.lit ? "lit  " : "unlit", d.vertex_count, d.index_count / 3, double(d.rgb.x), double(d.rgb.y), double(d.rgb.z),
                     double(b.low.x), double(b.high.x), double(b.low.y), double(b.high.y), double(b.low.z), double(b.high.z));
     }
 }
@@ -138,7 +141,7 @@ int main(int argc, char** argv) {
     std::vector<const char*> files;
     int width = 0, height = 0, loop = 0;
     render::Backend backend = render::Backend::Auto;
-    bool reference = false, spheres = false, listed = false;
+    bool reference = false, spheres = false, listed = false, timed = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         const auto value = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
@@ -149,7 +152,7 @@ int main(int argc, char** argv) {
             const size_t eq = kv.find('=');
             if (eq == kv.npos || !set_option(options, kv.substr(0, eq), kv.substr(eq + 1))) { std::fprintf(stderr, "unknown option: %s\n", argv[i]); return 2; }
         } else if (a == "--alpha") { if (!number(value(), scene.alpha)) return usage(); }
-        else if (a == "--seconds") scene.seconds = std::atof(value());
+        else if (a == "--seconds") scene.seconds = scene.water_seconds = std::atof(value());
         else if (a == "--backend") {
             const std::string_view b = value();
             if (b != "vulkan" && b != "opengl") return usage();
@@ -161,11 +164,12 @@ int main(int argc, char** argv) {
             scene.lights.push_back(l);
         } else if (a == "--mirror") {
             render::Scene::Mirror m;
-            if (std::sscanf(value(), "%f,%f,%f,%f,%f", &m.height, &m.low_x, &m.low_z, &m.high_x, &m.high_z) != 5) return usage();
+            if (std::sscanf(value(), "%f,%f,%f,%f,%f,%f", &m.height, &m.low_x, &m.low_z, &m.high_x, &m.high_z, &m.reach) < 5) return usage();
             scene.mirrors.push_back(m);
         } else if (a == "--object-size") { if (!number(value(), scene.object_size)) return usage(); }
         else if (a == "--spheres") spheres = true;
         else if (a == "--list") listed = true;
+        else if (a == "--times") timed = true;
         else if (a == "--reference") reference = true;
         else if (a == "--loop") loop = std::atoi(value());
         else if (a.starts_with("-")) return usage();
@@ -189,7 +193,7 @@ int main(int argc, char** argv) {
         const auto renderer = render::open_offscreen(options, error, backend);
         if (!renderer) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
         if (!renderer->capture(scene, nullptr, width, height, image, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-        if (loop > 0) {
+        if (loop > 0 || timed) {
             std::map<std::string, std::vector<float>> times;
             std::vector<float> gpu, cpu;
             for (int i = 0; i < loop; ++i) {
@@ -205,6 +209,7 @@ int main(int argc, char** argv) {
             }
             const auto median = [](std::vector<float> v) { if (v.empty()) return 0.f; std::ranges::nth_element(v, v.begin() + long(v.size() / 2)); return v[v.size() / 2]; };
             const render::Stats& s = renderer->stats();
+            if (gpu.empty()) { gpu.push_back(s.gpu_ms); for (const auto& p : s.passes) times[p.name].push_back(p.ms); }
             std::printf("{\"device\": \"%s\", \"driver\": \"%s\", \"width\": %d, \"height\": %d, \"draw_calls\": %u, \"triangles\": %u, \"video_memory\": %llu, \"gpu_ms\": %.3f, \"cpu_ms\": %.3f, \"passes\": {", s.device.c_str(), s.driver.c_str(), width, height,
                         s.draw_calls, s.triangles, static_cast<unsigned long long>(s.video_memory), double(median(gpu)), double(median(cpu)));
             const char* comma = "";
