@@ -24,28 +24,28 @@ address,original,native,status
 0x403cb0,AddRectYP,engine/mesh.cpp,proven
 0x403e50,AddCRectYP,engine/mesh.cpp,proven
 0x4042d0,AddVolCRect,engine/mesh.cpp,proven
-0x405020,BlkDirection,engine/glint.cpp,original
-0x405060,SetBlkSource,engine/glint.cpp,original
-0x405270,SetBlkCamPos,engine/glint.cpp,original
-0x405290,ProcessBlk,engine/glint.cpp,original
-0x405340,CreateTextures,engine/textures.cpp,original
+0x405020,BlkDirection,engine/glint.cpp,proven
+0x405060,SetBlkSource,engine/glint.cpp,proven
+0x405270,SetBlkCamPos,engine/glint.cpp,proven
+0x405290,ProcessBlk,engine/glint.cpp,proven
+0x405340,CreateTextures,engine/textures.cpp,proven
 0x405430,CreateUploadSurfaces,,not needed: DirectX
 0x405500,ReleaseTextures,,not needed: DirectX
 0x405530,ReleaseUploadSurfaces,,not needed: DirectX
-0x405560,UploadTextures,engine/textures.cpp,original
-0x4055b0,LoadTextureImages,engine/textures.cpp,original
-0x4056b0,SetTexture,engine/canvas.cpp,original
-0x4056e0,SetZFunc,engine/canvas.cpp,original
-0x405720,SetBlend,engine/canvas.cpp,original
-0x405770,SetDefaultRenderStates,engine/canvas.cpp,original
+0x405560,UploadTextures,engine/textures.cpp,proven
+0x4055b0,LoadTextureImages,engine/textures.cpp,proven
+0x4056b0,SetTexture,engine/canvas.cpp,proven
+0x4056e0,SetZFunc,engine/canvas.cpp,proven
+0x405720,SetBlend,engine/canvas.cpp,proven
+0x405770,SetDefaultRenderStates,engine/canvas.cpp,proven
 0x405890,RestoreDevice,,not needed: DirectX
-0x4058f0,InitScreenBorder,engine/canvas.cpp,original
-0x405b00,DrawScreenBorder,engine/canvas.cpp,original
-0x405b70,Clear,engine/canvas.cpp,original
-0x405bb0,GetMiddleDTM,engine/clock.cpp,original
-0x405bf0,FrameClock,engine/clock.cpp,original
-0x405c50,RenderBegin,engine/canvas.cpp,original
-0x405ce0,RenderEnd,engine/canvas.cpp,original
+0x4058f0,InitScreenBorder,engine/canvas.cpp,proven
+0x405b00,DrawScreenBorder,engine/canvas.cpp,proven
+0x405b70,Clear,engine/canvas.cpp,proven
+0x405bb0,GetMiddleDTM,engine/clock.cpp,proven
+0x405bf0,FrameClock,engine/clock.cpp,proven
+0x405c50,RenderBegin,engine/canvas.cpp,proven
+0x405ce0,RenderEnd,engine/canvas.cpp,proven
 0x405d80,CopyString,,not needed: Windows
 0x405da0,EnumerateDevices,,not needed: Windows
 0x4062c0,DefaultSettings,,not needed: Windows
@@ -69,32 +69,32 @@ address,original,native,status
 0x4089a0,AxJoyWork,,replaced: SDL gamepads
 0x408e10,BRLess,engine/vector.cpp,proven
 0x408e50,SetFpuSinglePrecision,,not needed: Windows
-0x408e80,SeedRandom,engine/random.h,original
+0x408e80,SeedRandom,engine/random.h,proven
 0x408ea0,InitStaticMemory,,not needed: Windows
 0x408ec0,GetStaticMemory,,not needed: Windows
-0x408ee0,NumToStr,game/flow_menus.cpp,original
+0x408ee0,NumToStr,game/flow_menus.cpp,proven
 0x408f60,LogOpen,,not needed: Windows
 0x408f90,LogText,,not needed: Windows
 0x408fe0,LogNewLine,,not needed: Windows
 0x409010,LogSpace,,not needed: Windows
 0x409040,LogNumber,,not needed: Windows
 0x409090,MemoryAllocate,,not needed: Windows
-0x4090b0,ResetKey,engine/keys.cpp,original
-0x4090e0,GetKey,engine/keys.cpp,original
-0x409110,PushKey,engine/keys.cpp,original
-0x409150,GetChar,engine/keys.cpp,original
-0x409180,PushChar,engine/keys.cpp,original
+0x4090b0,ResetKey,engine/keys.cpp,proven
+0x4090e0,GetKey,engine/keys.cpp,proven
+0x409110,PushKey,engine/keys.cpp,proven
+0x409150,GetChar,engine/keys.cpp,proven
+0x409180,PushChar,engine/keys.cpp,proven
 0x4091c0,ResetMouse,,not needed: Windows
 0x4091f0,CreateMainWindow,,not needed: Windows
-0x4092f0,LoadFile,game/options.cpp,original
-0x409360,SaveFile,game/options.cpp,original
+0x4092f0,LoadFile,game/options.cpp,proven
+0x409360,SaveFile,game/options.cpp,proven
 0x4093d0,MappedFileNew,,not needed: Windows
 0x409430,MappedFileDelete,,not needed: Windows
 0x409450,MappedFileConstruct,,not needed: Windows
 0x409470,MappedFileDestruct,,not needed: Windows
 0x409480,MappedFileOpen,,not needed: Windows
 0x409580,MappedFileClose,,not needed: Windows
-0x4095d0,WindowProc,engine/keys.cpp,original
+0x4095d0,WindowProc,engine/keys.cpp,proven
 0x409770,PumpMessages,,not needed: Windows
 0x4098a0,OpenSoundBank,data/extract.cpp,proven
 0x409980,FindSound,data/extract.cpp,proven
@@ -132,127 +132,127 @@ address,original,native,status
 0x40b000,DetectMemory,,not needed: Windows
 0x40b060,LogRegistryInformation,,not needed: Windows
 0x40b460,LogSystemInformation,,not needed: Windows
-0x40b670,InitTextIndices,engine/text.cpp,original
-0x40b6f0,InitTextCoordinates,engine/text.cpp,original
-0x40b760,InitTextGrid,engine/text.cpp,original
-0x40b8e0,DrawTextLayer,engine/text.cpp,original
-0x40b9d0,TextCls,engine/text.cpp,original
-0x40b9f0,InitTextSystem,engine/text.cpp,original
-0x40ba80,InitWideTextSystem,,not needed: DirectX
-0x40bb10,TextShow,engine/text.cpp,original
-0x40bb30,TextPrint,engine/text.cpp,original
-0x40bb80,TextSetStrColor,engine/text.cpp,original
-0x40bbc0,TextSetColor,engine/text.cpp,original
+0x40b670,InitTextIndices,engine/text.cpp,proven
+0x40b6f0,InitTextCoordinates,engine/text.cpp,proven
+0x40b760,InitTextGrid,engine/text.cpp,proven
+0x40b8e0,DrawTextLayer,engine/text.cpp,proven
+0x40b9d0,TextCls,engine/text.cpp,proven
+0x40b9f0,InitTextSystem,engine/text.cpp,proven
+0x40ba80,InitWideTextSystem,engine/text.cpp,proven
+0x40bb10,TextShow,engine/text.cpp,proven
+0x40bb30,TextPrint,engine/text.cpp,proven
+0x40bb80,TextSetStrColor,engine/text.cpp,proven
+0x40bbc0,TextSetColor,engine/text.cpp,proven
 0x40bbf0,InitRenderBuffers,engine/canvas.cpp,proven
-0x40bc90,SetProjection,engine/canvas.cpp,original
-0x40bd10,SetRGB,engine/canvas.cpp,original
-0x40bd40,SaveRGB,engine/canvas.cpp,original
-0x40bd70,RestoreRGB,engine/canvas.cpp,original
-0x40bda0,SetCamera,engine/canvas.cpp,original
-0x40bea0,RenderObject,engine/canvas.cpp,original
-0x40cd30,RenderSquares,engine/canvas.cpp,original
-0x40db90,InitQuadIndices,engine/canvas.cpp,original
-0x40dc20,SetParticularType,engine/canvas.cpp,original
-0x40dc70,ProcessParticular,engine/canvas.cpp,original
+0x40bc90,SetProjection,engine/canvas.cpp,proven
+0x40bd10,SetRGB,engine/canvas.cpp,proven
+0x40bd40,SaveRGB,engine/canvas.cpp,proven
+0x40bd70,RestoreRGB,engine/canvas.cpp,proven
+0x40bda0,SetCamera,engine/canvas.cpp,proven
+0x40bea0,RenderObject,engine/canvas.cpp,proven
+0x40cd30,RenderSquares,engine/canvas.cpp,proven
+0x40db90,InitQuadIndices,engine/canvas.cpp,proven
+0x40dc20,SetParticularType,engine/canvas.cpp,proven
+0x40dc70,ProcessParticular,engine/canvas.cpp,proven
 0x40ded0,CreateLight,engine/canvas.cpp,proven
-0x40df20,ProcessFon,engine/canvas.cpp,original
+0x40df20,ProcessFon,engine/canvas.cpp,proven
 0x40e0c0,InitCameraGlobals,,not needed: DirectX
-0x40e110,InitInfPanel,engine/panel.cpp,original
-0x40e280,InitInfCounters,engine/panel.cpp,original
-0x40e290,AddInfPicture,engine/panel.cpp,original
-0x40e3e0,AddInfCounter,engine/panel.cpp,original
-0x40e4b0,ShowInfPanel,engine/panel.cpp,original
-0x40e590,BuildNumberObject,engine/panel.cpp,original
-0x40e6f0,measure_menu_frame,game/menu_scenery.cpp,original
-0x40e730,write_high_score_file,game/options.cpp,original
-0x40e750,read_high_score_file,game/options.cpp,original
-0x40e7e0,copy_table_to_screen,game/options.cpp,original
-0x40e810,copy_table_from_screen,game/options.cpp,original
-0x40e840,center_mode_name,game/flow_menus.cpp,original
-0x40e8a0,show_high_scores,game/flow_menus.cpp,original
-0x40f530,show_game_rules,game/flow_menus.cpp,original
-0x40f820,show_game_objects,game/flow_menus.cpp,original
-0x40fea0,show_information,game/flow_menus.cpp,original
-0x40ff10,choose_controls,game/flow_menus.cpp,original
-0x4104a0,choose_game,game/flow_menus.cpp,original
-0x4109b0,choose_slot_and_save,game/flow_menus.cpp,original
-0x410df0,choose_saved_game,game/flow_menus.cpp,original
-0x411200,draw_menu_backdrop,game/menu_scenery.cpp,original
-0x411370,draw_menu_title,game/menu_scenery.cpp,original
-0x411e50,run_main_menu,game/flow_menus.cpp,original
-0x4124a0,run_options_menu,game/flow_menus.cpp,original
-0x412f60,init_menu_backdrop,game/menu_scenery.cpp,original
+0x40e110,InitInfPanel,engine/panel.cpp,proven
+0x40e280,InitInfCounters,engine/panel.cpp,proven
+0x40e290,AddInfPicture,engine/panel.cpp,proven
+0x40e3e0,AddInfCounter,engine/panel.cpp,proven
+0x40e4b0,ShowInfPanel,engine/panel.cpp,proven
+0x40e590,BuildNumberObject,engine/panel.cpp,proven
+0x40e6f0,measure_menu_frame,game/menu_scenery.cpp,proven
+0x40e730,write_high_score_file,game/options.cpp,proven
+0x40e750,read_high_score_file,game/options.cpp,proven
+0x40e7e0,copy_table_to_screen,game/options.cpp,proven
+0x40e810,copy_table_from_screen,game/options.cpp,proven
+0x40e840,center_mode_name,game/flow_menus.cpp,proven
+0x40e8a0,show_high_scores,game/flow_menus.cpp,proven
+0x40f530,show_game_rules,game/flow_menus.cpp,proven
+0x40f820,show_game_objects,game/flow_menus.cpp,proven
+0x40fea0,show_information,game/flow_menus.cpp,proven
+0x40ff10,choose_controls,game/flow_menus.cpp,proven
+0x4104a0,choose_game,game/flow_menus.cpp,proven
+0x4109b0,choose_slot_and_save,game/flow_menus.cpp,proven
+0x410df0,choose_saved_game,game/flow_menus.cpp,proven
+0x411200,draw_menu_backdrop,game/menu_scenery.cpp,proven
+0x411370,draw_menu_title,game/menu_scenery.cpp,proven
+0x411e50,run_main_menu,game/flow_menus.cpp,proven
+0x4124a0,run_options_menu,game/flow_menus.cpp,proven
+0x412f60,init_menu_backdrop,game/menu_scenery.cpp,proven
 0x413140,init_menu_registration_copies,,left out: registration
 0x413170,check_registration,,left out: registration
-0x4134c0,place_digger,game/roamers.cpp,original
-0x4135d0,update_digger,game/roamers.cpp,original
-0x413ae0,reset_chaser,game/roamers.cpp,original
-0x413b30,update_chaser,game/roamers.cpp,original
-0x413d40,hide_bonus_labels,game/bonuses.cpp,original
-0x413d60,apply_bonus,game/bonuses.cpp,original
-0x413f20,update_bonus_labels,game/bonuses.cpp,original
-0x414160,refresh_ball_rolling,game/balls.cpp,original
-0x414230,place_balls,game/balls.cpp,original
-0x4145a0,touches_wall_or_trail,game/balls.cpp,original
-0x414630,erode_neighbour_cells,game/balls.cpp,original
-0x4147a0,update_balls,game/balls.cpp,original
-0x414e60,place_mines,game/mines.cpp,original
-0x414f20,send_mines_to_start,game/mines.cpp,original
-0x414f70,is_blocked_for_mine,game/mines.cpp,original
-0x414fe0,update_mines,game/mines.cpp,original
-0x415650,burst_whole_trail,game/effects.cpp,original
-0x415800,burst_burning_trail,game/effects.cpp,original
-0x4159c0,burst_explosion,game/effects.cpp,original
-0x415aa0,update_burst_particles,game/effects.cpp,original
-0x415be0,burst_broken_cell,game/effects.cpp,original
-0x415d30,update_wall_particles,game/effects.cpp,original
-0x415df0,respawn_bonus,game/bonuses.cpp,original
-0x415fb0,update_bonuses,game/bonuses.cpp,original
-0x416480,burst_bonus,game/effects.cpp,original
-0x416550,update_bonus_particles,game/effects.cpp,original
-0x416630,burst_player_wreck,game/effects.cpp,original
-0x4166c0,update_player_wreck_particles,game/effects.cpp,original
-0x4167f0,release_connected_region,game/capture.cpp,original
-0x416860,capture_enclosed_regions,game/capture.cpp,original
-0x4169a0,update_rising_cells_and_effects,game/capture.cpp,original
-0x416bf0,draw_shadows_on_filled_area,game/field_view.cpp,original
-0x416e40,draw_shadows_on_open_floor,game/field_view.cpp,original
-0x4170c0,start_game,game/round.cpp,original
-0x417190,start_round,game/round.cpp,original
-0x4175d0,set_resumed_progress,game/flow_level.cpp,written
-0x4175f0,request_level_restart,game/flow_level.cpp,original
-0x417640,save_game_in_play,game/flow_level.cpp,written
-0x417700,load_game_in_play,game/flow_level.cpp,written
-0x417800,read_play_input,game/player.cpp,original
-0x417a10,compute_step_length,game/round.cpp,original
-0x417a40,update_percent_and_score,game/round.cpp,original
-0x417b40,play_level,game/flow_level.cpp,written
-0x418e30,run_level_clear,game/flow_level.cpp,written
-0x4195d0,run_mode_complete,game/flow_level.cpp,written
-0x419fc0,start_shock_wave,game/effects.cpp,original
-0x41a0f0,update_shock_wave,game/effects.cpp,original
-0x41a240,run_life_lost,game/flow_level.cpp,written
-0x41afe0,run_level_start,game/flow_level.cpp,written
-0x41b5b0,show_level_title,game/flow_level.cpp,written
-0x41bc00,show_level_title_without_blending,game/flow_level.cpp,written
-0x41be40,run_pause,game/flow_level.cpp,written
-0x41c510,run_game_menu,game/flow_level.cpp,written
+0x4134c0,place_digger,game/roamers.cpp,proven
+0x4135d0,update_digger,game/roamers.cpp,proven
+0x413ae0,reset_chaser,game/roamers.cpp,proven
+0x413b30,update_chaser,game/roamers.cpp,proven
+0x413d40,hide_bonus_labels,game/bonuses.cpp,proven
+0x413d60,apply_bonus,game/bonuses.cpp,proven
+0x413f20,update_bonus_labels,game/bonuses.cpp,proven
+0x414160,refresh_ball_rolling,game/balls.cpp,proven
+0x414230,place_balls,game/balls.cpp,proven
+0x4145a0,touches_wall_or_trail,game/balls.cpp,proven
+0x414630,erode_neighbour_cells,game/balls.cpp,proven
+0x4147a0,update_balls,game/balls.cpp,proven
+0x414e60,place_mines,game/mines.cpp,proven
+0x414f20,send_mines_to_start,game/mines.cpp,proven
+0x414f70,is_blocked_for_mine,game/mines.cpp,proven
+0x414fe0,update_mines,game/mines.cpp,proven
+0x415650,burst_whole_trail,game/effects.cpp,proven
+0x415800,burst_burning_trail,game/effects.cpp,proven
+0x4159c0,burst_explosion,game/effects.cpp,proven
+0x415aa0,update_burst_particles,game/effects.cpp,proven
+0x415be0,burst_broken_cell,game/effects.cpp,proven
+0x415d30,update_wall_particles,game/effects.cpp,proven
+0x415df0,respawn_bonus,game/bonuses.cpp,proven
+0x415fb0,update_bonuses,game/bonuses.cpp,proven
+0x416480,burst_bonus,game/effects.cpp,proven
+0x416550,update_bonus_particles,game/effects.cpp,proven
+0x416630,burst_player_wreck,game/effects.cpp,proven
+0x4166c0,update_player_wreck_particles,game/effects.cpp,proven
+0x4167f0,release_connected_region,game/capture.cpp,proven
+0x416860,capture_enclosed_regions,game/capture.cpp,proven
+0x4169a0,update_rising_cells_and_effects,game/capture.cpp,proven
+0x416bf0,draw_shadows_on_filled_area,game/field_view.cpp,proven
+0x416e40,draw_shadows_on_open_floor,game/field_view.cpp,proven
+0x4170c0,start_game,game/round.cpp,proven
+0x417190,start_round,game/round.cpp,proven
+0x4175d0,set_resumed_progress,game/flow_level.cpp,proven
+0x4175f0,request_level_restart,game/player.cpp,proven
+0x417640,save_game_in_play,game/flow_level.cpp,proven
+0x417700,load_game_in_play,game/flow_level.cpp,proven
+0x417800,read_play_input,game/player.cpp,proven
+0x417a10,compute_step_length,game/round.cpp,proven
+0x417a40,update_percent_and_score,game/round.cpp,proven
+0x417b40,play_level,game/flow_level.cpp,proven
+0x418e30,run_level_clear,game/flow_level.cpp,proven
+0x4195d0,run_mode_complete,game/flow_level.cpp,proven
+0x419fc0,start_shock_wave,game/effects.cpp,proven
+0x41a0f0,update_shock_wave,game/effects.cpp,proven
+0x41a240,run_life_lost,game/flow_level.cpp,proven
+0x41afe0,run_level_start,game/flow_level.cpp,proven
+0x41b5b0,show_level_title,game/flow_level.cpp,proven
+0x41bc00,show_level_title_without_blending,game/flow_level.cpp,proven
+0x41be40,run_pause,game/flow_level.cpp,proven
+0x41c510,run_game_menu,game/flow_level.cpp,proven
 0x41ce70,init_play_globals,,left out: registration
-0x41cee0,draw_shadow,game/field_view.cpp,original
-0x41cfb0,init_field_tables,game/field_view.cpp,original
-0x41d0b0,draw_rising_cell_tops,game/field_view.cpp,original
-0x41d2b0,draw_filled_cell_tops,game/field_view.cpp,original
-0x41d490,draw_open_floor,game/field_view.cpp,original
-0x41d680,draw_far_walls,game/field_view.cpp,original
-0x41d880,draw_left_walls,game/field_view.cpp,original
-0x41da10,draw_right_walls,game/field_view.cpp,original
-0x41dba0,draw_left_wall_shadows,game/field_view.cpp,original
-0x41dd50,draw_near_wall_shadows,game/field_view.cpp,original
+0x41cee0,draw_shadow,game/field_view.cpp,proven
+0x41cfb0,init_field_tables,game/field_view.cpp,proven
+0x41d0b0,draw_rising_cell_tops,game/field_view.cpp,proven
+0x41d2b0,draw_filled_cell_tops,game/field_view.cpp,proven
+0x41d490,draw_open_floor,game/field_view.cpp,proven
+0x41d680,draw_far_walls,game/field_view.cpp,proven
+0x41d880,draw_left_walls,game/field_view.cpp,proven
+0x41da10,draw_right_walls,game/field_view.cpp,proven
+0x41dba0,draw_left_wall_shadows,game/field_view.cpp,proven
+0x41dd50,draw_near_wall_shadows,game/field_view.cpp,proven
 0x41df70,scroll_background,game/models.cpp,proven
 0x41dfe0,build_border_and_background,game/models.cpp,proven
-0x41e400,draw_field,game/field_view.cpp,original
+0x41e400,draw_field,game/field_view.cpp,proven
 0x41e780,build_player_meshes,game/models.cpp,proven
-0x41eaf0,draw_player,game/field_view.cpp,original
+0x41eaf0,draw_player,game/field_view.cpp,proven
 0x41ebf0,spin_player_rotor,game/models.cpp,proven
 0x41ec50,build_mine_mesh,game/models.cpp,proven
 0x41ef80,build_chaser_meshes,game/models.cpp,proven
@@ -265,22 +265,22 @@ address,original,native,status
 0x4203d0,build_logo_meshes,game/models.cpp,proven
 0x4207c0,build_menu_button_meshes,game/models.cpp,proven
 0x420b70,build_ball_shadow_mesh,game/models.cpp,proven
-0x420c30,draw_ball_shadow,game/field_view.cpp,original
+0x420c30,draw_ball_shadow,game/field_view.cpp,proven
 0x420ca0,init_mesh_globals,,left out: registration
-0x420cf0,reset_music_play_counts,game/resources.cpp,original
-0x420d30,pick_next_music_track,game/resources.cpp,original
-0x420d90,pick_menu_backdrop,game/resources.cpp,original
-0x420e10,pick_level_textures,game/resources.cpp,original
-0x420e90,reset_game_options,game/options.cpp,original
-0x420f10,write_game_options,game/options.cpp,original
-0x420f30,read_game_options,game/options.cpp,original
+0x420cf0,reset_music_play_counts,game/resources.cpp,proven
+0x420d30,pick_next_music_track,game/resources.cpp,proven
+0x420d90,pick_menu_backdrop,game/resources.cpp,proven
+0x420e10,pick_level_textures,game/resources.cpp,proven
+0x420e90,reset_game_options,game/options.cpp,proven
+0x420f10,write_game_options,game/options.cpp,proven
+0x420f30,read_game_options,game/options.cpp,proven
 0x420f60,load_level_table,data/extract.cpp,proven
 0x420fb0,register_sounds,data/extract.cpp,proven
-0x4211c0,load_level_textures,game/resources.cpp,original
-0x4215f0,load_main_menu_textures,game/resources.cpp,original
-0x421810,load_options_textures,game/resources.cpp,original
-0x421ac0,load_text_page_textures,game/resources.cpp,original
-0x421bc0,build_counter_panel,game/field_view.cpp,original
-0x422100,draw_counter_panel,game/field_view.cpp,original
-0x422360,run_game_program,game/flow_level.cpp,written
-0x422710,run_session,game/flow_level.cpp,written
+0x4211c0,load_level_textures,game/resources.cpp,proven
+0x4215f0,load_main_menu_textures,game/resources.cpp,proven
+0x421810,load_options_textures,game/resources.cpp,proven
+0x421ac0,load_text_page_textures,game/resources.cpp,proven
+0x421bc0,build_counter_panel,game/field_view.cpp,proven
+0x422100,draw_counter_panel,game/field_view.cpp,proven
+0x422360,run_game_program,game/flow_level.cpp,proven
+0x422710,run_session,game/flow_level.cpp,proven

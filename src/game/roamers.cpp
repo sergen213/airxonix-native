@@ -94,7 +94,7 @@ void draw_digger(Game& game, uint32_t step_ms) {
     draw_at(game, DrawSite::DiggerBody, body, {digger.x, 0.005f, digger.z});
 
     if (turn_on(digger.bob_phase, float(step_ms) * 0.018f)) take_off_full_turn(digger.bob_phase);
-    digger.spin = (digger.spin + step_ms * 2) & 0x7fb; // not 0x7ff: the spikes skip a little now and then
+    digger.spin = (digger.spin + step_ms * 2) & 0x7fb; // a slip for 0x7ff: one of the binary digits is always 0
     engine::Matrix turned;
     turned.rotate_y(int(digger.spin));
     turned.scale = float(engine::cosine(digger.bob_phase) * 0.4f) + 1.0f;

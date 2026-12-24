@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
     shadows.set_music(std::make_shared<data::MusicFiles>(play.game_dir));
     shadows.set_data(data::extract(play.game_dir, error));
     if (!error.empty()) std::printf("the user's data was not extracted, functions that need it will differ: %s\n", error.c_str());
-    shadows.set_engine_shape({.height = play.height, .aspect = play.aspect, .blending = play.high_quality});
+    shadows.set_engine_shape({.height = play.height, .aspect = play.aspect, .blending = play.high_quality, .screen_border = play.screen_border});
 
     uint64_t hash = 0;
     OriginalPlayer player(play);

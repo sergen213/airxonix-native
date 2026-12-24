@@ -94,7 +94,8 @@ struct LevelClear {
 // After the last level of a group: the camera circles over the field, bonuses rain, until a key is pressed.
 struct ModeComplete {
     bool begun = false, accepts_keys = false;
-    float full_volume = 0, brightness = 255, fade_rate = 0;
+    float full_volume = 0, brightness = 255;
+    float fade_rate = 0;                                // per ms; the original forgets to set it, and finds next to nothing there
     float sign_height = -0.12f, sign_speed = 2e-05f;
     float height = 0;                                   // of the camera's flight; the player stops at 0.04
     float orbit_radius = 0, orbit_angle = 0, tilt = 0;

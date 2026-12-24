@@ -1,6 +1,7 @@
 // The drawing engine, call by call, each from the state the original has at that moment. canvas_stream.cpp goes further: it
 // compares whole pictures after the same sequence of calls, texture pages included.
 #include <algorithm>
+#include "reference/canvas_stream.h"
 #include "reference/engine_access.h"
 #include "reference/model_map.h"
 #include "reference/shadows.h"
@@ -61,11 +62,14 @@ void shadow_canvas(Shadows& s) {
     }, kLooseMesh);
     s.add("RenderSquares", 0x40cd30, [](Call& c) { c.game.canvas.draw_squares(c.caller, 0, array_at<engine::LitVertex>(c, 0, c.word(4)), c.vector(1)); }, kLooseMesh);
     s.add("ProcessBlk", 0x405290, [](Call& c) { c.game.canvas.draw_glint(c.caller, c.vector(0), c.number(3)); }, kLooseMesh);
-    s.add("ProcessParticular", 0x40dc70, [](Call& c) { c.game.canvas.draw_particles(c.caller, 0, array_at<engine::Particle>(c, 0, c.word(1))); }, kLooseMesh);
+    s.add("ProcessParticular", 0x40dc70, [](Call& c) { c.game.canvas.draw_particles(c.caller, 0, array_at<engine::Particle>(c, 0, c.word(1)), lost_particles(c.caller)); }, kLooseMesh);
     s.add("ProcessFon", 0x40df20, [](Call& c) { c.game.canvas.draw_backdrop(c.caller, c.number(0), c.number(1), c.number(2), c.number(3), c.word(4)); });
 
     // ---- text ----
-    s.add("InitTextSystem", 0x40b9f0, [](Call& c) { c.game.text.set_up({16, 6}, c.game.canvas.width(), c.game.canvas.height()); });
+    s.add("InitTextSystem", 0x40b9f0, [](Call& c) {     // the translated editions have one set for all pages here
+        const engine::CharacterSet& own = c.game.data->characters;
+        c.game.text.set_up(own.own_page ? own : engine::CharacterSet{16, 6}, c.game.canvas.width(), c.game.canvas.height());
+    });
     s.add("InitWideTextSystem", 0x40ba80, [](Call& c) { c.game.text.set_up({16, 10}, c.game.canvas.width(), c.game.canvas.height()); });
     s.add("TextCls", 0x40b9d0, [](Call& c) { c.game.text.clear(c.word(0)); });
     s.add("TextPrint", 0x40bb30, [](Call& c) { c.game.text.print({&c.at<char>(0), c.word(1)}, c.word(2), c.integer(3), c.integer(4)); });

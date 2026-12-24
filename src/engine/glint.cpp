@@ -23,7 +23,8 @@ void Canvas::prepare_glint(float yaw, float pitch, float u, float v) {
         direction(yaw, pitch),
     };
     constexpr uint16_t kMiddle = kGlintDirections;
-    glint_.vertices.assign(kGlintDirections + 1, {.position = {}, .u = u, .v = v, .shade = 0});
+    glint_.vertices.resize(kGlintDirections + 1);       // the positions stay until the next glint is drawn
+    for (LitVertex& corner : glint_.vertices) corner = {.position = corner.position, .u = u, .v = v, .shade = 0};
     glint_.vertices[kMiddle].shade = 1;
     glint_.polygons.clear();
     for (uint16_t corner = 1; corner < kMiddle; ++corner)

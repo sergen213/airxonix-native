@@ -25,7 +25,9 @@ struct QueuePlace { uint32_t queue, read, write; };
 constexpr QueuePlace kPressed{kKeyQueue, kKeyQueueRead, kKeyQueueWrite}, kTyped{kCharacterQueue, kCharacterQueueRead, kCharacterQueueWrite};
 // The panel's digits and pictures, and the glyphs of the text screen, are lists with a count of their own.
 constexpr uint32_t kCounterDigits = 0x53bd60, kCounterVertices = 0x53bdd8, kPanelPictureVertexCount = 0x53d260, kPanelPictureVertices = 0x53d528;
-constexpr uint32_t kGlyphs = 0x517410, kGlyphCount = 160;
+constexpr uint32_t kGlyphs = 0x517410;
+// The table is as long as the largest set of the edition.
+size_t glyph_count(const game::Game& g) { return g.data && g.data->characters.own_page ? size_t(g.data->characters.columns * g.data->characters.rows) : 160; }
 constexpr uint32_t kCurrentPage = 0x43c07c, kGlintMesh = 0x4404c8;
 
 template <class Queue> Queue read_queue(const QueuePlace& p) {
@@ -89,7 +91,7 @@ void EngineAccess::load(game::Game& g) {
     g.canvas.state_ = axy::win32::render_state();
     g.canvas.state_.texture = uint8_t(original<uint32_t>(kCurrentPage));
     if (is_built(kGlintMesh)) load_mesh(g.canvas.glint_, guest_address(kGlintMesh));
-    std::memcpy(g.text.glyphs_.data(), &original<uint8_t>(kGlyphs), kGlyphCount * sizeof g.text.glyphs_[0]);
+    std::memcpy(g.text.glyphs_.data(), &original<uint8_t>(kGlyphs), glyph_count(g) * sizeof g.text.glyphs_[0]);
     g.panel.counter_vertices_ = vertices_at(kCounterVertices, original<uint32_t>(kCounterDigits) * 4);
     g.panel.picture_vertices_ = vertices_at(kPanelPictureVertices, original<uint32_t>(kPanelPictureVertexCount));
 
@@ -116,7 +118,7 @@ void EngineAccess::differences(const game::Game& g, Differences& out) {
     number("canvas.state_.z_func", g.canvas.state_.z_func, state.z_func);
     number("canvas.state_.blend", g.canvas.state_.blend, state.blend);
     if (is_built(kGlintMesh)) compare_mesh("canvas.glint_", g.canvas.glint_, guest_address(kGlintMesh), out, false);
-    if (std::memcmp(g.text.glyphs_.data(), &original<uint8_t>(kGlyphs), kGlyphCount * sizeof g.text.glyphs_[0])) out.push_back({"text.glyphs_", "differ", ""});
+    if (std::memcmp(g.text.glyphs_.data(), &original<uint8_t>(kGlyphs), glyph_count(g) * sizeof g.text.glyphs_[0])) out.push_back({"text.glyphs_", "differ", ""});
     number("panel.counter_vertices_.size()", int64_t(g.panel.counter_vertices_.size()), original<uint32_t>(kCounterDigits) * 4);
     if (!same_bits(g.panel.counter_vertices_, vertices_at(kCounterVertices, original<uint32_t>(kCounterDigits) * 4))) out.push_back({"panel.counter_vertices_", "differ", ""});
     if (!same_bits(g.panel.picture_vertices_, vertices_at(kPanelPictureVertices, original<uint32_t>(kPanelPictureVertexCount)))) out.push_back({"panel.picture_vertices_", "differ", ""});

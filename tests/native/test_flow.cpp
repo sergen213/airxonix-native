@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include "game/game.h"
+#include "game/levels.h"
 
 using namespace airxonix;
 using namespace airxonix::game;
@@ -160,6 +161,23 @@ TEST(Flow, RestartKeepsTheProgressOfTheLevel) {
     ASSERT_TRUE(p.reach(FlowScreen::LevelTitle));
     EXPECT_EQ(p.game.world.level_number, 2u);
     EXPECT_EQ(p.game.world.round_start_score, score);
+}
+
+TEST(Flow, ACustomLevelReplacesOnlyTheFirst) {
+    Playthrough p;
+    auto level = std::make_shared<CustomLevel>(CustomLevel::blank());
+    level->record.ball_speed = 20;
+    level->record.soft_ball_count = 3;
+    level->time_limit = 90;
+    p.game.custom_level = level;
+    ASSERT_TRUE(p.begin_level());
+    EXPECT_EQ(p.game.world.ball_count, 3u);
+    EXPECT_GT(p.game.world.time_left_ms, 80 * 1024);
+    p.capture_everything();
+    ASSERT_TRUE(p.reach(FlowScreen::LevelTitle));
+    ASSERT_TRUE(p.reach(FlowScreen::Play));
+    EXPECT_EQ(p.game.world.ball_count, 1u);
+    EXPECT_LE(p.game.world.time_left_ms, 60 * 1024);
 }
 
 TEST(Flow, ACopyGoesOnLikeTheOriginal) {

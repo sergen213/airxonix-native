@@ -6,6 +6,8 @@ a window, a GPU or audible sound, and compares the native game with it.
 airxonix-shadow      function by function. At every call of a chosen function of the original, the native one runs first on a
                      copy of the state, then the original runs, and everything both did is compared to the last bit.
 airxonix-lockstep    the whole native Game beside the whole original, picture by picture, with the same clock and keys.
+airxonix-canvas-stream   the drawing alone: every drawing call of the running original is repeated on the native engine; whole
+                     pictures and the pixels of the texture pages are compared. Finds what an equal game could hide.
 
 Registering a function
 ----------------------
@@ -56,11 +58,16 @@ Running
     --without-pictures    state, sounds and files only
     Exit status: 0 equal, 1 different or failed, 2 usage.
 
-Both programs:
+    build/<you>/src/reference/airxonix-canvas-stream <folder with program.exe> --menus --steps 20000
+    Exit status: 0 equal, 1 different or failed, 2 usage.
+
+All three programs:
     --steps n       pictures (20000)                            --mode m        group of levels to play, 0 ... 4
     --all-modes     one group after the other                   --menus         first a walk through all menus and help pages, later
     --keys file     a schedule instead of the autopilot                         pause, saving, loading and leaving a level
+    --reckless      plays badly instead of well: deaths of every kind, restarts, game over, entry of a name
     --save folder   gameinf.bin and hscore.bin to begin with    --step-ms n     length of a picture (8)
+    --clock ms      the clock at the start (60000)              --border        with the dark border of the original
     --low-quality   coarse meshes, no blending                  --height, --aspect    of the original's screen (480, 1.333)
 
 Schedules have the format of tools/re/schedules: "clock <ms at the start>", "key <picture> <hex key> <1 down, 0 up>",

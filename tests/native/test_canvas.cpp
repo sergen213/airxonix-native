@@ -132,6 +132,14 @@ TEST(Canvas, leaves_out_particles_that_are_near_or_not_completely_inside) {
     EXPECT_EQ(f->world_draws[0].vertex_count, 5u);  // the renderer decides again
 }
 
+TEST(Canvas, screen_border_is_drawn_only_when_asked_for) {
+    for (const bool wanted : {false, true}) {
+        Canvas c({.height = 480, .screen_border = wanted});
+        c.draw_screen_border();
+        EXPECT_NEAR(area(*c.end_picture()), wanted ? 640 * 480 - 636 * 476 : 0, 0.5);
+    }
+}
+
 TEST(Canvas, copies_go_on_by_themselves) {
     Canvas a = canvas_for();
     a.draw(0, square(0, 0, 1, 2), kOrigin);

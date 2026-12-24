@@ -66,7 +66,7 @@ void Shadows::install() {
     for (const auto& e : entries_) {
         if (!is_selected(*e)) continue;
         e->original = hook_original(e->address, e->name.c_str(), on_call);
-        if (!e->original) std::printf("%s (%#x) cannot be hooked\n", e->name.c_str(), e->address);
+        if (!e->original) std::printf("%s (%#x) %s\n", e->name.c_str(), e->address, guest_address(e->address) ? "cannot be hooked" : "does not exist in this edition");
     }
 }
 

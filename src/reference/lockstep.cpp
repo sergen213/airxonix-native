@@ -57,6 +57,15 @@ void on_music_step(guest::Call& c) {
     }
 }
 
+// The engine throws away one random number for every 16 ms on the clock and asks for the time after each. Our runtime moves a
+// clock that stands still by 1 ms whenever it was asked 4096 times, so the original's has moved on by the end of that loop.
+uint32_t clock_after_seeding(uint32_t start) {
+    constexpr uint32_t kMsForEachNumber = 16, kQuestionsForEachMs = 4096;
+    uint32_t moved = 0;
+    while (moved < (start + moved) / kMsForEachNumber / kQuestionsForEachMs) ++moved;
+    return start + moved;
+}
+
 class Lockstep {
 public:
     explicit Lockstep(const LockstepOptions& o) : options_(o), original_(o.play), ignored_(options_.ignored.begin(), options_.ignored.end()) {}
@@ -70,7 +79,7 @@ public:
         setup_.files = files_;
         setup_.music = std::make_shared<data::MusicFiles>(options_.play.game_dir);
         setup_.sound_output = sounds_;
-        setup_.screen = {.height = options_.play.height, .aspect = options_.play.aspect, .blending = options_.play.high_quality};
+        setup_.screen = {.height = options_.play.height, .aspect = options_.play.aspect, .blending = options_.play.high_quality, .screen_border = options_.play.screen_border};
         setup_.high_quality = options_.play.high_quality;
 
         original_.before_start = [this] {
@@ -87,7 +96,7 @@ private:
     void step(const Step& s) {
         original_clock_new_picture();
         if (!game_) {                           // here, because sounds are named by the running original's table
-            setup_.clock_start = original_.clock_start();
+            setup_.clock_start = clock_after_seeding(original_.clock_start());
             game_ = std::make_unique<game::Game>(setup_);
             begins_at_ = game_->clock.now();
         }

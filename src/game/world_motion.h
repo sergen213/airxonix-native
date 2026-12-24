@@ -29,7 +29,7 @@ template <class Body> bool are_nearer(const Body& first, const Body& second, flo
     return apart_x * apart_x + apart_z * apart_z < limit_squared;
 }
 
-// The step to the next cell, and the bounce when `is_blocked(x, z)` says that the way over a corner is not free either.
+// Where a body goes in one sub-step, in cells.
 struct CellStep {
     int from_x, from_z, to_x, to_z;
     bool changes_cell() const { return from_x != to_x || from_z != to_z; }
@@ -43,6 +43,7 @@ template <class Body> void advance(Body& body, float speed_factor) {
     body.cell_x = body.velocity_x * speed_factor + body.cell_x;
     body.cell_z = body.velocity_z * speed_factor + body.cell_z;
 }
+// Turns a body back that cannot enter the next cell. Over a corner it keeps the direction in which `is_blocked(x, z)` finds room.
 template <class Body, class IsBlocked> void bounce(Body& body, const CellStep& step, IsBlocked is_blocked) {
     bool turn_x = step.from_x != step.to_x, turn_z = step.from_z != step.to_z;
     if (step.is_diagonal()) {

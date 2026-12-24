@@ -142,7 +142,7 @@ void draw_particles(Arguments a, uint32_t caller) {
     const addr particles = a;
     const uint32_t count = a;
     ++g_shadow->report.particles;
-    g_shadow->canvas.draw_particles(caller, id_of(particles), {guest::ptr<engine::Particle>(particles), count});
+    g_shadow->canvas.draw_particles(caller, id_of(particles), {guest::ptr<engine::Particle>(particles), count}, lost_particles(caller));
 }
 void prepare_glint(Arguments a, uint32_t) { const float yaw = a, pitch = a, u = a, v = a; g_shadow->canvas.prepare_glint(yaw, pitch, u, v); }
 void set_glint_camera(Arguments a, uint32_t) { g_shadow->canvas.set_glint_camera(a.vector()); }

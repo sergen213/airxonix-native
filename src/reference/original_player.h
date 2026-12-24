@@ -41,9 +41,21 @@ struct PlayOptions {
     uint64_t steps = 20'000;
     int mode = 0, height = 480;
     double aspect = 4.0 / 3.0;
-    bool all_modes = false, menus = false, high_quality = true, sound = true;
+    bool all_modes = false, menus = false, reckless = false, high_quality = true, sound = true;
+    bool screen_border = false;                 // the dark border, which our runtime leaves out otherwise
     uint32_t step_ms = 8, clock_start = 60'000;
 };
+// Runs about without looking, so that lives are lost in every way, games end and names are entered.
+class RecklessPlayer {
+public:
+    std::vector<KeyEvent> update(const GameState&, uint64_t step);
+private:
+    uint32_t held_ = 0, turns_ = 0;
+    uint64_t next_turn_ = 0, next_letter_ = 0;
+    size_t typed_ = 0;
+    bool restarted_ = false;
+};
+
 struct Step {
     uint64_t number;                            // from 1
     const axy::gfx::Frame& frame;               // the original's picture
@@ -80,6 +92,7 @@ private:
     std::filesystem::path scratch_, save_dir_;
     Autopilot pilot_;
     Tour tour_;
+    RecklessPlayer reckless_;
     std::shared_ptr<axy::gfx::Frame> frame_;
     uint64_t step_ = 0;
     std::multimap<uint64_t, KeyEvent> scheduled_keys_;

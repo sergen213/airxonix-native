@@ -1,10 +1,13 @@
 #include "reference/original_player.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include "guest/guest.h"
 #include "reference/original_state.h"
 #include "win32/host.h"
@@ -86,10 +89,42 @@ std::vector<AutoKey> Tour::update(const GameState& s, uint64_t step) {
     return keys;
 }
 
+std::vector<KeyEvent> RecklessPlayer::update(const GameState& s, uint64_t step) {
+    constexpr uint64_t kTurnSteps = 37, kLetterSteps = 30, kRestartAfter = 25;
+    constexpr uint32_t kBackspace = 0x08;
+    constexpr uint32_t kWay[] = {Up, Right, Up, Left, Down, Right, Right, Down, Left, Up, Left};    // hits its own trail now and then
+    constexpr std::string_view kName = "Anna";
+    std::vector<KeyEvent> events;
+    const auto let_go = [&] { if (held_) events.push_back({KeyEvent::Release, std::exchange(held_, 0)}); };
+    if (s.entering_name) {
+        let_go();
+        if (step < next_letter_) return events;
+        next_letter_ = step + kLetterSteps;
+        if (typed_ < kName.size()) events.push_back({KeyEvent::Type, uint8_t(kName[typed_])});
+        else if (typed_ == kName.size()) events.append_range(std::array{KeyEvent{KeyEvent::Press, kBackspace}, KeyEvent{KeyEvent::Release, kBackspace}});
+        else events.append_range(std::array{KeyEvent{KeyEvent::Press, Enter}, KeyEvent{KeyEvent::Release, Enter}});
+        ++typed_;
+        return events;
+    }
+    typed_ = 0;
+    if (s.screen != Screen::Play) { let_go(); return events; }
+    if (step < next_turn_) return events;
+    let_go();
+    next_turn_ = step + kTurnSteps;
+    if (turns_ == kRestartAfter && !std::exchange(restarted_, true)) {                              // the level from its beginning
+        events.append_range(std::array{KeyEvent{KeyEvent::Press, kBackspace}, KeyEvent{KeyEvent::Release, kBackspace}});
+        return events;
+    }
+    held_ = kWay[turns_++ % std::size(kWay)];
+    events.push_back({KeyEvent::Press, held_});
+    return events;
+}
+
 OriginalPlayer::OriginalPlayer(PlayOptions o) : options_(std::move(o)), pilot_(options_.mode, options_.all_modes), tour_(options_.menus) {
     std::string dir = (fs::temp_directory_path() / "airxonix-reference-XXXXXX").string();
     if (::mkdtemp(dir.data())) scratch_ = dir;
     save_dir_ = scratch_ / "saves";
+    pilot_.set_steering(!options_.reckless);
 }
 OriginalPlayer::~OriginalPlayer() { std::error_code ec; if (!scratch_.empty()) fs::remove_all(scratch_, ec); }
 
@@ -122,7 +157,13 @@ bool OriginalPlayer::play(std::string& error) {
     o.game_dir = options_.game_dir; o.save_dir = save_dir_; o.registry_file = scratch_ / "registry.ini";
     o.height = options_.height; o.aspect = options_.aspect; o.sound = options_.sound; o.high_quality = options_.high_quality;
     o.step_ms = runtime_step(options_);
-    o.sleep_really = false; o.clock_start = options_.clock_start; o.before_start = before_start;
+    o.sleep_really = false; o.clock_start = options_.clock_start; 
+    o.before_start = [this] {
+        constexpr uint32_t kDrawScreenBorder = 0x405b00;
+        constexpr uint8_t kReturn[] = {0xc3}, kPushFrame[] = {0x55};        // the runtime makes the function return at once
+        if (options_.screen_border) guest::patch(guest_address(kDrawScreenBorder), kReturn, kPushFrame);
+        if (before_start) before_start();
+    };
     ::setenv("SDL_AUDIO_DRIVER", "dummy", 1);
     proton::set_frame_hook(finish_frame);
     if (!start_game(o, *this, error)) return false;
@@ -145,8 +186,9 @@ std::vector<KeyEvent> OriginalPlayer::keys_of_this_step() {
     const GameState* s = state_of(frame_.get());
     if (!s) return events;
     std::vector<AutoKey> keys = tour_.update(*s, step_);
-    if (!tour_.busy()) keys.append_range(pilot_.update(*s, step_));
+    if (!tour_.busy() && !(options_.reckless && s->entering_name)) keys.append_range(pilot_.update(*s, step_));
     for (const AutoKey& k : keys) events.push_back({k.down ? KeyEvent::Press : KeyEvent::Release, k.vk});
+    if (options_.reckless && !tour_.busy()) events.append_range(reckless_.update(*s, step_));
     return events;
 }
 
