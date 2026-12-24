@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds the two AppImages and their .sha256 files:
+# Builds the two AppImages, a portable archive, and their .sha256 files:
 #   AirXonix-Native-<version>-x86_64.AppImage   game, launcher and importer
 #   AirXonix-Editor-<version>-x86_64.AppImage   editor and inspectors, with the game program to try levels
+#   AirXonix-<version>-x86_64.tar.xz            both in one folder, to unpack anywhere; made when both are built
 #
 # Usage: packaging/build-appimage.sh [options]
 #   --only NAME        build one of them: native or editor
@@ -178,3 +179,28 @@ package() { # native|editor
     echo "$out/$name ($(du -h "$out/$name" | cut -f1))"
 }
 for product in "${products[@]}"; do package "$product"; done
+
+portable() { # the two directories in one, with one set of libraries
+    local name=AirXonix-$version-x86_64 folder=$build/portable product file
+    rm -rf "$folder"
+    mkdir -p "$folder/$name"
+    for product in native editor; do
+        while IFS= read -r file; do # what both have must be the same
+            if [[ -e $folder/$name/$file ]]; then
+                cmp -s "$build/AppDir-$product/$file" "$folder/$name/$file" || die "$file differs between the two images"
+            else
+                mkdir -p "$folder/$name/$(dirname "$file")"
+                cp -a "$build/AppDir-$product/$file" "$folder/$name/$file"
+            fi
+        done < <(cd "$build/AppDir-$product" && find usr \( -type f -o -type l \))
+    done
+    install -m755 "$root/packaging/AppRun" "$folder/$name/airxonix"
+    install -m755 "$root/packaging/AppRun-editor" "$folder/$name/airxonix-editor"
+    rm -f "$out/$name.tar.xz" "$out/$name.tar.xz.sha256"
+    tar --sort=name --owner=0 --group=0 --numeric-owner -C "$folder" -cf - "$name" | xz -9 -T1 >"$build/$name.tar.xz"
+    "${gate[@]}" "$build/$name.tar.xz"
+    mv "$build/$name.tar.xz" "$out/"
+    (cd "$out" && sha256sum "$name.tar.xz" >"$name.tar.xz.sha256")
+    echo "$out/$name.tar.xz ($(du -h "$out/$name.tar.xz" | cut -f1))"
+}
+if ((${#products[@]} == 2)); then portable; fi

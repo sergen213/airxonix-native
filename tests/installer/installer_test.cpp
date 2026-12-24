@@ -154,6 +154,10 @@ TEST_F(InstallerTest, InspectsSetupInsideArchive) {
     EXPECT_EQ(info.chain, (std::vector<std::string>{"a.zip", "Worm.exe"}));
     EXPECT_EQ(info.title, kTitle);
     EXPECT_EQ(info.version.id, "worm-2.0");
+    uint64_t size = 0;
+    for (const auto& [name, content] : game_files()) size += content.size();
+    EXPECT_EQ(info.editions.at(0).installed_bytes, size);
+    EXPECT_GT(info.required_bytes, size);
     EXPECT_EQ(info.languages, std::vector<std::string>{"English"});
     EXPECT_TRUE(info.format.starts_with("ZIP") && info.format.ends_with("Inno Setup 5.1.7")) << info.format;
     EXPECT_EQ(count(paths.cache), 0u);

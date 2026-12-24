@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import random
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -55,6 +56,25 @@ class ContentGate(unittest.TestCase):
         self.assertEqual(self.problems(), [])
         self.put("usr/bin/airxonix-probe", ELF)
         self.refused("usr/bin/airxonix-probe: not on the list")
+
+    def test_portable_archive_is_one_folder_and_checked_like_an_image(self):
+        for name in ("airxonix", "airxonix-editor"):
+            self.put(name, b"#!/bin/sh\n")
+        (self.app / "AppRun").unlink()
+        self.assertEqual(self.problems(), [])
+        package = self.app.parent / "AirXonix-1-x86_64.tar.xz"
+
+        def pack(*names):
+            with tarfile.open(package, "w:xz") as tar:
+                for name in names:
+                    tar.add(self.app, name)
+            with tempfile.TemporaryDirectory() as scratch:
+                return content_gate.check(content_gate.unpack(package, Path(scratch)), originals=[self.game], hashes=set())
+        self.assertEqual(pack("AirXonix-1-x86_64"), [])
+        with self.assertRaises(SystemExit):
+            pack("AirXonix-1-x86_64", "elsewhere")
+        self.put("usr/lib/libsound.so.1", ORIGINAL)
+        self.assertTrue(any("original game file" in p for p in pack("AirXonix-1-x86_64")))
 
     def test_original_under_an_expected_name(self):
         self.put("usr/lib/libsound.so.1", ORIGINAL)

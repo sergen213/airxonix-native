@@ -2494,6 +2494,10 @@ Schließe das Laufwerk an und starte neu oder importiere das Spiel unten.</trans
         </translation>
     </message>
     <message>
+        <source>about %1</source>
+        <translation>etwa %1</translation>
+    </message>
+    <message>
         <source>not a known edition</source>
         <translation>keine bekannte Ausgabe</translation>
     </message>
@@ -2721,8 +2725,8 @@ Schließe das Laufwerk an und starte neu oder importiere das Spiel unten.</trans
         <translation>Der freie Speicherplatz dieses Ordners ist nicht lesbar.</translation>
     </message>
     <message>
-        <source>Needed: %1. Free: %2.</source>
-        <translation>Benötigt: %1. Frei: %2.</translation>
+        <source>The game takes about %1. Needed during the import: %2. Free: %3.</source>
+        <translation>Das Spiel belegt etwa %1. Während des Imports nötig: %2. Frei: %3.</translation>
     </message>
     <message>
         <source>Choose a folder on a drive with more space.</source>

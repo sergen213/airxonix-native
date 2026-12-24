@@ -56,13 +56,15 @@ jobs:
           chmod +x dist/*.AppImage
           (cd dist && sha256sum --check ./*.sha256)
           [ "$(find dist -name '*.AppImage' | wc -l)" = 2 ]
+          [ "$(find dist -name '*-x86_64.tar.xz' | wc -l)" = 1 ]
           python3 packaging/check_repository.py
-          for image in dist/*.AppImage; do
-            python3 packaging/content_gate.py "$image"
-            python3 packaging/collect_sources.py --check "$image" "${image%.AppImage}-sources.tar"
+          for package in dist/*.AppImage dist/*-x86_64.tar.xz; do
+            sources=${package%.AppImage} sources=${sources%.tar.xz}-sources.tar
+            python3 packaging/content_gate.py "$package"
+            python3 packaging/collect_sources.py --check "$package" "$sources"
           done
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: gh release create "$TAG" dist/*.AppImage dist/*-sources.tar dist/*.sha256 --verify-tag --draft --title "$TAG" --notes-file "docs/release-notes/$TAG.md"
+        run: gh release create "$TAG" dist/*.AppImage dist/*-x86_64.tar.xz dist/*-sources.tar dist/*.sha256 --verify-tag --draft --title "$TAG" --notes-file "docs/release-notes/$TAG.md"

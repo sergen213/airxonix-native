@@ -522,8 +522,9 @@ MediaInfo Installer::inspect(const std::filesystem::path& source, const std::ato
         out.warnings = found.warnings;
         if (found.copies.empty()) return fail(found.failure.code, found.failure.message);
         for (const auto& c : found.copies) {
-            Edition e{c.id, c.version, c.setup.title.empty() ? game_.title : c.setup.title, detail::join(c.formats, ", "), c.chain, c.setup.languages, {}, found.unpacked + detail::space_for(c)};
+            Edition e{c.id, c.version, c.setup.title.empty() ? game_.title : c.setup.title, detail::join(c.formats, ", "), c.chain, c.setup.languages, {}, found.unpacked + detail::space_for(c), 0};
             for (const auto& s : c.layout.saves) e.saves.push_back(s.path);
+            for (const auto& f : c.layout.kept) e.installed_bytes += f.size;
             out.required_bytes = std::max(out.required_bytes, e.required_bytes);
             out.editions.push_back(std::move(e));
         }

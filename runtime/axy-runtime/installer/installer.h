@@ -50,7 +50,8 @@ struct Edition {
     std::vector<std::string> chain;          // where it is: {"download.zip", "disc.iso", "setup.exe"}
     std::vector<std::string> languages;
     std::vector<std::string> saves;          // saved games beside this copy; see with_saves()
-    uint64_t required_bytes = 0;             // free space an import needs
+    uint64_t required_bytes = 0;             // free space an import needs, with what is unpacked only for the moment
+    uint64_t installed_bytes = 0;            // of the finished installation
 };
 
 struct MediaInfo {

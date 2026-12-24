@@ -144,6 +144,10 @@ TEST_F(Launcher, SeveralEditionsAreImportedSideBySide) {
     boxes[1]->setChecked(false);
     EXPECT_FALSE(find<QAbstractButton>(w, "import")->isEnabled());
     for (const int i : {1, 2, 4}) boxes[i]->setChecked(true);
+    // Three installations, but the space for unpacking only once: the editions are imported one after the other.
+    EXPECT_TRUE(boxes[1]->accessibleDescription().startsWith("about 9.0 MB")) << boxes[1]->accessibleDescription().toStdString();
+    const QString space = find<QLabel>(w, "space")->text();
+    EXPECT_TRUE(space.contains("about 27.0 MB") && space.contains("import: 118.0 MB")) << space.toStdString();
     EXPECT_EQ(find<QAbstractButton>(w, "import")->text(), "Import 3 editions");
     world.installer.import_error = installer::Error::ExtractFailed;
     world.installer.failing_edition = "airxonix-1.37-milka-en";
@@ -169,7 +173,8 @@ TEST_F(Launcher, WizardCopiesSavedGamesOnlyWhenAsked) {
         w.open_wizard("/downloads/copy.zip");
         EXPECT_TRUE(idle(w));
         auto* toggle = find<QAbstractButton>(w, "copy_saves");
-        EXPECT_TRUE(toggle->isVisible() && !toggle->isChecked());
+        EXPECT_TRUE(QTest::qWaitFor([&] { return toggle->isVisible(); })); // a new central widget is shown by a later event
+        EXPECT_FALSE(toggle->isChecked());
         toggle->setChecked(copy);
         click(w, "import");
         EXPECT_TRUE(idle(w));

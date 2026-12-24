@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuses a package that contains anything except this project's own files and reviewed runtime libraries.
 
-    content_gate.py [--originals DIR]... APPDIR|IMAGE.AppImage
+    content_gate.py [--originals DIR]... APPDIR|IMAGE.AppImage|PORTABLE.tar.xz
     content_gate.py --write-hashes DIR...       refresh original-files.sha256 from extracted games
 
 The licence texts and the source list for the bundled libraries must be complete.
@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +32,7 @@ MAX_TOTAL = 320 << 20
 
 # path pattern -> kind of content
 ALLOWED = [(re.compile(p), kind) for p, kind in [
-    (r"AppRun", "script"),
+    (r"AppRun|airxonix|airxonix-editor", "script"),
     (rf"usr/bin/({OWN}|innoextract)", "elf"),
     (r"usr/bin/qt\.conf", "text"),
     (r"usr/lib/[A-Za-z0-9_+.-]+\.so(\.[0-9]+)*", "elf"),
@@ -189,6 +190,19 @@ def check(root, *, originals=(), hashes=None):
     return problems
 
 
+def unpack(package, scratch):
+    """Unpacks an AppImage or the portable archive, which must consist of one folder with its own name."""
+    if not package.name.endswith(".tar.xz"):
+        subprocess.run([package, "--appimage-extract"], cwd=scratch, check=True, stdout=subprocess.DEVNULL)
+        return scratch / "squashfs-root"
+    folder = package.name.removesuffix(".tar.xz")
+    with tarfile.open(package) as tar:
+        if stray := [m.name for m in tar if m.name.split("/")[0] != folder]:
+            raise SystemExit(f"content gate: REFUSED, {stray[0]} is outside {folder}/")
+        tar.extractall(scratch, filter="data")
+    return scratch / folder
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("target", nargs="?", type=Path)
@@ -201,12 +215,11 @@ def main():
         print(f"{HASHES}: {len(found)} hashes")
         return 0
     if not args.target:
-        parser.error("an AppDir or AppImage is required")
+        parser.error("an AppDir, AppImage or portable archive is required")
     target = args.target.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="axy-gate-") as scratch:
         if target.is_file():
-            subprocess.run([target, "--appimage-extract"], cwd=scratch, check=True, stdout=subprocess.DEVNULL)
-            target = Path(scratch) / "squashfs-root"
+            target = unpack(target, Path(scratch))
         problems = check(target, originals=args.originals)
     for problem in problems:
         print("content gate:", problem, file=sys.stderr)

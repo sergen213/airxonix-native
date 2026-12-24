@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Source code that must accompany an AppImage: the LGPL and GPL components that it bundles.
+"""Source code that must accompany a package: the LGPL and GPL components that it bundles.
 
-    collect_sources.py IMAGE.AppImage|APPDIR OUTPUT.tar        download, check and pack the sources
-    collect_sources.py --check IMAGE.AppImage|APPDIR FILE.tar  fail unless FILE.tar covers the image
+    collect_sources.py PACKAGE OUTPUT.tar        download, check and pack the sources
+    collect_sources.py --check PACKAGE FILE.tar  fail unless FILE.tar covers the package
+
+PACKAGE is an AppImage, the portable .tar.xz, or an unpacked one.
 
 sources.json pins the files for Qt and the AppImage runtime. Ubuntu packages come from Launchpad, which keeps every
 version, with the SHA-256 it publishes. Images built on Arch or Fedora are for local use and are refused.
@@ -49,8 +51,8 @@ def pinned(name, version):
 
 def document(inventory):
     lines = ["# Source code of bundled components", "",
-             "This AppImage contains the following LGPL components, unmodified except for the library search path. Their",
-             "licence texts are in `usr/share/licenses`.", ""]
+             "This package contains the following LGPL components, unmodified except for the library search path. Their",
+             "licence texts are in `usr/share/licenses`. The AppImage runtime is only in the AppImages, not in the portable archive.", ""]
     for name, (version, licence, origin) in required(inventory).items():
         lines.append(f"## {name} {version}\n\nLicence: {licence}\n")
         kind, _, rest = origin.partition(" ")
@@ -65,15 +67,15 @@ def document(inventory):
             lines.append(f"- {origin}. This image was built from a local system and is not meant for distribution.")
         lines.append("")
     lines += ["## Offer", "",
-              "Every published image is accompanied by `<image name>-sources.tar`, which contains all files listed above,",
-              "in the same place and free of charge. If you received the image without it, take it from the release page of",
+              "Every published package is accompanied by `<package name>-sources.tar`, which contains all files listed above,",
+              "in the same place and free of charge. If you received the package without it, take it from the release page of",
               "<https://github.com/sergen213/airxonix-native>. If it is no longer there, ask in the issue tracker of that",
-              "project: for at least three years after the release of this image the source code will be provided to anyone",
+              "project: for at least three years after the release of this package the source code will be provided to anyone",
               "who asks, for no more than the cost of the transfer. The source code of airxonix-native itself is the tag of the",
               "release in the same repository.", "",
               "## Using your own version of a library", "",
-              "Run the image with `--appimage-extract`, replace the file in `squashfs-root/usr/lib`, and start",
-              "`squashfs-root/AppRun`. This is allowed, and so is examining the programs to debug such a change.", ""]
+              "In the portable archive, replace the file in `usr/lib`. Run an AppImage with `--appimage-extract`, replace the file in",
+              "`squashfs-root/usr/lib`, and start `squashfs-root/AppRun`. This is allowed, and so is examining the programs to debug such a change.", ""]
     return "\n".join(lines)
 
 
@@ -117,6 +119,9 @@ def inventory_of(target):
     relative = "usr/share/doc/airxonix-native/bundled-libraries.json"
     if target.is_dir():
         return json.loads((target / relative).read_text())["packages"]
+    if target.name.endswith(".tar.xz"):
+        with tarfile.open(target) as tar:
+            return json.load(tar.extractfile(f"{target.name.removesuffix('.tar.xz')}/{relative}"))["packages"]
     with tempfile.TemporaryDirectory(prefix="axy-sources-") as scratch:
         subprocess.run([target.resolve(), "--appimage-extract", relative], cwd=scratch, check=True, stdout=subprocess.DEVNULL)
         return json.loads((Path(scratch) / "squashfs-root" / relative).read_text())["packages"]

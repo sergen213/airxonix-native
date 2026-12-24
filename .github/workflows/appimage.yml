@@ -19,14 +19,14 @@ jobs:
         with:
           fetch-depth: 0 # the version in the file name comes from git describe
       - run: packaging/build-in-container.sh --engine docker
-      - name: Try the images in a clean Ubuntu
-        run: for image in dist/*.AppImage; do packaging/smoke-test.sh --engine docker "$image" || exit 1; done
+      - name: Try the packages in a clean Ubuntu
+        run: for package in dist/*.AppImage dist/*-x86_64.tar.xz; do packaging/smoke-test.sh --engine docker "$package" || exit 1; done
       - name: Pack the sources of the bundled LGPL components
         run: |
           cd dist
-          for image in *.AppImage; do
-            sources=${image%.AppImage}-sources.tar
-            python3 ../packaging/collect_sources.py "$image" "$sources"
+          for package in *.AppImage *-x86_64.tar.xz; do
+            sources=${package%.AppImage} sources=${sources%.tar.xz}-sources.tar
+            python3 ../packaging/collect_sources.py "$package" "$sources"
             sha256sum "$sources" >"$sources.sha256"
           done
       - uses: actions/upload-artifact@v7
@@ -34,6 +34,7 @@ jobs:
           name: AirXonix-AppImages
           path: |
             dist/*.AppImage
+            dist/*-x86_64.tar.xz
             dist/*-sources.tar
             dist/*.sha256
           if-no-files-found: error

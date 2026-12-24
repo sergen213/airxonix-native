@@ -398,7 +398,7 @@ void ImportWizard::show_info(const installer::MediaInfo& info) {
         if (best == info.editions.end()) best = speaks("en");
         if (best == info.editions.end()) best = info.editions.begin();
         for (auto e = info.editions.begin(); e != info.editions.end(); ++e) {
-            QStringList detail{human_size(e->required_bytes)};
+            QStringList detail{tr("about %1").arg(human_size(e->installed_bytes))};
             if (!e->version.supported) detail << tr("not a known edition");
             if (std::ranges::any_of(installed_, [&](const auto& i) { return i.managed && i.version.exe_sha256 == e->version.exe_sha256; })) detail << tr("already imported; importing again restores changed files");
             auto* box = new CheckRow(edition_name(e->version), detail.join(" – "));
@@ -437,13 +437,18 @@ fs::path ImportWizard::destination() const { return fp(destination_->text().trim
 void ImportWizard::refresh_space() {
     const auto available = free_space(destination());
     const auto chosen = chosen_editions();
-    uint64_t needed = edition_boxes_.empty() ? info_.required_bytes : 0;
-    if (!edition_boxes_.empty()) for (const auto& e : chosen) needed += e.required_bytes;
+    // The editions are imported one after the other, so what each unpacks only for the moment is needed once.
+    uint64_t installed = 0, temporary = 0;
+    for (const auto& e : chosen) {
+        installed += e.installed_bytes;
+        temporary = std::max(temporary, e.required_bytes - std::min(e.installed_bytes, e.required_bytes));
+    }
+    const uint64_t needed = edition_boxes_.empty() ? info_.required_bytes : installed + temporary;
     const bool absolute = destination().is_absolute(), enough = available && *available >= needed;
     if (chosen.empty()) space_->setText(tr("Choose at least one edition."));
     else if (!absolute) space_->setText(tr("Enter a full path that starts with /."));
     else if (!available) space_->setText(tr("The free space of this folder cannot be read."));
-    else space_->setText(tr("Needed: %1. Free: %2.").arg(human_size(needed), human_size(*available)) + (enough ? QString() : " " + tr("Choose a folder on a drive with more space.")));
+    else space_->setText(tr("The game takes about %1. Needed during the import: %2. Free: %3.").arg(human_size(installed), human_size(needed), human_size(*available)) + (enough ? QString() : " " + tr("Choose a folder on a drive with more space.")));
     space_->setStyleSheet(absolute && enough && !chosen.empty() ? QString() : QString("color: %1; font-weight: 600;").arg(theme().bad.name()));
     import_->setEnabled(absolute && enough && !chosen.empty() && info_.code == installer::Error::None);
 }

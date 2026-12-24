@@ -44,7 +44,8 @@ struct FakeInstaller {
         e.version = version(e.id);
         e.title = "AirXonix";
         e.saves = std::move(saves);
-        e.required_bytes = 1'000'000;
+        e.required_bytes = 100 << 20;
+        e.installed_bytes = 9 << 20;
         return e;
     }
     static installer::MediaInfo good_media() {
@@ -55,7 +56,7 @@ struct FakeInstaller {
         i.format = "ZIP 2.0 (deflation), Inno Setup 2.0";
         i.title = "AirXonix";
         i.languages = {"English"};
-        i.required_bytes = 1'000'000;
+        i.required_bytes = 100 << 20;
         i.editions = {edition("en")};
         i.version = version();
         return i;

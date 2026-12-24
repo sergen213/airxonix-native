@@ -27,6 +27,8 @@ mkdir -p "$state/build" "$cache" "$out"
 describe=$(git -C "$root" describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo nogit)
 build=(/src/packaging/build-appimage.sh --build-dir /build --out /out --max-glibc 2.39 --jobs "$jobs" "${arguments[@]}")
 [[ -z ${AXY_SHELL-} ]] || build=(bash)
+sources() { git -C "$root" rev-parse HEAD 2>/dev/null && git -C "$root" diff HEAD | sha256sum; }
+before=$(sources || true)
 
 case $engine in
 podman | docker)
@@ -36,7 +38,7 @@ podman | docker)
     [[ $engine != podman ]] || user=(--userns=keep-id)
     interactive=()
     [[ -z ${AXY_SHELL-} ]] || interactive=(-it)
-    exec "$engine" run --rm "${interactive[@]}" "${user[@]}" --security-opt label=disable \
+    "$engine" run --rm "${interactive[@]}" "${user[@]}" --security-opt label=disable \
         -v "$root:/src:ro" -v "$out:/out" -v "$state/build:/build" -v "$cache:/tools" \
         -e AXY_TOOLS_CACHE=/tools -e AXY_GIT_DESCRIBE="$describe" airxonix-native-build:noble "${build[@]}"
     ;;
@@ -62,10 +64,15 @@ bwrap)
         echo "$stamp" >"$rootfs/.airxonix-ready"
     fi
     licences=$(sed -n 's/^ *AXY_DEP_LICENCES=//p' "$root/packaging/container/Containerfile")
-    exec "${box[@]}" --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind "$root" /src --bind "$out" /out \
+    "${box[@]}" --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind "$root" /src --bind "$out" /out \
         --bind "$state/build" /build --bind "$cache" /tools --setenv HOME /tmp --setenv CC gcc-14 --setenv CXX g++-14 \
         --setenv CMAKE_PREFIX_PATH /opt/qt --setenv AXY_DEP_LICENCES "$licences" --setenv AXY_TOOLS_CACHE /tools \
         --setenv AXY_GIT_DESCRIBE "$describe" "${build[@]}"
     ;;
 *) echo "build-in-container: install podman, docker or bubblewrap" >&2; exit 1 ;;
 esac
+# The build reads the working tree as it goes, so an edit or a commit in between ends up in images with the wrong name.
+if [[ -z ${AXY_SHELL-} && $(sources || true) != "$before" ]]; then
+    echo "build-in-container: the sources changed during the build; do not use the images in $out. Build again, for example from a fresh clone" >&2
+    exit 1
+fi

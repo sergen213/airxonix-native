@@ -1,8 +1,8 @@
 #!/bin/sh
-# AppImage entry point.
-#   AirXonix-Native.AppImage                      launcher (import, settings, play)
-#   AirXonix-Native.AppImage --launcher [...]     launcher
-#   AirXonix-Native.AppImage <any other option>   airxonix-native with the same arguments
+# Starts AirXonix Native; the entry point of the AppImage and the file "airxonix" of the portable archive.
+#   without arguments      launcher (import, settings, play)
+#   --launcher [...]       launcher
+#   any other option       airxonix-native with the same arguments
 # No library path is exported: the executables find usr/lib through their RUNPATH, so programs started from
 # here (file managers, browsers) keep the host's libraries.
 bin="$(dirname "$(readlink -f "$0")")/usr/bin"

@@ -2486,6 +2486,10 @@ Bulunduğu sürücüyü bağlayıp yeniden başlat veya oyunu aşağıdan içe a
         </translation>
     </message>
     <message>
+        <source>about %1</source>
+        <translation>yaklaşık %1</translation>
+    </message>
+    <message>
         <source>not a known edition</source>
         <translation>bilinen bir sürüm değil</translation>
     </message>
@@ -2712,8 +2716,8 @@ Bulunduğu sürücüyü bağlayıp yeniden başlat veya oyunu aşağıdan içe a
         <translation>Bu klasördeki boş alan okunamıyor.</translation>
     </message>
     <message>
-        <source>Needed: %1. Free: %2.</source>
-        <translation>Gereken: %1. Boş: %2.</translation>
+        <source>The game takes about %1. Needed during the import: %2. Free: %3.</source>
+        <translation>Oyun yaklaşık %1 yer kaplar. İçe aktarma sırasında gereken: %2. Boş: %3.</translation>
     </message>
     <message>
         <source>Choose a folder on a drive with more space.</source>
