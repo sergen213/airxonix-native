@@ -2,6 +2,7 @@
 // Everything an AirXonix installation contains, as one searchable list with relations and a diagnosis. Shared by
 // airxonix-resources and the editor. Reads the user's files, never writes, never runs them. Text documents are listed
 // by name and size only.
+#include <array>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -10,18 +11,19 @@
 #include "formats/pack.h"
 #include "formats/pe.h"
 #include "formats/saves.h"
+#include "game/builds.h"
 #include "game/levels.h"
 
 namespace airxonix::formats {
-enum class ItemType { File, Texture, Sound, Music, Bitmap, Icon, Wave, Dialog, OtherResource, Level, Scene, Save };
+enum class ItemType { File, Texture, Sound, Music, Bitmap, Icon, Dialog, OtherResource, Level, Scene, Save };
 std::string_view type_name(ItemType);       // "texture"
 std::string_view type_title(ItemType);      // "Textures"
 std::string_view type_note(ItemType);       // one line about the format
-inline constexpr int kItemTypes = 12;
+inline constexpr int kItemTypes = 11;
 
 struct Item {
     ItemType type{};
-    std::string id;                         // "texture/les1", "level/stroll/1", "file/bmppack.bin"
+    std::string id;                         // "texture/ball", "level/1/7" (mode and number), "file/program.exe"
     std::string name, file;                 // file: relative path as found on disk
     size_t offset = 0, size = 0;
     bool present = true;                    // false: something refers to it, but it is not there
@@ -43,12 +45,13 @@ public:
     const std::vector<Item>& items() const { return items_; }
     const std::vector<Diagnostic>& diagnostics() const { return diagnostics_; }
     const std::vector<Coverage>& coverage() const { return coverage_; }
-    const std::vector<LevelRecord>& records() const { return records_; }
-    const std::optional<TextureNames>& texture_names() const { return names_; }
+    const Campaign& campaign() const { return campaign_; }
+    // Names of the three pictures of each environment: open ground, background, filled ground. Empty for an unknown edition.
+    const std::vector<std::array<std::string, 3>>& environments() const { return environments_; }
     const std::string& edition() const { return edition_; }
     const Item* find(std::string_view id) const;
     std::optional<Picture> picture(const Item&, std::string& error) const; // textures, bitmaps, icons
-    std::optional<Pcm> sound(const Item&, std::string& error) const;       // sounds, music, waves
+    std::optional<Pcm> sound(const Item&, std::string& error) const;       // sounds, music
     Bytes raw(const Item&) const;
     bool has_errors() const;
 
@@ -58,12 +61,13 @@ private:
     Item& add(ItemType, std::string id, std::string name, std::string file, size_t offset, size_t size);
     void refer(const std::string& from, const std::string& to, ItemType missing_type, Severity missing_severity, const std::string& note = {});
     void report(Severity, std::string code, std::string text, std::string item = {});
-    void cover(const std::string& file, size_t size, size_t used, Bytes rest);
-    void textures(const std::vector<uint8_t>&, const std::string& file);
-    void sounds(const std::vector<uint8_t>& index, const std::vector<uint8_t>* samples, const std::string& file, const std::string& sample_file);
+    void cover(const std::string& part, const std::string& file, size_t size, size_t used, Bytes rest);
+    void textures(const PeResource&, const std::string& file);
+    void sounds(const PeResource& list, const std::vector<uint8_t>* samples, const std::string& file, const std::string& sample_file);
     void music(const std::filesystem::path& root);
-    void executables(const std::filesystem::path& root);
-    void game_references(const PeImage&);
+    void programs(const std::filesystem::path& root);
+    void levels(const PeImage&);
+    void references(const PeImage&);
     void saves(const std::filesystem::path& root, const std::filesystem::path& save_dir);
     void other_files(const std::filesystem::path& root);
 
@@ -73,9 +77,10 @@ private:
     std::map<std::string, size_t, std::less<>> index_;
     std::vector<Diagnostic> diagnostics_;
     std::vector<Coverage> coverage_;
-    std::vector<LevelRecord> records_;
-    std::optional<TextureNames> names_;
-    PicturePack pictures_;
+    Campaign campaign_;
+    std::vector<std::array<std::string, 3>> environments_;
+    const Build* build_ = nullptr;                      // of program.exe
+    PicturePack pictures_;                              // offsets count from the start of the file
     std::string edition_;
 };
 } // namespace airxonix::formats

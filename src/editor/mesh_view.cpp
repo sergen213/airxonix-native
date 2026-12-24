@@ -17,9 +17,12 @@ float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 float length(Vec3 a) { return std::sqrt(dot(a, a)); }
 Vec3 unit(Vec3 a) { const float l = length(a); return l > 0 ? a * (1 / l) : Vec3{0, 1, 0}; }
-// The game's light (0x40D6F0): from (pi/4, -3 pi/8), diffuse 0.8, ambient 0.2.
-constexpr Vec3 kToLight{-0.2706f, 0.9239f, -0.2706f};
+// The game's light during play, for the objects, and its fixed shades for the field; see docs/rendering-analysis.md. It has no
+// near walls, because its camera never sees them; theirs is ours.
+constexpr Vec3 kToLight{-0.5f, 0.7071f, -0.5f};
 constexpr float kDiffuse = 0.8f, kAmbient = 0.2f;
+constexpr float kTopShade = 0.8f, kFarShade = 0.5f, kLeftShade = 0.4f, kRightShade = 0.6f, kNearShade = 0.7f, kFloorShade = 0.69f;
+constexpr float kPicturesPerCell = 1.f / 16, kFrameWidth = 4;
 } // namespace
 
 void Mesh::measure() {
@@ -77,117 +80,85 @@ Mesh frame_mesh(const axy::gfx::Frame& f, const std::vector<int>& draws) {
     return m;
 }
 
-Mesh level_mesh(const CustomLevel& level, const formats::Catalog* catalog, bool forest) {
-    using namespace rules;
+Mesh level_mesh(const CustomLevel& level, const formats::Catalog* catalog, int environment) {
     Mesh m;
-    const LevelRecord& r = level.record;
-    const auto texture = [&](std::vector<std::string> TextureNames::* names, uint32_t number) {
-        if (!catalog || !catalog->texture_names()) return -1;
-        const auto& list = (*catalog->texture_names()).*names;
-        const auto* item = number < list.size() ? catalog->find("texture/" + list[number]) : nullptr;
+    const auto texture = [&](size_t which) {
+        if (!catalog || environment < 1 || size_t(environment) > catalog->environments().size()) return -1;
+        const auto* item = catalog->find("texture/" + catalog->environments()[size_t(environment - 1)][which]);
         std::string error;
         const auto picture = item ? catalog->picture(*item, error) : std::nullopt;
         if (!picture) return -1;
         m.textures.push_back(to_image(*picture));
         return int(m.textures.size()) - 1;
     };
-    const auto colour = [](int t, Vec3 plain) { return t < 0 ? plain : Vec3{1, 1, 1}; };
-    const auto at = [](float angle, float radius, float y) { return Vec3{kCentre + radius * std::cos(angle), y, kCentre + radius * std::sin(angle)}; };
-
-    // Ground disc, fading into the forest as the game shades it.
-    int t = texture(&TextureNames::floor, r.floorTexture);
-    m.begin(t, colour(t, {0.6f, 0.53f, 0.4f}));
-    constexpr int kSides = 48;
-    const float rings[] = {0, 0.05f, 0.09f, 0.13f, 0.15f, 0.17f, 0.24f};
-    for (size_t k = 0; k + 1 < std::size(rings); ++k)
-        for (int i = 0; i < kSides; ++i) {
-            const auto base = uint32_t(m.vertices.size());
-            const float a = float(i) * 2 * kPi / kSides, b = float(i + 1) * 2 * kPi / kSides;
-            for (const auto& [angle, radius] : {std::pair{a, rings[k]}, {b, rings[k]}, {b, rings[k + 1]}, {a, rings[k + 1]}}) {
-                const Vec3 p = at(angle, radius, 0);
-                m.vertices.push_back({p, {0, 1, 0}, (p.x - 0.3f) * 30, (p.z - 0.3f) * 30, std::clamp((0.17f - radius) / 0.04f, 0.f, 1.f)});
+    const auto at = [](float x, float z, float y) { return Vec3{kFieldMinimum + x * kCellSize, y, kFieldMinimum + z * kCellSize}; };
+    const auto quad = [&](const std::array<Vec3, 4>& corners, const std::array<std::array<float, 2>, 4>& uv, Vec3 normal, float shade) { // uv in cells
+        const auto base = uint32_t(m.vertices.size());
+        for (size_t i = 0; i < 4; ++i) m.vertices.push_back({corners[i], normal, uv[i][0] * kPicturesPerCell, uv[i][1] * kPicturesPerCell, shade});
+        for (const uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(base + i);
+    };
+    const auto flat = [&](float x0, float z0, float x1, float z1, float y, float shade) {
+        quad({{at(x0, z0, y), at(x0, z1, y), at(x1, z1, y), at(x1, z0, y)}}, {{{x0, z0}, {x0, z1}, {x1, z1}, {x1, z0}}}, {0, 1, 0}, shade);
+    };
+    // Walls stand on an edge between two cells and look towards the open one; they show the lower quarter of the picture.
+    const auto wall = [&](float x0, float z0, float x1, float z1, Vec3 normal, float shade) {
+        const float along0 = x0 + z0, along1 = x1 + z1;
+        quad({{at(x0, z0, kFilledHeight), at(x0, z0, 0), at(x1, z1, 0), at(x1, z1, kFilledHeight)}}, {{{along0, 12}, {along0, 16}, {along1, 16}, {along1, 12}}}, normal, shade);
+    };
+    const CellSet ground = ground_at_start(level);
+    const auto filled = [&](int x, int z) { return !on_field(x, z) || ground[cell_index(x, z)]; };
+    const auto rows = [&](bool wanted, float y, float shade) { // merged along a row, as the game does it
+        for (int z = 0; z < kFieldCells; ++z)
+            for (int x = 0; x < kFieldCells; ++x) {
+                const int first = x;
+                while (x < kFieldCells && ground[cell_index(x, z)] == wanted) ++x;
+                if (x > first) flat(float(first), float(z), float(x), float(z + 1), y, shade);
             }
-            for (const uint32_t n : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(base + n);
-        }
+    };
+    int t = texture(0);
+    m.begin(t, t < 0 ? Vec3{0.5f, 0.5f, 0.52f} : Vec3{1, 1, 1});
+    rows(false, 0, kFloorShade);
     m.end();
-    if (forest) { // one-sided, so the near half never hides the field
-        t = texture(&TextureNames::forest, r.forestTexture);
-        m.begin(t, colour(t, {0.1f, 0.25f, 0.1f}));
-        for (int i = 0; i < kSides; ++i) {
-            const float a = float(i) * 2 * kPi / kSides, b = float(i + 1) * 2 * kPi / kSides;
-            const auto base = uint32_t(m.vertices.size());
-            const Vec3 inward = unit(Vec3{-std::cos((a + b) / 2), 0, -std::sin((a + b) / 2)});
-            const float u0 = float(i) * 8 / kSides, u1 = float(i + 1) * 8 / kSides;
-            m.vertices.push_back({at(a, 0.24f, 0.1f), inward, u0, 0.01f, 1});
-            m.vertices.push_back({at(a, 0.24f, 0), inward, u0, 1, 0.1f});
-            m.vertices.push_back({at(b, 0.24f, 0), inward, u1, 1, 0.1f});
-            m.vertices.push_back({at(b, 0.24f, 0.1f), inward, u1, 0.01f, 1});
-            for (const uint32_t n : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(base + n);
-        }
-        m.end();
-        m.parts.back().two_sided = false;
-    }
-    // Wall blocks with the shades of 0x4170F0.
-    t = texture(&TextureNames::wall, r.wallTexture);
-    m.begin(t, colour(t, {0.55f, 0.36f, 0.28f}));
-    constexpr float kHeight = 0.008f;
-    for (int z = 0; z < kGrid; ++z)
-        for (int x = 0; x < kGrid; ++x) {
-            if (!r.walls[z][x]) continue;
-            const float x0 = kGridOrigin + float(x) * kCell, x1 = x0 + kCell, z0 = kGridOrigin + float(z) * kCell, z1 = z0 + kCell;
-            m.add_quad({{{x0, kHeight, z0}, {x0, kHeight, z1}, {x1, kHeight, z1}, {x1, kHeight, z0}}}, {0, 1, 0}, 1, 1, 0.9f);
-            if (z == 0 || !r.walls[z - 1][x]) m.add_quad({{{x0, 0, z0}, {x0, kHeight, z0}, {x1, kHeight, z0}, {x1, 0, z0}}}, {0, 0, -1}, 1, 1, 0.7f);
-            if (z == kGrid - 1 || !r.walls[z + 1][x]) m.add_quad({{{x0, kHeight, z1}, {x0, 0, z1}, {x1, 0, z1}, {x1, kHeight, z1}}}, {0, 0, 1}, 1, 1, 0.3f);
-            if (x == 0 || !r.walls[z][x - 1]) m.add_quad({{{x0, kHeight, z0}, {x0, 0, z0}, {x0, 0, z1}, {x0, kHeight, z1}}}, {-1, 0, 0}, 1, 1, 0.6f);
-            if (x == kGrid - 1 || !r.walls[z][x + 1]) m.add_quad({{{x1, 0, z0}, {x1, kHeight, z0}, {x1, kHeight, z1}, {x1, 0, z1}}}, {1, 0, 0}, 1, 1, 0.4f);
-        }
+    t = texture(2);
+    m.begin(t, t < 0 ? Vec3{0.85f, 0.6f, 0.4f} : Vec3{1, 1, 1});
+    rows(true, kFilledHeight, kTopShade);
+    constexpr float kEnd = kFieldCells;
+    flat(-kFrameWidth, -kFrameWidth, kEnd + kFrameWidth, 0, kFilledHeight, kTopShade);
+    flat(-kFrameWidth, kEnd, kEnd + kFrameWidth, kEnd + kFrameWidth, kFilledHeight, kTopShade);
+    flat(-kFrameWidth, 0, 0, kEnd, kFilledHeight, kTopShade);
+    flat(kEnd, 0, kEnd + kFrameWidth, kEnd, kFilledHeight, kTopShade);
+    const auto runs = [&](auto&& stands, auto&& build) { // along one line of cell edges
+        for (int line = 0; line < kFieldCells; ++line)
+            for (int i = 0; i < kFieldCells; ++i) {
+                const int first = i;
+                while (i < kFieldCells && stands(line, i)) ++i;
+                if (i > first) build(float(line), float(first), float(i));
+            }
+    };
+    runs([&](int z, int x) { return !filled(x, z) && filled(x, z + 1); }, [&](float z, float a, float b) { wall(a, z + 1, b, z + 1, {0, 0, -1}, kFarShade); });
+    runs([&](int z, int x) { return !filled(x, z) && filled(x, z - 1); }, [&](float z, float a, float b) { wall(a, z, b, z, {0, 0, 1}, kNearShade); });
+    runs([&](int x, int z) { return !filled(x, z) && filled(x - 1, z); }, [&](float x, float a, float b) { wall(x, a, x, b, {1, 0, 0}, kLeftShade); });
+    runs([&](int x, int z) { return !filled(x, z) && filled(x + 1, z); }, [&](float x, float a, float b) { wall(x + 1, a, x + 1, b, {-1, 0, 0}, kRightShade); });
     m.end();
 
-    const auto lit = [](Vec3 n) { return kAmbient + kDiffuse * std::max(0.f, dot(n, kToLight)); };
-    const auto cylinder = [&](Point2 p, float radius, float height) {
-        constexpr int kFaces = 12;
-        for (int i = 0; i < kFaces; ++i) {
-            const float a = float(i) * 2 * kPi / kFaces, b = float(i + 1) * 2 * kPi / kFaces;
-            const Vec3 pa{p.x + radius * std::cos(a), 0, p.z + radius * std::sin(a)}, pb{p.x + radius * std::cos(b), 0, p.z + radius * std::sin(b)}, up{0, height, 0};
-            const Vec3 n{std::cos((a + b) / 2), 0, std::sin((a + b) / 2)};
-            m.add_quad({{pa + up, pa, pb, pb + up}}, n, 0.25f, 1, lit(n));
-        }
-    };
-    const auto cap = [&](Point2 p, float radius, float height) {
-        for (int i = 0; i < 12; i += 2) {
-            const auto corner = [&](int k) { const float a = float(k) * 2 * kPi / 12; return Vec3{p.x + radius * std::cos(a), height, p.z + radius * std::sin(a)}; };
-            m.add_quad({{{p.x, height, p.z}, corner(i), corner(i + 1), corner(i + 2)}}, {0, 1, 0}, 1, 1, lit({0, 1, 0}));
-        }
-    };
-    const auto ball = [&](Point2 p, float radius, int rows) {
-        for (int j = 0; j < rows; ++j)
-            for (int i = 0; i < 2 * rows; ++i) {
+    const auto sphere = [&](Vec3 middle, float radius, Vec3 rgb) {
+        constexpr int kRows = 8;
+        m.begin(-1, rgb);
+        for (int j = 0; j < kRows; ++j)
+            for (int i = 0; i < 2 * kRows; ++i) {
                 const auto corner = [&](int column, int row) {
-                    const float a = float(column) * kPi / float(rows), b = float(row) * kPi / float(rows);
+                    const float a = float(column) * kPi / kRows, b = float(row) * kPi / kRows;
                     return Vec3{std::sin(b) * std::cos(a), std::cos(b), std::sin(b) * std::sin(a)};
                 };
-                const Vec3 n = unit(corner(i, j) + corner(i + 1, j) + corner(i, j + 1) + corner(i + 1, j + 1)), c{p.x, radius, p.z};
-                m.add_quad({{c + corner(i, j) * radius, c + corner(i, j + 1) * radius, c + corner(i + 1, j + 1) * radius, c + corner(i + 1, j) * radius}}, n, 0.25f, 0.25f, lit(n));
+                const Vec3 n = unit(corner(i, j) + corner(i + 1, j) + corner(i, j + 1) + corner(i + 1, j + 1));
+                m.add_quad({{middle + corner(i, j) * radius, middle + corner(i, j + 1) * radius, middle + corner(i + 1, j + 1) * radius, middle + corner(i + 1, j) * radius}}, n, 0, 0, kAmbient + kDiffuse * std::max(0.f, dot(n, kToLight)));
             }
-    };
-    t = texture(&TextureNames::bark, r.barkTexture);
-    m.begin(t, colour(t, {0.35f, 0.24f, 0.14f}));
-    for (const Point2 p : points(r.stumps)) cylinder(p, 0.0055f, 0.007f);
-    m.end();
-    m.begin(-1, {0.8f, 0.6f, 0.36f});
-    for (const Point2 p : points(r.stumps)) cap(p, 0.0055f, 0.007f);
-    m.end();
-    t = texture(&TextureNames::stone, r.stoneTexture);
-    m.begin(t, colour(t, {0.55f, 0.55f, 0.58f}));
-    for (const Point2 p : points(r.stones)) ball(p, 0.003f, 4);
-    m.end();
-    for (size_t i = 0; i < level.fruit_places.size(); ++i) {
-        const bool apple = i < r.appleCount, cherry = !apple && i < size_t(r.appleCount) + r.cherryCount;
-        t = apple ? texture(&TextureNames::apple, r.appleTexture) : cherry ? texture(&TextureNames::cherry, r.cherryTexture) : texture(&TextureNames::mushroom, r.mushroomTexture);
-        m.begin(t, colour(t, apple ? Vec3{0.9f, 0.8f, 0.1f} : cherry ? Vec3{0.55f, 0.05f, 0.2f} : Vec3{0.9f, 0.2f, 0.1f}));
-        ball(level.fruit_places[i], 0.0032f, 8);
         m.end();
-    }
+    };
+    constexpr float kBallRadius = 0.0049f;
+    for (const BallStart& b : level.ball_starts) sphere(at(b.at.x, b.at.z, kBallRadius), kBallRadius, b.hard ? Vec3{0.89f, 0.33f, 0.24f} : Vec3{0.26f, 0.67f, 0.84f});
+    const auto start = level.player_start.value_or(rules::kOriginalStart);
+    sphere(at(float(start.x) + 0.5f, float(start.z) + 0.5f, kFilledHeight + 0.005f), 0.005f, {0.16f, 0.75f, 0.67f});
     m.measure();
     return m;
 }
@@ -210,7 +181,7 @@ void MeshView::fit() {
 }
 MeshView::View MeshView::view() const {
     const float yaw = yaw_ * kPi / 180, pitch = pitch_ * kPi / 180;
-    const Vec3 forward{std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch)}; // yaw 0 looks towards the exit
+    const Vec3 forward{std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch)}; // yaw 0 looks away from the viewer, as in the game
     const Vec3 right{std::cos(yaw), 0, -std::sin(yaw)};
     return {target_ - forward * distance_, right, cross(forward, right), forward, float(std::min(width(), height())), float(width()) / 2, float(height()) / 2, distance_ * 0.02f};
 }
@@ -284,7 +255,7 @@ void MeshView::render() {
                         const float q = wa * a.z + wb * b.z + wd * d.z;
                         float& depth = depth_[size_t(y) * size_t(w) + size_t(x)];
                         if (q <= depth) continue;
-                        const float z = 1 / q, shade = std::max(0.f, (wa * a.shade + wb * b.shade + wd * d.shade) * z) * options_.day;
+                        const float z = 1 / q, shade = std::max(0.f, (wa * a.shade + wb * b.shade + wd * d.shade) * z);
                         float r = 0.8f, g = 0.8f, bl = 0.8f;
                         if (texture) {
                             const float u = (wa * a.u + wb * b.u + wd * d.u) * z, v = (wa * a.v + wb * b.v + wd * d.v) * z;

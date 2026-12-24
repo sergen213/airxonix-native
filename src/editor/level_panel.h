@@ -6,7 +6,7 @@
 #include "editor/mesh_view.h"
 
 class QCheckBox;
-class QSlider;
+class QComboBox;
 namespace airxonix::editor {
 class LevelPanel final : public QWidget {
     Q_OBJECT
@@ -18,14 +18,15 @@ public:
     void show_3d();
     void set_layer(Layer, bool on);
 private:
+    int environment() const;                        // whose pictures to show
     void rebuild();
     MapView* map_;
     MeshView* mesh_;
     QTabWidget* tabs_;
-    QSlider* time_;
+    QComboBox* pictures_;
     std::map<Layer, QCheckBox*> boxes_;
     std::shared_ptr<const formats::Catalog> catalog_;
     CustomLevel level_;
-    bool stale_ = true, fresh_ = true, forest_ = true;
+    bool stale_ = true, fresh_ = true;
 };
 } // namespace airxonix::editor

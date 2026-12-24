@@ -5,7 +5,7 @@
 
 namespace airxonix::formats {
 namespace {
-constexpr uint32_t kPictureHeader = 16;
+constexpr uint32_t kPictureHeader = 16, kUnnamed = 0xffffffff;
 
 std::string name_of(uint32_t tag) {
     std::string s(4, '\0');
@@ -28,7 +28,7 @@ PicturePack read_picture_pack(Bytes file) {
     while (p.entries.size() < kMaxPackEntries) {
         Reader r(file, at);
         const auto size = r.read<uint32_t>();
-        if (!r.ok()) { p.error = std::format("the file ends at {} without an end mark", file.size()); break; }
+        if (!r.ok()) { p.error = std::format("the list ends at {} without an end mark", file.size()); break; }
         if (size == 0) { p.complete = true; at += 4; break; }
         const auto tag = r.read<uint32_t>(), width = r.read<uint32_t>(), height = r.read<uint32_t>();
         if (!r.ok()) { p.error = std::format("record {} at offset {} is cut off", p.entries.size(), at); break; }
@@ -64,13 +64,14 @@ Picture decode(const PackedPicture& e) {
 SoundBank read_sound_bank(Bytes index, Bytes samples) {
     SoundBank b;
     Reader r(index);
-    size_t at = 0;
+    size_t at = 0; // every turn reads eight bytes, so a damaged list ends too
     while (b.entries.size() < kMaxPackEntries) {
         const auto tag = r.read<uint32_t>();
         if (!r.ok()) { b.error = std::format("the index ends at {} without an end mark", index.size()); break; }
         if (tag == 0) { b.complete = true; break; }
         const auto size = r.read<uint32_t>();
         if (!r.ok()) { b.error = std::format("index entry {} is cut off", b.entries.size()); break; }
+        if (tag == kUnnamed) { at += size; continue; }
         Sound s{name_of(tag), at, size, false, {}};
         if (at <= samples.size() && size <= samples.size() - at) { s.present = true; s.samples = samples.subspan(at, size); }
         else if (b.error.empty()) b.error = std::format("sound {} ({}) needs bytes {} to {}, the sample file has {}", b.entries.size(), s.name, at, at + size, samples.size());
@@ -79,6 +80,7 @@ SoundBank read_sound_bank(Bytes index, Bytes samples) {
     }
     if (b.entries.size() == kMaxPackEntries) b.complete = true;
     b.used = std::min(at, samples.size());
+    b.index_used = r.position();
     return b;
 }
 } // namespace airxonix::formats

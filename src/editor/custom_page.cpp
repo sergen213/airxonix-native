@@ -19,6 +19,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QSpinBox>
 #include <QToolBar>
 #include <QTreeWidget>
 #include <algorithm>
@@ -32,7 +33,8 @@ namespace fs = std::filesystem;
 namespace airxonix::editor {
 namespace {
 constexpr int kPath = Qt::UserRole;
-const char* const kLevelFiles = "Levels (*.axylevel);;Level packages (*.axypack)";
+const char* const kLevelFiles = "Levels (*.axxlevel);;Level packages (*.axxpack)";
+constexpr double kOriginalSecond = 1.024; // the panel counts in 1024 ms
 QString path_text(const fs::path& p) { return QString::fromStdString(p.string()); }
 
 class CustomPage final : public Page {
@@ -62,7 +64,7 @@ public:
 
         panel_->set_catalog(project.catalog());
         panel_->set_layer(kGridLines, true);
-        connect(&project, &Project::catalog_changed, this, [this] { panel_->set_catalog(project.catalog()); show_pictures(); refresh(); });
+        connect(&project, &Project::catalog_changed, this, [this] { panel_->set_catalog(project.catalog()); refresh(); });
         connect(&project, &Project::running_changed, this, [this] { refresh(); });
         connect(&document_, &LevelDocument::changed, this, [this] { refresh(); });
         connect(canvas_, &LevelCanvas::selection_changed, this, [this] { show_selection(); });
@@ -72,7 +74,6 @@ public:
             if (i->data(0, kPath).isValid()) canvas_->show_point({i->data(0, kPath).toFloat(), i->data(0, kPath + 1).toFloat()});
         });
         list_files();
-        show_pictures();
         refresh();
     }
     bool open(const QString& file, QString& error) override {
@@ -80,7 +81,7 @@ public:
         std::string e;
         std::optional<CustomLevel> level;
         fs::path from;
-        if (path.extension() == ".axypack") {
+        if (path.extension() == ".axxpack") {
             auto pack = load_pack(path, e);
             if (pack && pack->levels.size() > 1 && isVisible()) {
                 QStringList names;
@@ -108,7 +109,7 @@ private:
     QWidget* make_browser() {
         files_ = new QListWidget;
         auto* fresh = new QPushButton("New level"), *open_button = new QPushButton("Open file…"), *pack = new QPushButton("Package…");
-        pack->setToolTip("Puts levels into one *.axypack file. It holds only your own work, no part of the game.");
+        pack->setToolTip("Puts levels into one *.axxpack file. It holds only your own work, no part of the game.");
         auto* w = new QWidget;
         auto* l = new QVBoxLayout(w);
         l->setContentsMargins(0, 0, 0, 0);
@@ -133,13 +134,14 @@ private:
         rows->addWidget(tool_bar);
         auto* group = new QActionGroup(this);
         const struct { Tool tool; const char *name, *help; QKeySequence key; } tools[] = {
-            {Tool::Select, "Select", "Click an object to move it, drag over cells to select an area", QKeySequence("V")},
-            {Tool::Wall, "Wall", "Draw wall blocks; the right button removes them", QKeySequence("W")},
-            {Tool::Erase, "Erase", "Remove walls and objects", QKeySequence("E")},
-            {Tool::Stone, "Stone", "Place a stone", QKeySequence("S")},
-            {Tool::Stump, "Stump", "Place a tree stump", QKeySequence("T")},
-            {Tool::Fruit, "Fruit", "Give the next fruit a first place", QKeySequence("F")},
-            {Tool::Start, "Start", "Place the start of the snake", QKeySequence("A")},
+            {Tool::Select, "Select", "Click an object to move it, drag the blue dot of a ball to turn it, drag over cells to select an area", QKeySequence("V")},
+            {Tool::Fill, "Fill", "Draw filled ground; the right button opens it again", QKeySequence("F")},
+            {Tool::Erase, "Erase", "Open drawn cells, remove balls and obstacles", QKeySequence("E")},
+            {Tool::Rectangle, "Square", "Place a square obstacle: press at its centre and drag to its size", QKeySequence("R")},
+            {Tool::Circle, "Circle", "Place a round obstacle: press at its centre and drag to its size", QKeySequence("C")},
+            {Tool::SoftBall, "Soft ball", "Place a ball; drag on to give its direction", QKeySequence("B")},
+            {Tool::HardBall, "Hard ball", "Place a ball that breaks filled ground; drag on to give its direction", QKeySequence("H")},
+            {Tool::Start, "Start", "Place the player, on filled ground", QKeySequence("A")},
         };
         for (const auto& t : tools) {
             auto* a = tool_bar->addAction(t.name);
@@ -154,11 +156,16 @@ private:
         }
         tool_bar->addSeparator();
         auto* snap = new QComboBox;
-        for (const auto& [name, step] : {std::pair{"Snap to cells", rules::kCell}, {"Snap to half cells", rules::kCell / 2}, {"Snap to 0.001", 0.001f}, {"No snapping", 0.f}}) snap->addItem(name, step);
-        snap->setCurrentIndex(1);
+        for (const auto& [name, step] : {std::pair{"Snap to cells", 1.f}, {"Snap to half cells", 0.5f}, {"No snapping", 0.f}}) snap->addItem(name, step);
         snap->setToolTip("Alt while dragging moves freely");
         connect(snap, &QComboBox::currentIndexChanged, this, [this, snap] { canvas_->set_snap(snap->currentData().toFloat()); });
         tool_bar->addWidget(snap);
+        auto* brush = new QSpinBox;
+        brush->setRange(1, 16);
+        brush->setPrefix("Brush ");
+        brush->setToolTip("Side of the square that Fill and Erase draw with, in cells");
+        connect(brush, &QSpinBox::valueChanged, this, [this](int cells) { canvas_->set_brush(cells); });
+        tool_bar->addWidget(brush);
         const auto action = [&](const char* name, QKeySequence key, auto&& f) {
             auto* a = bar->addAction(name);
             a->setShortcut(key);
@@ -172,6 +179,9 @@ private:
         action("Copy", QKeySequence::Copy, [this] { canvas_->copy(); });
         action("Cut", QKeySequence::Cut, [this] { canvas_->copy(); canvas_->delete_selection(); });
         action("Paste", QKeySequence::Paste, [this] { canvas_->paste(); });
+        bar->addSeparator();
+        action("Obstacles to cells", {}, [this] { document_.obstacles_to_cells(); })->setToolTip("Turns the obstacles into drawn cells, so that five others fit");
+        action("Size of the field…", {}, [this] { frame(); })->setToolTip("Fills the ground outside a smaller field");
         bar->addSeparator();
         action("Save", QKeySequence::Save, [this] { save(false); });
         action("Save as…", QKeySequence::SaveAs, [this] { save(true); });
@@ -197,8 +207,18 @@ private:
         connect(box, &QDoubleSpinBox::valueChanged, this, [this, name, set](double v) { if (!loading_) document_.edit("Change " + name.toLower(), [&](CustomLevel& l) { set(l, v); }); });
         loaders_.push_back([box, get](const CustomLevel& l) { box->setValue(get(l)); });
     }
-    void count(QFormLayout* form, const char* name, uint32_t LevelRecord::* field, uint32_t most, const char* help = "") {
-        number(form, name, 0, most, 0, 1, {}, help, [field](const CustomLevel& l) { return double(l.record.*field); }, [field](CustomLevel& l, double v) { l.record.*field = uint32_t(v); });
+    void count(QFormLayout* form, const char* name, int8_t LevelRecord::* field, int most, const QString& suffix, const char* help) {
+        number(form, name, 0, most, 0, 1, suffix, help, [field](const CustomLevel& l) { return double(l.record.*field); }, [field](CustomLevel& l, double v) { l.record.*field = int8_t(v); });
+    }
+    QDoubleSpinBox* selection_box(QFormLayout* form, const char* name, double low, double high, int digits, const QString& suffix) {
+        auto* box = new QDoubleSpinBox;
+        box->setRange(low, high);
+        box->setDecimals(digits);
+        box->setSuffix(suffix);
+        box->setKeyboardTracking(false);
+        form->addRow(name, box);
+        connect(box, &QDoubleSpinBox::valueChanged, this, [this] { if (!loading_) change_selection(); });
+        return box;
     }
     QWidget* make_properties() {
         auto* inner = new QWidget;
@@ -208,15 +228,13 @@ private:
         QFormLayout* f = group("Selected object");
         selection_ = new QLabel("nothing");
         f->addRow("Object", selection_);
-        for (QDoubleSpinBox** box : {&at_x_, &at_z_}) {
-            *box = new QDoubleSpinBox;
-            (*box)->setRange(0.3, 0.7);
-            (*box)->setDecimals(4);
-            (*box)->setSingleStep(0.001);
-            (*box)->setKeyboardTracking(false);
-            f->addRow(box == &at_x_ ? "x (west to east)" : "z (entrance to exit)", *box);
-            connect(*box, &QDoubleSpinBox::valueChanged, this, [this] { if (!loading_) document_.move(canvas_->selected(), {float(at_x_->value()), float(at_z_->value())}, -1); });
-        }
+        at_x_ = selection_box(f, "x (from the left)", kPlayerMinimumCell, kPlayerMaximumCell + 1, 2, " cells");
+        at_z_ = selection_box(f, "z (from the front)", kPlayerMinimumCell, kPlayerMaximumCell + 1, 2, " cells");
+        heading_ = selection_box(f, "Direction", 0, 359.99, 1, "°");
+        heading_->setToolTip("0 = to the right, 90 = away from the viewer");
+        heading_->setWrapping(true);
+        size_ = selection_box(f, "Size", 1, kFieldCells / 2, 0, " cells");
+        size_->setToolTip("Radius, or half the side of a square");
 
         f = group("Level");
         const auto line = [&](const char* name, std::string CustomLevel::* field) {
@@ -229,55 +247,48 @@ private:
         line("Name", &CustomLevel::name);
         line("Author", &CustomLevel::author);
         line("Description", &CustomLevel::description);
-        auto* camera = new QComboBox;
-        camera->addItems({"Close (Stroll, Thicket, Rainforest)", "Distant (Park, Woodlot, Jungle)"});
-        camera->setToolTip("A note for players: the mode chosen in the game's own menu decides");
-        f->addRow("Made for camera", camera);
-        connect(camera, &QComboBox::activated, this, [this](int i) { document_.edit("Change camera", [&](CustomLevel& level) { level.distant_camera = i; }); });
-        loaders_.push_back([camera](const CustomLevel& level) { camera->setCurrentIndex(level.distant_camera); });
 
-        f = group("Start and goal");
-        number(f, "Heading", 0, 359, 0, 15, "°", "0 = east, 90 = towards the exit", [](const CustomLevel& c) { return c.start_heading; }, [](CustomLevel& c, double v) { c.start_heading = float(v); });
-        number(f, "Length at start", 0.04, 1, 2, 0.02, {}, "0.04 in the original; a fruit adds 0.02", [](const CustomLevel& c) { return c.start_length; }, [](CustomLevel& c, double v) { c.start_length = float(v); });
-        number(f, "Required length", 0, rules::kMaxRequiredLength / 10.0, 1, 0.1, {}, "Beyond this length the courier brings the key", [](const CustomLevel& c) { return c.record.requiredLength / 10.0; }, [](CustomLevel& c, double v) { c.record.requiredLength = int32_t(std::lround(v * 10)); });
+        f = group("Goal");
+        number(f, "Time limit", rules::kMinimumTimeLimit, rules::kMaximumTimeLimit, 0, 5, {}, QString("As the panel counts: one is %1 s. 60 in the original").arg(kOriginalSecond), [](const CustomLevel& c) { return double(c.time_limit); }, [](CustomLevel& c, double v) { c.time_limit = int(v); });
+        number(f, "Part to capture", 1, 100, 0, 5, " %", "Of what the original would ask for on this ground. The panel counts to 100 for this part", [](const CustomLevel& c) { return double(c.required_percent); }, [](CustomLevel& c, double v) { c.required_percent = int(v); });
         need_ = new QLabel;
-        f->addRow("Fruit needed", need_);
-        number(f, "Time limit", 20, double(rules::kTimeLimit), 1, 5, " s", "The original's limit is the longest possible", [](const CustomLevel& c) { return double(c.time_limit); }, [](CustomLevel& c, double v) { c.time_limit = v > 110.5 ? rules::kTimeLimit : float(v); });
-        number(f, "Key speed", 0, 20, 0, 1, {}, "0 = lies still, 6 = as fast as the cruising snake", [](const CustomLevel& c) { return c.record.keyCrawlSpeed; }, [](CustomLevel& c, double v) { c.record.keyCrawlSpeed = int32_t(v); });
-        auto* bonus = new QComboBox;
-        bonus->addItems({"None", "Life", "Time", "Score"});
-        f->addRow("Bonus", bonus);
-        connect(bonus, &QComboBox::activated, this, [this](int i) { document_.edit("Change bonus", [&](CustomLevel& c) { c.record.bonusKind = uint32_t(i); }); });
-        loaders_.push_back([bonus](const CustomLevel& c) { bonus->setCurrentIndex(int(std::min<uint32_t>(c.record.bonusKind, 3))); });
-        number(f, "Bonus speed", 0, 20, 0, 1, {}, "", [](const CustomLevel& c) { return c.record.bonusCrawlSpeed; }, [](CustomLevel& c, double v) { c.record.bonusCrawlSpeed = int32_t(v); });
+        f->addRow("Cells to capture", need_);
 
-        f = group("Fruit");
-        count(f, "Apples", &LevelRecord::appleCount, 38);
-        count(f, "Cherries", &LevelRecord::cherryCount, 38);
-        count(f, "Mushrooms", &LevelRecord::mushroomCount, 38);
-        f = group("Creatures");
-        count(f, "Forest monsters", &LevelRecord::monsterCount, rules::kMaxMonsters, "Catch the snake near the forest, everywhere after dusk");
-        count(f, "Wasps", &LevelRecord::waspCount, rules::kMaxWasps, "Sting the nose: the snake gets shorter");
-        count(f, "Thieves", &LevelRecord::thiefCount, rules::kMaxThieves, "Flies that destroy fruit");
-        count(f, "Spiders", &LevelRecord::spiderCount, rules::kMaxSpiders, "Hang on threads and jump at the nose");
-        count(f, "Beetles", &LevelRecord::beetleCount, rules::kMaxBeetles, "Wait at the edge and lunge");
-        count(f, "Butterflies", &LevelRecord::butterflyCount, rules::kMaxButterflies, "Decoration");
+        f = group("Balls");
+        for (const bool hard : {false, true})
+            number(f, hard ? "Hard balls" : "Soft balls", 0, kBallCapacity, 0, 1, {}, hard ? "Break the filled cells they bounce off" : "Balls without a place of their own are put down at random", [hard](const CustomLevel& c) { return double(hard ? c.record.hard_ball_count : c.record.soft_ball_count); },
+                [hard](CustomLevel& c, double v) { set_ball_count(c, hard, int(v)); });
+        count(f, "Ball speed", &LevelRecord::ball_speed, INT8_MAX, " cells/s", "8 to 18 in the original; the player makes 30");
+        f = group("Other enemies");
+        count(f, "Mines", &LevelRecord::mine_count, kMineCapacity, {}, "Run on filled ground");
+        count(f, "Mine speed", &LevelRecord::mine_speed, INT8_MAX, " cells/s", "8 to 18 in the original");
+        count(f, "Chaser speed", &LevelRecord::chaser_speed, INT8_MAX, {}, "Flies after the player. 0 = none, 6 to 14 in the original; 47 is as fast as the player");
+        count(f, "Digger speed", &LevelRecord::digger_speed, INT8_MAX, {}, "Opens filled ground, already while the level is shown. 0 = none, 8 to 15 in the original");
 
-        f = group("Environment and light");
-        for (const TextureSlot& s : texture_slots()) {
-            auto* box = new QComboBox;
-            QString name = s.field;
-            name[0] = name[0].toUpper();
-            f->addRow(name, box);
-            connect(box, &QComboBox::activated, this, [this, name, value = s.value](int i) { document_.edit("Change " + name.toLower(), [&](CustomLevel& c) { c.record.*value = uint32_t(i); }); });
-            loaders_.push_back([box, value = s.value](const CustomLevel& c) { box->setCurrentIndex(int(c.record.*value)); });
-            pictures_.emplace_back(&s, box);
+        f = group("First bonuses");
+        for (size_t kind = 0; kind < kBonusCount; ++kind) {
+            constexpr const char* kNames[] = {"Score", "Time", "Life", "Slow", "Accelerator", "Surprise"};
+            auto* box = new QDoubleSpinBox;
+            box->setRange(0, rules::kMaximumBonusDelay / 1000.0);
+            box->setDecimals(1);
+            box->setSuffix(" s");
+            box->setSpecialValueText("as in the original");
+            box->setToolTip("Time from the start of play until it appears for the first time. The place is random");
+            box->setKeyboardTracking(false);
+            f->addRow(kNames[kind], box);
+            connect(box, &QDoubleSpinBox::valueChanged, this, [this, kind](double v) { if (!loading_) document_.edit("Change bonus", [&](CustomLevel& c) { c.first_bonus_delays[kind] = int(std::lround(v * 1000)); }); });
+            loaders_.push_back([box, kind](const CustomLevel& c) { box->setValue(c.first_bonus_delays[kind] / 1000.0); });
         }
-        auto* storm = new QCheckBox("Thunderstorm: blue-less light, lightning and thunder");
-        f->addRow(storm);
-        connect(storm, &QCheckBox::clicked, this, [this](bool on) { document_.edit("Change weather", [&](CustomLevel& c) { c.record.thunderstorm = on; }); });
-        loaders_.push_back([storm](const CustomLevel& c) { storm->setChecked(c.record.thunderstorm != 0); });
-        auto* fixed = new QLabel("Fixed by the game: size of the field, the exit in the north, the snake's speed, places of the creatures. The courier drops the key at a random free place.");
+
+        f = group("Environment");
+        auto* pictures = new QComboBox;
+        pictures->addItem("one of twelve by chance");
+        for (int i = 1; i <= rules::kEnvironments; ++i) pictures->addItem(QString("set %1").arg(i));
+        pictures->setToolTip("Sets of pictures in the player's own copy of the game: background, open and filled ground");
+        f->addRow("Pictures", pictures);
+        connect(pictures, &QComboBox::activated, this, [this](int i) { document_.edit("Change pictures", [&](CustomLevel& c) { c.environment = i; }); });
+        loaders_.push_back([pictures](const CustomLevel& c) { pictures->setCurrentIndex(c.environment); });
+        auto* fixed = new QLabel("Fixed by the game: 64 x 64 cells with a filled edge, speed of the player, where mines, digger and chaser come from, places of the bonuses. After a lost life the player comes back at the middle of the near edge.");
         fixed->setWordWrap(true);
         l->addWidget(fixed);
         l->addStretch(1);
@@ -290,32 +301,15 @@ private:
     }
 
     // ---- keeping the page up to date -----------------------------------------------------------------
-    void show_pictures() { // the names and small previews of the user's own textures
-        const auto c = project.catalog();
-        for (auto& [slot, box] : pictures_) {
-            const QSignalBlocker quiet(box);
-            const int kept = box->currentIndex();
-            box->clear();
-            for (uint32_t i = 0; i < slot->count; ++i) {
-                QIcon icon;
-                std::string error;
-                if (c->texture_names())
-                    if (const auto* item = c->find("texture/" + ((*c->texture_names()).*slot->names)[i]))
-                        if (const auto p = c->picture(*item, error)) icon = QPixmap::fromImage(to_image(*p)).scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                box->addItem(icon, QString("Picture %1").arg(i + 1));
-            }
-            box->setCurrentIndex(std::max(kept, 0));
-        }
-    }
     void refresh() {
         const CustomLevel& level = document_.level();
         loading_ = true;
         for (const auto& load : loaders_) load(level);
         loading_ = false;
-        need_->setText(QString::number(fruits_needed(level.record.requiredLength, level.start_length)));
         panel_->set_level(level);
+        need_->setText(QString("%1 of %2 open").arg(canvas_->analysis().goal).arg(canvas_->analysis().open_count));
         auto list = validate(level);
-        if (copies_original(level.record, project.catalog()->records())) list.insert(list.begin(), {Severity::Error, "copy", "Walls, stones and stumps are those of an original level. Custom levels must be your own work.", std::nullopt});
+        if (copies_original(level, project.catalog()->campaign().records)) list.insert(list.begin(), {Severity::Error, "copy", "The ground is that of an original level. Custom levels must be your own work.", std::nullopt});
         problems_->clear();
         for (const Problem& p : list) {
             auto* row = new QTreeWidgetItem(problems_, {severity_text(p.severity), text(p.text)});
@@ -324,7 +318,7 @@ private:
         }
         good_ = playable(list);
         if (list.empty()) (new QTreeWidgetItem(problems_, {"Good", "Ready to play: nothing blocks the way, everything has room."}))->setForeground(0, QColor(60, 160, 80));
-        const bool ready = good_ && !project.catalog()->records().empty() && !project.running();
+        const bool ready = good_ && !project.catalog()->campaign().empty() && !project.running();
         check_->setEnabled(ready);
         playtest_->setEnabled(ready);
         undo_->setEnabled(document_.undo_stack().canUndo());
@@ -339,23 +333,61 @@ private:
         const auto p = document_.position(o);
         loading_ = true;
         const auto area = canvas_->area();
-        const char* names[] = {"nothing", "stone", "stump", "fruit", "start"};
-        selection_->setText(area ? QString("area of %1 x %2 cells").arg(area->width()).arg(area->height()) : p && o.kind != ObjectKind::Start ? QString("%1 %2").arg(names[size_t(o.kind)]).arg(o.index + 1) : QString(names[size_t(o.kind)]));
+        const auto list = obstacles_of(document_.level().record);
+        const bool ball = p && o.kind == ObjectKind::Ball, obstacle = p && o.kind == ObjectKind::Obstacle;
+        selection_->setText(area ? QString("area of %1 x %2 cells").arg(area->width()).arg(area->height()) : ball ? QString("%1 ball").arg(document_.level().ball_starts[size_t(o.index)].hard ? "hard" : "soft")
+            : obstacle ? QString("%1 %2").arg(list[size_t(o.index)].shape == ObstacleShape::Circle ? "circle" : "square").arg(o.index + 1) : p ? QString("start of the player") : QString("nothing"));
         for (QDoubleSpinBox* b : {at_x_, at_z_}) b->setEnabled(p.has_value());
+        heading_->setEnabled(ball);
+        size_->setEnabled(obstacle);
         if (p) { at_x_->setValue(p->x); at_z_->setValue(p->z); }
+        if (ball) heading_->setValue(document_.level().ball_starts[size_t(o.index)].heading);
+        if (obstacle) size_->setValue(list[size_t(o.index)].half_size);
         loading_ = false;
+    }
+    void change_selection() {
+        const ObjectRef o = canvas_->selected();
+        const int stroke = document_.new_stroke();
+        document_.move(o, {float(at_x_->value()), float(at_z_->value())}, stroke);
+        if (o.kind == ObjectKind::Ball) document_.turn_ball(o.index, float(heading_->value()), stroke);
+        if (o.kind == ObjectKind::Obstacle) {
+            Obstacle now = obstacles_of(document_.level().record)[size_t(o.index)];
+            now.half_size = int(size_->value());
+            document_.change_obstacle(o.index, now, stroke);
+        }
+        show_selection();
+    }
+    void frame() {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Size of the field");
+        auto* form = new QFormLayout(&dialog);
+        QSpinBox* sides[2];
+        for (int i = 0; i < 2; ++i) {
+            sides[i] = new QSpinBox;
+            sides[i]->setRange(8, kFieldCells - 2);
+            sides[i]->setSingleStep(2);
+            sides[i]->setValue(kFieldCells - 2);
+            sides[i]->setSuffix(" cells");
+            form->addRow(i ? "Depth" : "Width", sides[i]);
+        }
+        form->addRow(new QLabel("The game's field always has 64 x 64 cells. The ground outside the size chosen here is filled."));
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        form->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (dialog.exec() == QDialog::Accepted) document_.frame(sides[0]->value(), sides[1]->value());
     }
     void list_files() {
         files_->clear();
         std::error_code ec;
         std::vector<fs::path> found;
         for (fs::directory_iterator it(project.level_dir(), ec), end; !ec && it != end && found.size() < 2000; it.increment(ec))
-            if (it->path().extension() == ".axylevel" || it->path().extension() == ".axypack") found.push_back(it->path());
+            if (it->path().extension() == ".axxlevel" || it->path().extension() == ".axxpack") found.push_back(it->path());
         std::ranges::sort(found);
         for (const fs::path& p : found) {
             std::string e;
             const auto level = load_level(p, e);
-            auto* row = new QListWidgetItem(level ? text(p.extension() == ".axypack" ? p.filename().string() : level->name) : path_text(p.filename()) + " (damaged)", files_);
+            auto* row = new QListWidgetItem(level ? text(p.extension() == ".axxpack" ? p.filename().string() : level->name) : path_text(p.filename()) + " (damaged)", files_);
             row->setToolTip(level ? path_text(p) : text(e));
             row->setData(kPath, path_text(p));
         }
@@ -383,9 +415,9 @@ private:
         fs::create_directories(project.level_dir(), ec);
         fs::path path = document_.path();
         if (ask || path.empty()) {
-            QString f = QFileDialog::getSaveFileName(this, "Save level", path_text(path.empty() ? proposed(".axylevel") : path), "Levels (*.axylevel)");
+            QString f = QFileDialog::getSaveFileName(this, "Save level", path_text(path.empty() ? proposed(".axxlevel") : path), "Levels (*.axxlevel)");
             if (f.isEmpty()) return false;
-            if (!f.endsWith(".axylevel")) f += ".axylevel";
+            if (!f.endsWith(".axxlevel")) f += ".axxlevel";
             path = f.toStdString();
         }
         QString error;
@@ -399,7 +431,7 @@ private:
         dialog.setWindowTitle("Package levels");
         auto* list = new QListWidget;
         for (int i = 0; i < files_->count(); ++i) {
-            if (!files_->item(i)->data(kPath).toString().endsWith(".axylevel")) continue;
+            if (!files_->item(i)->data(kPath).toString().endsWith(".axxlevel")) continue;
             auto* row = new QListWidgetItem(files_->item(i)->text(), list);
             row->setData(kPath, files_->item(i)->data(kPath));
             row->setCheckState(files_->item(i) == files_->currentItem() ? Qt::Checked : Qt::Unchecked);
@@ -420,23 +452,21 @@ private:
             if (list->item(i)->checkState() != Qt::Checked) continue;
             std::string e;
             auto level = load_level(list->item(i)->data(kPath).toString().toStdString(), e);
-            if (level && !playable(validate(*level))) e = level->name + " has errors";
-            if (level && copies_original(level->record, project.catalog()->records())) e = level->name + " is a copy of an original level";
             if (!e.empty()) { QMessageBox::warning(this, "Not packaged", text(e)); return; }
             pack.levels.push_back(std::move(*level));
         }
-        QString f = QFileDialog::getSaveFileName(this, "Save package", path_text(project.level_dir() / (pack.name + ".axypack")), "Level packages (*.axypack)");
+        QString f = QFileDialog::getSaveFileName(this, "Save package", path_text(project.level_dir() / (pack.name + ".axxpack")), "Level packages (*.axxpack)");
         if (f.isEmpty()) return;
-        if (!f.endsWith(".axypack")) f += ".axypack";
+        if (!f.endsWith(".axxpack")) f += ".axxpack";
         std::string e;
-        if (!save_pack(pack, f.toStdString(), e)) { QMessageBox::warning(this, "Not packaged", text(e)); return; }
+        if (!save_pack(pack, f.toStdString(), project.catalog()->campaign().records, e)) { QMessageBox::warning(this, "Not packaged", text(e)); return; }
         Q_EMIT status(QString("Packaged %1 levels into %2").arg(pack.levels.size()).arg(f));
         list_files();
     }
 
     // ---- trying it out -------------------------------------------------------------------------------
     std::optional<QString> temporary_copy() { // what is on the screen, saved or not
-        const QString f = project.scratch("playtest.axylevel");
+        const QString f = project.scratch("playtest.axxlevel");
         std::string e;
         if (save_level(document_.level(), f.toStdString(), e)) return f;
         Q_EMIT status(text(e));
@@ -454,8 +484,7 @@ private:
         if (!file) return;
         Q_EMIT status("The game is running in the background…");
         const QString picture = project.scratch("check.ppm");
-        const int mode = document_.level().distant_camera ? 3 : 0;
-        project.run_game({"--mode", QString::number(mode), "--level", *file, "--steps", "400", "--frame", "250:" + picture}, this, [this, picture](const QString& error, const QString& output) {
+        project.run_game({"--level", *file, "--stand-still", "--steps", "125", "--frame", "0:" + picture}, this, [this, picture](const QString& error, const QString& output) {
             const QImage image(picture);
             if (!error.isEmpty() || image.isNull() || !output.contains("\"custom\":true")) { Q_EMIT status(error.isEmpty() ? "The game did not show the level." : error); return; }
             Q_EMIT status("The game loaded and started the level.");
@@ -463,7 +492,7 @@ private:
             view->set_picture(image.convertToFormat(QImage::Format_RGBA8888));
             auto* dialog = new QDialog(this);
             dialog->setAttribute(Qt::WA_DeleteOnClose);
-            dialog->setWindowTitle("In the original game, 2 seconds after the start");
+            dialog->setWindowTitle("In the original game, at the first step of play");
             (new QVBoxLayout(dialog))->addWidget(view);
             dialog->resize(900, 700);
             dialog->show();
@@ -476,10 +505,9 @@ private:
     QListWidget* files_;
     QTreeWidget* problems_;
     QLabel *selection_, *need_;
-    QDoubleSpinBox *at_x_, *at_z_;
+    QDoubleSpinBox *at_x_, *at_z_, *heading_, *size_;
     QAction *undo_, *redo_, *check_, *playtest_;
     std::vector<std::function<void(const CustomLevel&)>> loaders_;
-    std::vector<std::pair<const TextureSlot*, QComboBox*>> pictures_;
     bool loading_ = false, good_ = false;
 };
 } // namespace

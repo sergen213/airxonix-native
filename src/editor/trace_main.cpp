@@ -1,14 +1,20 @@
 // airxonix-trace: runs the user's game without a window or sound, plays it through its own keys and records what the
 // inspectors show. A separate program because the game needs fixed addresses in its process.
-#include <atomic>
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <thread>
+#include <utility>
 #include "core/log.h"
 #include "editor/trace.h"
 #include "game/adapter.h"
@@ -25,85 +31,126 @@ namespace {
 constexpr const char* kUsage =
     "airxonix-trace --game <dir> --save <dir> [options]\n"
     "\n"
-    "  --mode N               0 to 5: Stroll, Thicket, Rainforest, Park, Woodlot, Jungle\n"
-    "  --level <file>         play this custom level first (*.axylevel, *.axypack)\n"
+    "  --mode N               0 to 4: the game's modes from the easiest to the hardest\n"
+    "  --level <file>         play this custom level first (*.axxlevel, *.axxpack)\n"
     "  --steps N              simulated steps after play begins (default 4000)\n"
-    "  --every N              record every Nth step (default 4)\n"
+    "  --every N              record every Nth step (default 1)\n"
     "  --trace <file>         write the recording\n"
     "  --frame N:<file>       write the picture of step N after play begins; .frame or .ppm\n"
+    "  --stand-still          leave the player alone instead of playing\n"
     "  --until-next           stop when the next level begins\n"
+    "  --live                 take commands from the input and write the recording to the output, in real time and\n"
+    "                         without a last step; begins paused at step 0. One command per line:\n"
+    "                         run <speed>, pause, step <n>, key <virtual key> <1 or 0>, autopilot <1 or 0>, quit\n"
     "\n"
-    "Step 0 is the first step under the player's control. Prints one line of JSON per level event.\n";
+    "Step 0 is the first step under the player's control. Without --live it prints one line of JSON per level event.\n";
 
 struct Options {
     StartOptions start;
     std::filesystem::path level, trace;
     std::multimap<uint64_t, std::string> frames;
     int mode = 0;
-    uint64_t steps = 4000, every = 4;
-    bool until_next = false;
+    uint64_t steps = 4000, every = 1;
+    bool until_next = false, stand_still = false, live = false;
+};
+
+// Commands of the live mode, read on a thread of their own.
+class Remote {
+public:
+    void listen() { std::thread([this] { std::string line; while (std::getline(std::cin, line)) command(line); command("quit"); }).detach(); }
+    struct Turn { std::vector<AutoKey> keys; bool autopilot = false, quit = false; };
+    // Blocks until the next step may run.
+    Turn wait(uint32_t step_ms) {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [this] { return quit_ || speed_ > 0 || steps_ > 0; });
+        if (steps_ > 0) --steps_;
+        else if (speed_ > 0) {
+            const auto now = Clock::now();
+            next_ = std::max(next_ + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(step_ms / speed_)), now - std::chrono::milliseconds(50));
+            changed_.wait_until(lock, next_, [this] { return quit_ || speed_ == 0; });
+        }
+        return {std::exchange(keys_, {}), autopilot_, quit_};
+    }
+private:
+    using Clock = std::chrono::steady_clock;
+    void command(const std::string& line) {
+        std::istringstream words(line);
+        std::string name;
+        words >> name;
+        const std::scoped_lock lock(mutex_);
+        if (name == "quit") quit_ = true;
+        else if (name == "pause") { speed_ = 0; steps_ = 0; }
+        else if (name == "run") { double speed = 1; words >> speed; speed_ = std::clamp(speed, 0.01, 100.0); next_ = Clock::now(); }
+        else if (name == "step") { uint64_t n = 1; words >> n; speed_ = 0; steps_ += std::min<uint64_t>(n, 100'000); }
+        else if (name == "key") { uint32_t key = 0; int down = 0; if (words >> key >> down && key > 0 && key < 256) keys_.push_back({key, down != 0}); }
+        else if (name == "autopilot") { int on = 0; words >> on; autopilot_ = on != 0; }
+        changed_.notify_all();
+    }
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<AutoKey> keys_;
+    double speed_ = 0;
+    uint64_t steps_ = 0;
+    bool autopilot_ = false, quit_ = false;
+    Clock::time_point next_;
 };
 
 class Recorder final : public win32::Host {
 public:
     explicit Recorder(Options o) : o_(std::move(o)), pilot_(o_.mode) {
         if (!o_.trace.empty()) out_.open(o_.trace, std::ios::binary | std::ios::trunc);
+        pilot_.set_steering(!o_.stand_still && !o_.live);
     }
     bool ready() const { return o_.trace.empty() || out_.is_open(); }
     bool played() const { return play_; }
+    void listen() { if (o_.live) remote_.listen(); }
     void finish() { out_.close(); }
 
     void present(std::shared_ptr<gfx::Frame> f) override {
         ++step_;
         const GameState* const s = state_of(f.get());
         if (!s) return;
-        for (const AutoKey k : pilot_.update(*s, step_)) win32::post_key(k.vk, 0, false, k.down, false);
-        if (pilot_.mode_refused()) return stop("mode-refused");
         if (!play_ && s->screen == Screen::Play) {
             play_ = step_;
-            if (out_) {
-                Trace t;
-                t.mode = s->mode; t.step_ms = int(win32::time_step()); t.required_length = s->required_length;
-                t.walls.assign(s->walls.begin(), s->walls.end());
-                t.stumps.assign(s->stumps.begin(), s->stumps.begin() + s->stump_count);
-                out_ << trace_header(t);
-            }
+            write(TraceWriter::header(int(win32::time_step()), custom_level_active()));
         }
-        if (s->screen != screen_ || s->level != level_ || s->exit_open != exit_) event(*s);
-        if (!play_) { if (step_ > 20'000) stop("no-level"); return; }
+        if (!o_.live && (s->screen != screen_ || s->level != level_)) event(*s);
         const uint64_t n = step_ - play_;
-        if (out_ && n % o_.every == 0 && s->body) out_ << trace_line(sample(*s, n));
-        for (auto [it, end] = o_.frames.equal_range(n); it != end; ++it) save(*f, it->second);
+        if (play_ && n % o_.every == 0 && in_level(s->screen) && (o_.live || out_.is_open())) write(writer_.line(sample_of(*s, n)));
+        if (play_) for (auto [it, end] = o_.frames.equal_range(n); it != end; ++it) save(*f, it->second);
+        if (play_ && o_.live) {
+            const Remote::Turn turn = remote_.wait(win32::time_step());
+            for (const AutoKey k : turn.keys) win32::post_key(k.vk, 0, false, k.down, false);
+            pilot_.set_steering(turn.autopilot);
+            if (turn.quit || !in_level(s->screen)) return stop(turn.quit ? "quit" : "game-over");
+        }
+        for (const AutoKey k : pilot_.update(*s, step_)) win32::post_key(k.vk, 0, false, k.down, false);
+        if (pilot_.mode_refused()) return stop("mode-refused");
+        if (!play_) { if (step_ > 20'000) stop("no-level"); return; }
+        if (o_.live) return;
         if (n >= o_.steps) stop("steps");
         else if (o_.until_next && s->level > 1 && s->screen == Screen::Play) stop("next-level");
     }
     int message_box(std::string_view text, std::string_view, uint32_t) override { std::fprintf(stderr, "game: %.*s\n", int(text.size()), text.data()); return 1; }
 
 private:
+    void write(const std::string& line) {
+        if (out_.is_open()) out_ << line;
+        if (o_.live) { std::fwrite(line.data(), 1, line.size(), stdout); std::fflush(stdout); }
+    }
     void stop(const char* why) {
         if (stopped_) return;
         stopped_ = true;
-        std::printf("{\"event\":\"end\",\"reason\":\"%s\",\"steps\":%lu}\n", why, play_ ? step_ - play_ : 0);
+        if (!o_.live) std::printf("{\"event\":\"end\",\"reason\":\"%s\",\"steps\":%lu}\n", why, play_ ? step_ - play_ : 0);
         guest::request_exit(0);
     }
     void event(const GameState& s) {
-        screen_ = s.screen; level_ = s.level; exit_ = s.exit_open;
+        screen_ = s.screen; level_ = s.level;
         if (!in_level(s.screen)) return;
-        const LevelRecord& r = guest_active_level();
-        std::printf("{\"event\":\"screen\",\"step\":%ld,\"screen\":%d,\"mode\":%d,\"level\":%d,\"custom\":%s,\"exit_open\":%s,\"score\":%d,\"lives\":%d,\"length\":%.4f,\"required\":%.2f,"
-                    "\"time_left\":%.2f,\"head\":[%.4f,%.4f],\"items\":%u,\"stumps\":%u,\"walls\":%d,\"wall_vertices\":%u,\"shadow_vertices\":%u}\n",
-            play_ ? long(step_ - play_) : -1L, int(s.screen), s.mode, s.level, custom_level_active() ? "true" : "false", s.exit_open ? "true" : "false", s.score, s.lives, s.length, s.required_length,
-            s.time_left, s.head.x, s.head.z, s.item_count, s.stump_count, analyse(r).wall_blocks, guest::ref<uint32_t>(kWallVertexCount), guest::ref<uint32_t>(kWallShadowVertexCount));
-    }
-    static TraceSample sample(const GameState& s, uint64_t tick) {
-        TraceSample t;
-        t.tick = tick; t.screen = int(s.screen); t.level = s.level; t.score = s.score; t.lives = s.lives; t.exit_open = s.exit_open;
-        t.length = s.length; t.target_length = s.target_length; t.speed = s.speed; t.heading = s.heading; t.direction = s.move_direction;
-        t.head_yaw = s.head_yaw; t.mouth = s.mouth; t.time_left = s.time_left;
-        for (const PathPoint& p : s.path.all()) t.nodes.push_back({p.position.x, p.position.y, p.position.z, p.heading, p.distance});
-        for (uint32_t i = 0; i < s.item_count; ++i)
-            if (const auto& item = s.items[i]; item.kind != ItemKind::None && item.position.y < 0.15f) t.items.push_back({int(item.kind), item.position.x, item.position.y, item.position.z});
-        return t;
+        std::printf("{\"event\":\"screen\",\"step\":%ld,\"screen\":\"%s\",\"mode\":%d,\"level\":%d,\"custom\":%s,\"score\":%d,\"lives\":%d,\"percent\":%d,\"time_left_ms\":%d,"
+                    "\"filled\":%d,\"goal\":%d,\"balls\":%u,\"mines\":%u,\"player\":[%d,%d]}\n",
+            play_ ? long(step_ - play_) : -1L, std::string(screen_name(s.screen)).c_str(), s.mode, s.level, custom_level_active() ? "true" : "false", s.score, s.lives, s.percent, s.time_left_ms,
+            s.filled_cells, s.required_cells, s.ball_count, s.mine_count, s.player.from.x, s.player.from.z);
     }
     static void save(const gfx::Frame& f, const std::string& file) {
         if (file.ends_with(".frame")) { if (!gfx::save_frame(f, file)) std::fprintf(stderr, "cannot write %s\n", file.c_str()); return; }
@@ -117,16 +164,20 @@ private:
     Options o_;
     Autopilot pilot_;
     std::ofstream out_;
+    TraceWriter writer_;
+    Remote remote_;
     uint64_t step_ = 0, play_ = 0;
     Screen screen_ = Screen::Unknown;
     int level_ = -1;
-    bool exit_ = false, stopped_ = false;
+    bool stopped_ = false;
 };
 
 bool parse(int argc, char** argv, Options& o) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--until-next") { o.until_next = true; continue; }
+        if (a == "--stand-still") { o.stand_still = true; continue; }
+        if (a == "--live") { o.live = true; continue; }
         if (i + 1 >= argc) return false;
         const char* v = argv[++i];
         char* end = nullptr;
@@ -136,7 +187,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--save") o.start.save_dir = v;
         else if (a == "--level") o.level = v;
         else if (a == "--trace") o.trace = v;
-        else if (a == "--mode" && whole && number < 6) o.mode = int(number);
+        else if (a == "--mode" && whole && number < kModeCapacity) o.mode = int(number);
         else if (a == "--steps" && whole) o.steps = number;
         else if (a == "--every" && whole && number) o.every = number;
         else if (a == "--frame" && *end == ':' && end != v && end[1]) o.frames.emplace(number, end + 1);
@@ -165,6 +216,7 @@ int main(int argc, char** argv) {
     proton::set_frame_hook([](gfx::Frame& f) { finish_frame(f); });
     if (!start_game(start, *host, error)) fail();
     if (level && !install_custom_level(*level, error)) fail();
+    host->listen();
     while (!guest::has_exited()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the guest thread leaves present()
     host->finish();

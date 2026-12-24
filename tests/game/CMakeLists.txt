@@ -1,7 +1,7 @@
 add_executable(airxonix_level_tests formats_test.cpp levels_test.cpp)
 target_link_libraries(airxonix_level_tests PRIVATE airxonix_catalog GTest::gtest_main)
 gtest_discover_tests(airxonix_level_tests TEST_PREFIX levels.)
-# Runs the user's own game with a custom level; skipped without AXY_GAME_DIR.
+# Runs the user's own game with a custom level; skipped without AIRXONIX_GAME_DIR.
 if(TARGET airxonix-trace)
     add_executable(airxonix_custom_level_run custom_level_run.cpp)
     target_link_libraries(airxonix_custom_level_run PRIVATE airxonix_levels airxonix_trace GTest::gtest_main)

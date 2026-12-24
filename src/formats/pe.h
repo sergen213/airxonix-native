@@ -29,7 +29,4 @@ std::optional<PeImage> read_pe(Bytes file, std::string& error);
 
 // A device-independent bitmap without file header, as stored in BITMAP resources; `icon` = colour and mask bitmaps stacked.
 std::optional<Picture> decode_dib(Bytes, bool icon, std::string& error);
-
-struct Wave { uint32_t rate = 0; uint16_t channels = 0, bits = 0; Bytes samples; };
-std::optional<Wave> read_wave(Bytes riff, std::string& error);
 } // namespace airxonix::formats

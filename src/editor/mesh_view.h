@@ -30,15 +30,15 @@ struct Mesh {
     void end();
 };
 Mesh frame_mesh(const axy::gfx::Frame&, const std::vector<int>& draws); // world draws, moved to their places
-// The original's built geometry of a level, rebuilt from the record: ground, forest, walls, stumps, stones, given fruit.
-Mesh level_mesh(const CustomLevel&, const formats::Catalog*, bool forest);
+// The field at the start as the original builds it, closed on all sides, with the given balls and the player as plain bodies.
+Mesh level_mesh(const CustomLevel&, const formats::Catalog*, int environment);
 
 class MeshView final : public QWidget {
     Q_OBJECT
 public:
     explicit MeshView(QWidget* parent = nullptr);
     void set_mesh(std::shared_ptr<const Mesh>, bool keep_camera = false, float closeness = 1); // 1 = the whole mesh fits from every side
-    struct Options { bool textures = true, light = true, wireframe = false, normals = false, bounds = false; float day = 1; };
+    struct Options { bool textures = true, light = true, wireframe = false, normals = false, bounds = false; };
     void set_options(const Options& o) { options_ = o; dirty_ = true; update(); }
     const Options& options() const { return options_; }
     void look(float yaw, float pitch);  // degrees

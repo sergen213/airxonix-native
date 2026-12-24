@@ -16,7 +16,7 @@ namespace airxonix::editor {
 std::span<const PageInfo> pages() {
     static constexpr PageInfo kPages[] = {
         {"resources", "Resources", make_resources_page}, {"meshes", "Meshes", make_meshes_page}, {"levels", "Levels", make_levels_page},
-        {"animation", "Snake animation", make_animation_page}, {"replays", "Replays", make_replays_page}, {"custom", "Custom levels", make_custom_page},
+        {"simulation", "Simulation", make_simulation_page}, {"replays", "Replays", make_replays_page}, {"custom", "Custom levels", make_custom_page},
     };
     return kPages;
 }
@@ -72,7 +72,7 @@ bool MainWindow::show_page(const QString& name) {
     return true;
 }
 void MainWindow::choose_installation() {
-    const QString dir = QFileDialog::getExistingDirectory(this, "Directory with AirXonix.exe", QString::fromStdString(project_.game_dir().string()));
+    const QString dir = QFileDialog::getExistingDirectory(this, "Directory with program.exe", QString::fromStdString(project_.game_dir().string()));
     if (!dir.isEmpty()) project_.open(dir.toStdString());
 }
 void MainWindow::closeEvent(QCloseEvent* e) {

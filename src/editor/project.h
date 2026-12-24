@@ -16,6 +16,7 @@ class Project final : public QObject {
     Q_OBJECT
 public:
     Project(axy::Paths, std::filesystem::path game_dir_override = {}, QObject* parent = nullptr);
+    ~Project() override { stop_live(); }
     const axy::Paths& paths() const { return paths_; }
     const Settings& settings() const { return settings_; }
     const std::filesystem::path& game_dir() const { return game_dir_; }
@@ -33,6 +34,10 @@ public:
     // the next call of `done`'s owner; `done` gets an error text or an empty one, and what the program printed.
     using Done = std::function<void(QString error, QString output)>;
     void run_game(QStringList arguments, QObject* context, Done done);
+    // The same program in its live mode: lines arrive on its output, commands go to its input. Null with an error when it cannot
+    // start or the game is busy. Belongs to the project; it goes away when the program ends or stop_live() is called.
+    QProcess* start_live(QStringList arguments, QString& error);
+    void stop_live();
     bool running() const { return process_ != nullptr; }
     QString scratch(const QString& name) const { return scratch_.filePath(name); }
 Q_SIGNALS:
@@ -40,11 +45,13 @@ Q_SIGNALS:
     void running_changed(bool);
     void message(QString);
 private:
+    std::pair<QString, QStringList> trace_command(const QStringList& arguments) const; // empty program = not found
     axy::Paths paths_;
     Settings settings_;
     std::filesystem::path game_dir_;
     std::shared_ptr<const formats::Catalog> catalog_;
     QTemporaryDir scratch_;
     QProcess* process_ = nullptr;
+    bool live_ = false;
 };
 } // namespace airxonix::editor

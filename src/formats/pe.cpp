@@ -195,26 +195,4 @@ std::optional<Picture> decode_dib(Bytes dib, bool icon, std::string& error) {
     }
     return out;
 }
-
-std::optional<Wave> read_wave(Bytes riff, std::string& error) {
-    Reader r(riff);
-    const auto magic = r.read<uint32_t>();
-    r.skip(4);
-    if (magic != 0x46464952 || r.read<uint32_t>() != 0x45564157 || !r.ok()) { error = "not a RIFF wave"; return std::nullopt; }
-    Wave w;
-    while (r.remaining() >= 8) {
-        const auto id = r.read<uint32_t>(), size = r.read<uint32_t>();
-        const Bytes chunk = r.take(size);
-        if (!r.ok()) { error = "a chunk of the wave is cut off"; return std::nullopt; }
-        if (id == 0x20746d66) { // "fmt "
-            Reader f(chunk);
-            const auto format = f.read<uint16_t>();
-            w.channels = f.read<uint16_t>(); w.rate = f.read<uint32_t>(); f.skip(6); w.bits = f.read<uint16_t>();
-            if (!f.ok() || format != 1) { error = "only uncompressed waves are supported"; return std::nullopt; }
-        } else if (id == 0x61746164) w.samples = chunk; // "data"
-        if (size & 1 && r.remaining()) r.skip(1);
-    }
-    if (!w.rate || !w.channels || (w.bits != 8 && w.bits != 16) || !w.samples.data()) { error = "the wave has no usable format or samples"; return std::nullopt; }
-    return w;
-}
 } // namespace airxonix::formats

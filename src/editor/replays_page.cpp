@@ -87,10 +87,12 @@ private:
         }
         std::ranges::sort(found_, std::ranges::greater{}, [](const Entry& e) { return e.path.filename().string(); });
         fill();
-        note_->setText(found_.empty() ? "No replays yet. Switch on “Record replays” in the launcher, or start the game with --record-replay." : found_.size() == 1 ? QString("1 replay") : QString("%1 replays").arg(found_.size()));
         if (found_.empty()) show(nullptr); else list_->selectRow(0);
     }
-    static QString mode_name(int mode) { return mode >= 0 && mode < 6 ? QString(campaign()[size_t(mode)].name) : QString("–"); }
+    QString mode_name(int mode) const {
+        const auto& modes = project.catalog()->campaign().modes; // the names are in the user's own copy
+        return mode < 0 ? QString("–") : size_t(mode) < modes.size() ? text(modes[size_t(mode)].name) : QString("Mode %1").arg(mode + 1);
+    }
     static QString local_time(const std::string& created) { // recorded in UTC
         const QDateTime t = QDateTime::fromString(text(created), Qt::ISODate);
         return t.isValid() ? t.toLocalTime().toString("yyyy-MM-dd HH:mm:ss") : text(created);
@@ -100,6 +102,7 @@ private:
         return QString("%1:%2").arg(int(s) / 60).arg(std::fmod(s, 60), 4, 'f', 1, '0');
     }
     void fill() {
+        note_->setText(found_.empty() ? "No replays yet. Switch on “Record replays” in the launcher, or start the game with --record-replay." : found_.size() == 1 ? QString("1 replay") : QString("%1 replays").arg(found_.size()));
         const QSignalBlocker quiet(list_);
         list_->setRowCount(int(found_.size()));
         for (size_t i = 0; i < found_.size(); ++i) {

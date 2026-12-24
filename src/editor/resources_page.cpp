@@ -234,7 +234,7 @@ private:
                 preview_->setCurrentIndex(1);
                 return;
             }
-        } else if (i->type == ItemType::Sound || i->type == ItemType::Music || i->type == ItemType::Wave) {
+        } else if (i->type == ItemType::Sound || i->type == ItemType::Music) {
             if (const auto s = c->sound(*i, error)) { wave_->set_sound(*s); preview_->setCurrentIndex(2); return; }
         }
         note_->setText(QString("<p><b>%1</b></p><p>%2</p>%3").arg(text(i->name).toHtmlEscaped(), text(formats::type_note(i->type)).toHtmlEscaped(),

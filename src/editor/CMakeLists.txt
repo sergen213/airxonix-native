@@ -5,14 +5,14 @@ find_package(nlohmann_json 3 REQUIRED)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
 
 add_library(airxonix_trace STATIC trace.cpp)
-target_link_libraries(airxonix_trace PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(airxonix_trace PUBLIC airxonix_levels axy_gfx PRIVATE nlohmann_json::nlohmann_json)
 # Runs the original without a window for the pages that need live data; its own process, because the game needs fixed addresses.
 add_executable(airxonix-trace trace_main.cpp)
 target_link_libraries(airxonix-trace PRIVATE airxonix_trace airxonix_presentation)
 
 add_library(airxonix_editor STATIC
     widgets.cpp map_view.cpp mesh_view.cpp level_panel.cpp level_document.cpp level_canvas.cpp project.cpp main_window.cpp
-    resources_page.cpp meshes_page.cpp levels_page.cpp animation_page.cpp replays_page.cpp custom_page.cpp
+    resources_page.cpp meshes_page.cpp levels_page.cpp simulation_page.cpp replays_page.cpp custom_page.cpp
     # listed for moc
     widgets.h map_view.h mesh_view.h level_panel.h level_document.h level_canvas.h project.h main_window.h pages.h)
 set_target_properties(airxonix_editor PROPERTIES AUTOMOC ON)

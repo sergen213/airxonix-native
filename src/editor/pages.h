@@ -21,7 +21,7 @@ protected:
 Page* make_resources_page(Project&);
 Page* make_meshes_page(Project&);
 Page* make_levels_page(Project&);
-Page* make_animation_page(Project&);
+Page* make_simulation_page(Project&);
 Page* make_replays_page(Project&);
 Page* make_custom_page(Project&);
 

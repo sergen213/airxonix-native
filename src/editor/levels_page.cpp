@@ -1,8 +1,9 @@
-// Read-only inspector of the 80 levels in the user's own executable.
+// Read-only inspector of the levels in the user's own program.exe.
 #include <QLabel>
 #include <QSplitter>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include "editor/level_document.h"
 #include "editor/level_panel.h"
 #include "editor/pages.h"
 #include "editor/widgets.h"
@@ -14,9 +15,9 @@ class LevelsPage final : public Page {
 public:
     explicit LevelsPage(Project& p) : Page(p), panel_(new LevelPanel(new MapView)) {
         tree_ = new QTreeWidget;
-        tree_->setHeaderLabels({"Level", "Fruit needed"});
+        tree_->setHeaderLabels({"Level", "Balls", "Goal"});
         tree_->setUniformRowHeights(true);
-        tree_->setMinimumWidth(250);
+        tree_->setMinimumWidth(230);
         details_ = make_table({"Property", "Value"});
         findings_ = new QTreeWidget;
         findings_->setHeaderLabels({"Check", "Text"});
@@ -24,16 +25,18 @@ public:
         auto* right = new QSplitter(Qt::Vertical);
         right->addWidget(details_);
         right->addWidget(findings_);
-        right->setSizes({560, 160});
+        right->setSizes({560, 140});
         auto* all = new QSplitter;
         all->addWidget(tree_);
         all->addWidget(panel_);
         all->addWidget(right);
-        all->setSizes({220, 600, 400});
+        all->setSizes({230, 600, 390});
         all->setStretchFactor(1, 1);
         auto* outer = new QVBoxLayout(this);
         outer->addWidget(all, 1);
-        outer->addWidget(new QLabel("Read-only: these are the records in your own AirXonix.exe. Start, exit, time limit and size of the field are fixed in the game's code and equal in every level."));
+        auto* note = new QLabel("Read-only: these are the records in your own program.exe. Time, lives, bonuses, the player's start and the choice of pictures and music are in the game's code and the same for every level.");
+        note->setWordWrap(true);
+        outer->addWidget(note);
         connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* i) { if (i && i->data(0, kIndex).isValid()) show(size_t(i->data(0, kIndex).toInt())); });
         connect(panel_->map(), &MapView::hovered, this, &Page::status);
         connect(findings_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* i) {
@@ -42,66 +45,60 @@ public:
         connect(&project, &Project::catalog_changed, this, [this] { load(); });
         load();
     }
-    bool open(const QString& name, QString& error) override { // "jungle/20", "level/jungle/20"
+    bool open(const QString& name, QString& error) override { // "3/20", "level/3/20"
         const QString id = name.startsWith("level/") ? name : "level/" + name;
-        const auto all = campaign_levels();
-        for (size_t i = 0; i < all.size() && i < rows_.size(); ++i)
-            if (id == QString("level/%1/%2").arg(QString(all[i].mode->name).toLower()).arg(all[i].number)) { tree_->setCurrentItem(rows_[i]); return true; }
-        error = QString("There is no level %1.").arg(name);
+        for (size_t i = 0; i < rows_.size(); ++i)
+            if (id == QString("level/%1/%2").arg(levels_[i].mode + 1).arg(levels_[i].number)) { tree_->setCurrentItem(rows_[i]); return true; }
+        error = QString("There is no level %1. Levels are named by mode and number, such as 3/12.").arg(name);
         return false;
     }
     void show_3d() override { panel_->show_3d(); }
 
 private:
+    static CustomLevel as_level(const LevelRecord& r) { CustomLevel l; l.record = r; return l; }
     void load() {
         tree_->clear();
         rows_.clear();
-        const auto c = project.catalog();
-        panel_->set_catalog(c);
-        if (c->records().empty()) { panel_->map()->clear(); details_->setRowCount(0); findings_->clear(); return; }
-        QTreeWidgetItem* group = nullptr;
-        const ModeInfo* mode = nullptr;
-        const auto all = campaign_levels();
-        for (size_t i = 0; i < all.size(); ++i) {
-            if (all[i].mode != mode) { mode = all[i].mode; group = new QTreeWidgetItem(tree_, {mode->name}); group->setExpanded(true); }
-            auto* row = new QTreeWidgetItem(group, {QString("Level %1").arg(all[i].number), QString::number(fruits_needed(c->records()[all[i].record].requiredLength))});
-            row->setTextAlignment(1, Qt::AlignRight);
+        catalog_ = project.catalog();
+        const Campaign& campaign = catalog_->campaign();
+        levels_ = campaign_levels(campaign);
+        panel_->set_catalog(catalog_);
+        if (levels_.empty()) { panel_->map()->clear(); details_->setRowCount(0); findings_->clear(); return; }
+        std::vector<QTreeWidgetItem*> groups;
+        for (const CampaignMode& mode : campaign.modes) { groups.push_back(new QTreeWidgetItem(tree_, {text(mode.name)})); groups.back()->setExpanded(true); }
+        for (size_t i = 0; i < levels_.size(); ++i) {
+            const LevelRecord& r = campaign.records[levels_[i].record];
+            auto* row = new QTreeWidgetItem(groups[levels_[i].mode], {QString("Level %1").arg(levels_[i].number), QString::number(r.soft_ball_count + r.hard_ball_count), QString::number(analyse(as_level(r)).goal)});
+            for (const int c : {1, 2}) row->setTextAlignment(c, Qt::AlignRight);
             row->setData(0, kIndex, int(i));
             rows_.push_back(row);
         }
-        tree_->resizeColumnToContents(0);
-        tree_->resizeColumnToContents(1);
+        for (const int c : {0, 1, 2}) tree_->resizeColumnToContents(c);
         tree_->setCurrentItem(rows_[0]);
     }
     void show(size_t index) {
-        const auto c = project.catalog();
-        const CampaignLevel at = campaign_levels()[index];
-        const LevelRecord& r = c->records()[at.record];
-        CustomLevel level;
-        level.record = r;
-        level.distant_camera = at.mode->distant_camera;
+        const CampaignLevel at = levels_[index];
+        const LevelRecord& r = catalog_->campaign().records[at.record];
+        const CustomLevel level = as_level(r);
         panel_->set_level(level);
-        const LevelMap& m = panel_->map()->analysis();
-        const auto n = [](auto v) { return QString::number(v); };
+        const FieldAnalysis& a = panel_->map()->analysis();
+        const auto rover = [](int speed) { return speed ? QString("speed %1 = %2 cells per second").arg(speed).arg(double(float(speed) * rules::kRoverSpeedUnit), 0, 'f', 1) : QString("none"); };
         std::vector<std::pair<QString, QString>> rows{
-            {"Level", QString("%1 %2, record %3").arg(at.mode->name).arg(at.number).arg(at.record)}, {"Camera", at.mode->distant_camera ? "distant, keys give directions" : "close, keys turn the snake"},
-            {"Field", QString("clearing of radius %1; walls on 20 x 20 cells of %2").arg(rules::kClearingRadius).arg(rules::kCell)},
-            {"Start", "0.5, 0.3, heading north to the exit"}, {"Length at start", n(rules::kStartLength)},
-            {"Required length", QString("%1, reached after %2 fruit without losses").arg(r.requiredLength / 10.0).arg(fruits_needed(r.requiredLength))},
-            {"Speed", "0.03 cruising, 0.06 at most"}, {"Time limit", QString("%1 s, dusk from 73.7 s").arg(rules::kTimeLimit, 0, 'f', 1)},
-            {"Apples", n(r.appleCount)}, {"Cherries", n(r.cherryCount)}, {"Mushrooms", n(r.mushroomCount)}, {"Stones", n(points(r.stones).size())}, {"Stumps", n(points(r.stumps).size())}, {"Wall blocks", n(m.wall_blocks)},
-            {"Forest monsters", n(r.monsterCount)}, {"Wasps", n(r.waspCount)}, {"Thieves", n(r.thiefCount)}, {"Spiders", n(r.spiderCount)}, {"Beetles", n(r.beetleCount)}, {"Butterflies", n(r.butterflyCount)},
-            {"Bonus", r.bonusKind == 0 ? QString("none") : QString("%1, speed %2").arg(r.bonusKind == 1 ? "life" : r.bonusKind == 2 ? "time" : "score").arg(r.bonusCrawlSpeed)},
-            {"Key", QString("brought by the courier; crawls at speed %1").arg(r.keyCrawlSpeed)}, {"Exit", "north gate, x 0.48 to 0.52, z above 0.68"}, {"Weather", r.thunderstorm ? "thunderstorm: blue light 20 of 255" : "clear"}};
-        if (const auto& names = c->texture_names())
-            for (const TextureSlot& s : texture_slots())
-                if (r.*s.value < s.count) rows.emplace_back(QString("Picture: %1").arg(s.field), text(((*names).*s.names)[r.*s.value]));
-        rows.emplace_back("Exit reachable", m.exit_reachable ? "yes" : "no");
-        rows.emplace_back("Ground for items", QString("%1 square units, %2 % closed off").arg(m.spawn_area, 0, 'f', 4).arg(m.spawn_area > 0 ? 100 * m.enclosed_area / m.spawn_area : 0, 0, 'f', 1));
-        rows.emplace_back("Wall mesh", QString("%1 vertices, %2 for shadows").arg(m.wall_vertices).arg(m.shadow_vertices));
+            {"Level", QString("%1 %2, record %3").arg(text(catalog_->campaign().modes[at.mode].name)).arg(at.number).arg(at.record)}, {"Field", "64 x 64 cells, the outermost ones filled"},
+            {"Ground at the start", QString("%1 cells filled, %2 open").arg(a.filled_count).arg(a.open_count)}, {"Goal", QString("%1 cells are 100 percent").arg(a.goal)},
+            {"Time limit", QString("%1 of 1.024 s").arg(rules::kOriginalTimeLimit)}, {"Player starts at", QString("cell %1, %2").arg(rules::kOriginalStart.x).arg(rules::kOriginalStart.z)},
+            {"Soft balls", QString::number(r.soft_ball_count)}, {"Hard balls", r.hard_ball_count ? QString("%1, they break filled cells").arg(r.hard_ball_count) : QString("0")}, {"Ball speed", QString("%1 cells per second").arg(r.ball_speed)},
+            {"Ball places", QString("at random, %1 cells are possible for the first").arg(a.ball_places.count())}, {"Mines", QString("%1, %2 cells per second").arg(r.mine_count).arg(r.mine_speed)}, {"Mines start at", "cell 32, 65, one after the other"},
+            {"Chaser", rover(r.chaser_speed)}, {"Digger", rover(r.digger_speed)}};
+        int n = 0;
+        for (const Obstacle& o : obstacles_of(r)) rows.emplace_back(QString("Obstacle %1").arg(++n), QString("%1 at %2, %3, %4 %5").arg(o.shape == ObstacleShape::Circle ? "circle" : "square").arg(o.centre_x).arg(o.centre_z).arg(o.shape == ObstacleShape::Circle ? "radius" : "half side").arg(o.half_size));
+        rows.emplace_back("Bonuses", "one of each kind at random places: score, time, slow, accelerator and surprise after 9 to 25 s; life after many captured cells");
+        rows.emplace_back("Pictures", "one of twelve sets, by chance");
+        rows.emplace_back("Light", "from the front left above: azimuth 45°, elevation 45°, strength 0.8, ambient 0.2");
         fill_pairs(details_, rows);
         findings_->clear();
-        for (const Problem& p : validate(r)) {
+        for (const Problem& p : validate(level)) {
+            if (p.code == "name") continue;
             auto* row = new QTreeWidgetItem(findings_, {severity_text(p.severity), text(p.text)});
             row->setForeground(0, severity_colour(p.severity));
             row->setToolTip(1, text(p.text));
@@ -109,6 +106,8 @@ private:
         }
         if (!findings_->topLevelItemCount()) new QTreeWidgetItem(findings_, {"Good", "All checks passed"});
     }
+    std::shared_ptr<const formats::Catalog> catalog_;
+    std::vector<CampaignLevel> levels_;
     LevelPanel* panel_;
     QTreeWidget *tree_, *findings_;
     QTableWidget* details_;

@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     QStringList names;
     for (const PageInfo& p : pages()) names << p.name;
     args.addOption({"page", "Page to show: " + names.join(", ") + ".", "name"});
-    args.addOption({"open", "What to show on that page: a resource id, a level such as jungle/3, or a file.", "what"});
+    args.addOption({"open", "What to show on that page: a resource id, a level such as 3/12 (mode and number), or a file.", "what"});
     args.addOption({"game-dir", "Installation to read instead of the one in the settings.", "directory"});
     args.addOption({"config-dir", "Directory of config.ini.", "directory"});
     args.addOption({"data-dir", "Directory of profiles, replays and levels.", "directory"});

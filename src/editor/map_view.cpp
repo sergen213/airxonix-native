@@ -1,32 +1,49 @@
 #include "editor/map_view.h"
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 #include "editor/widgets.h"
 
 namespace airxonix::editor {
-using namespace rules;
 namespace {
-constexpr double kPi = std::numbers::pi;
+constexpr double kMiddle = kFieldCells / 2.0;
+constexpr double kBallRadius = 1.5, kDeviceRadius = 1.8;    // cells, about the size of the drawn objects
+constexpr int kPictureCells = 16;                           // one repetition of a ground picture
+constexpr FieldPoint kMineEntry{32, 65}, kChaserStart{32, 32};
+constexpr int kDiggerFirstCell = 16, kDiggerCells = 32;     // it begins somewhere in this square (0x4134C0)
 constexpr LayerInfo kLayers[] = {
-    {kGround, "Ground", "The level's ground picture inside the clearing"},
-    {kWalls, "Walls", "Wall blocks on the 20 x 20 grid"},
-    {kObjects, "Stones and stumps", "Fixed objects of the level"},
-    {kFood, "Fruit places", "First places of the fruit; without them the game draws places at random"},
-    {kGates, "Gates", "Entrance in the south, exit in the north"},
-    {kStart, "Start", "Start position and direction; the dotted line is the way the snake goes by itself"},
-    {kCreatures, "Creature zones", "Where monsters, spiders and beetles live; numbers come from the level"},
-    {kCollision, "Collision", "Exact size of what the game tests against the snake"},
-    {kReach, "Reachable ground", "Green: the head can get there. Red: free but closed off. Blue: items may appear"},
-    {kLight, "Light", "The light the game puts on the ground, darker towards the forest"},
-    {kGridLines, "Grid", "The 20 x 20 cells of the wall map"},
+    {kPictures, "Pictures", "The game's own pictures for open and filled ground, else plain colours"},
+    {kObstacles, "Obstacles", "Outlines of the obstacles in the record; they are ground that is filled at the start"},
+    {kBalls, "Balls", "Given places and directions. Balls without a place are put down at random by the game"},
+    {kStart, "Start", "Where the player begins"},
+    {kEnemies, "Enemies", "Where mines, digger and chaser come from"},
+    {kBallPlaces, "Random places", "Cells the game may choose for a ball without a given place"},
+    {kRegions, "Regions", "Connected open ground, one colour each. A region without ball and digger is captured with the next line"},
+    {kGridLines, "Grid", "The 64 x 64 cells"},
     {kProblems, "Problems", "Marks the places the checks complain about"},
 };
 QColor with_alpha(QColor c, int a) { c.setAlpha(a); return c; }
+void arrow(QPainter& p, QPointF from, double angle, double length) { // angle counter-clockwise on screen
+    const QPointF tip = from + QPointF(std::cos(angle), -std::sin(angle)) * length;
+    p.drawLine(from, tip);
+    for (const double side : {2.6, -2.6}) p.drawLine(tip, tip + QPointF(std::cos(angle + side), -std::sin(angle + side)) * std::min(length * 0.35, 9.0));
+}
+void label(QPainter& p, QPointF at, const QString& text) {
+    QRectF box = QRectF(p.fontMetrics().boundingRect(text)).adjusted(-5, -2, 5, 2);
+    box.moveCenter(at);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(20, 20, 24, 210));
+    p.drawRoundedRect(box, 4, 4);
+    p.setPen(Qt::white);
+    p.drawText(box, Qt::AlignCenter, text);
+}
 } // namespace
 std::span<const LayerInfo> layers() { return kLayers; }
+QColor region_colour(uint16_t region) { return QColor::fromHsv((region * 137 + 60) % 360, 200, 230, 110); }
+QColor ball_colour(bool hard) { return hard ? QColor(226, 84, 60) : QColor(66, 170, 214); }
 
 MapView::MapView(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
@@ -35,40 +52,53 @@ MapView::MapView(QWidget* parent) : QWidget(parent) {
 }
 void MapView::set_level(const CustomLevel& l) {
     level_ = l;
-    map_ = analyse(l.record, l.start);
+    analysis_ = analyse(l);
     problems_ = validate(l);
+    field_.reset();
     has_level_ = true;
+    if (l.environment) set_environment(l.environment);
     update();
 }
+void MapView::set_field(std::shared_ptr<const FieldBytes> f) { field_ = std::move(f); update(); }
 void MapView::clear() { has_level_ = false; update(); }
-void MapView::set_catalog(std::shared_ptr<const formats::Catalog> c) { catalog_ = std::move(c); textures_.clear(); update(); }
+void MapView::set_catalog(std::shared_ptr<const formats::Catalog> c) { catalog_ = std::move(c); load_pictures(); update(); }
+void MapView::set_environment(int number) { if (number != environment_) { environment_ = number; load_pictures(); update(); } }
 void MapView::set_layers(unsigned l) { layers_ = l; update(); }
-
-QPointF MapView::to_screen(float x, float z) const { return {width() / 2.0 + offset_.x() + (x - kCentre) * scale_, height() / 2.0 + offset_.y() - (z - kCentre) * scale_}; }
-Point2 MapView::to_field(QPointF p) const {
-    return {float(kCentre + (p.x() - width() / 2.0 - offset_.x()) / scale_), float(kCentre - (p.y() - height() / 2.0 - offset_.y()) / scale_)};
+void MapView::load_pictures() {
+    pictures_ = {};
+    if (!catalog_ || environment_ < 1 || size_t(environment_) > catalog_->environments().size()) return;
+    for (size_t i = 0; i < pictures_.size(); ++i) {
+        std::string error;
+        if (const auto* item = catalog_->find("texture/" + catalog_->environments()[size_t(environment_ - 1)][i]))
+            if (const auto p = catalog_->picture(*item, error)) pictures_[i] = to_image(*p);
+    }
 }
-QRectF MapView::disc(Point2 p, double r) const {
+
+QPointF MapView::to_screen(float x, float z) const { return {width() / 2.0 + offset_.x() + (x - kMiddle) * scale_, height() / 2.0 + offset_.y() - (z - kMiddle) * scale_}; }
+FieldPoint MapView::to_field(QPointF p) const {
+    return {float(kMiddle + (p.x() - width() / 2.0 - offset_.x()) / scale_), float(kMiddle - (p.y() - height() / 2.0 - offset_.y()) / scale_)};
+}
+QRectF MapView::disc(FieldPoint p, double r) const {
     const QPointF c = to_screen(p.x, p.z);
     return {c.x() - r * scale_, c.y() - r * scale_, 2 * r * scale_, 2 * r * scale_};
 }
+QRectF MapView::cells_on_screen(int left, int near_row, int columns, int rows) const { return {to_screen(float(left), float(near_row + rows)), to_screen(float(left + columns), float(near_row))}; }
 void MapView::fit() {
     fitted_ = true;
     offset_ = {};
-    scale_ = std::min(width(), height()) / 0.46;
+    scale_ = std::min(width(), height()) / 78.0;
     update();
 }
 void MapView::zoom_by(double factor, QPointF around) {
-    const Point2 fixed = to_field(around);
-    const double least = std::min(width(), height()) / 0.8;
-    scale_ = std::clamp(scale_ * factor, least, 60000.0);
+    const FieldPoint fixed = to_field(around);
+    scale_ = std::clamp(scale_ * factor, std::min(width(), height()) / 130.0, 200.0);
     offset_ += around - to_screen(fixed.x, fixed.z);
     fitted_ = false;
     update();
 }
-void MapView::show_point(Point2 p) {
+void MapView::show_point(FieldPoint p) {
     fitted_ = false;
-    scale_ = std::max(scale_, std::min(width(), height()) / 0.2);
+    scale_ = std::max(scale_, std::min(width(), height()) / 32.0);
     offset_ = {};
     offset_ = QPointF(width() / 2.0, height() / 2.0) - to_screen(p.x, p.z);
     update();
@@ -83,230 +113,169 @@ void MapView::mouseMoveEvent(QMouseEvent* e) {
         fitted_ = false;
         update();
     }
-    const Point2 p = to_field(e->position());
-    const int column = int(std::floor((p.x - kGridOrigin) / kCell)), row = int(std::floor((p.z - kGridOrigin) / kCell));
-    QString cell;
-    if (column >= 0 && row >= 0 && column < kGrid && row < kGrid) cell = QString(", cell %1, %2%3").arg(column + 1).arg(row + 1).arg(has_level_ && level_.record.walls[row][column] ? " (wall)" : "");
-    Q_EMIT hovered(QString("x %1, z %2%3").arg(p.x, 0, 'f', 4).arg(p.z, 0, 'f', 4).arg(cell));
-}
-
-const QImage* MapView::texture(const std::string& name) {
-    if (!catalog_) return nullptr;
-    if (const auto it = textures_.find(name); it != textures_.end()) return it->second.isNull() ? nullptr : &it->second;
-    QImage image;
-    std::string error;
-    if (const auto* item = catalog_->find("texture/" + name))
-        if (const auto p = catalog_->picture(*item, error)) image = to_image(*p);
-    const QImage& kept = textures_[name] = image;
-    return kept.isNull() ? nullptr : &kept;
-}
-
-void MapView::paint_ground(QPainter& p) {
-    QPainterPath clearing;
-    clearing.addEllipse(disc({kCentre, kCentre}, kClearingRadius));
-    p.save();
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    const auto& names = catalog_ ? catalog_->texture_names() : std::optional<TextureNames>{};
-    const QImage* ground = (layers_ & kGround) && names && level_.record.floorTexture < names->floor.size() ? texture(names->floor[level_.record.floorTexture]) : nullptr;
-    if (ground) { // u = (x - 0.3) * 30
-        QBrush brush(*ground);
-        const QPointF origin = to_screen(0.3f, 0.3f);
-        const double s = scale_ / 30 / ground->width();
-        brush.setTransform(QTransform(s, 0, 0, -s, origin.x(), origin.y()));
-        p.fillPath(clearing, brush);
-    } else p.fillPath(clearing, QColor(150, 134, 104));
-    p.restore();
-}
-void MapView::paint_reach(QPainter& p) {
-    QImage image(LevelMap::kSize, LevelMap::kSize, QImage::Format_ARGB32);
-    for (int row = 0; row < LevelMap::kSize; ++row) {
-        auto* line = reinterpret_cast<QRgb*>(image.scanLine(LevelMap::kSize - 1 - row));
-        for (int x = 0; x < LevelMap::kSize; ++x) {
-            const uint8_t c = map_.cells[size_t(row * LevelMap::kSize + x)];
-            line[x] = c & LevelMap::Reachable ? (c & LevelMap::Spawn ? qRgba(40, 150, 190, 120) : qRgba(60, 190, 80, 120)) : c & (LevelMap::Free | LevelMap::Spawn) ? qRgba(230, 40, 40, 170) : 0;
-        }
+    const FieldPoint p = to_field(e->position());
+    const int x = int(std::floor(p.x)), z = int(std::floor(p.z));
+    QString what = "outside the field";
+    if (has_level_ && on_field(x, z)) {
+        constexpr const char* kNames[] = {"open", "captured, rising", "filled", "trail"};
+        what = kNames[size_t(ground_at(cell_index(x, z)))];
     }
-    constexpr float kEnd = LevelMap::kOrigin + LevelMap::kSize * LevelMap::kStep;
-    p.drawImage(QRectF(to_screen(LevelMap::kOrigin, kEnd), to_screen(kEnd, LevelMap::kOrigin)), image);
+    Q_EMIT hovered(QString("cell %1, %2: %3").arg(x).arg(z).arg(what));
 }
-void MapView::paint_walls(QPainter& p) {
-    const auto& names = catalog_ ? catalog_->texture_names() : std::optional<TextureNames>{};
-    const QImage* stone = names && level_.record.wallTexture < names->wall.size() ? texture(names->wall[level_.record.wallTexture]) : nullptr;
-    p.save();
+
+MapView::Ground MapView::ground_at(size_t cell) const {
+    if (!field_) return analysis_.filled[cell] ? Ground::Filled : Ground::Open;
+    const uint8_t v = (*field_)[cell];
+    return v == uint8_t(FieldCell::Trail) ? Ground::Trail : v == uint8_t(FieldCell::Filled) ? Ground::Filled : v & kFilledMask ? Ground::Rising : Ground::Open;
+}
+QBrush MapView::brush(size_t picture, QColor plain) const {
+    const QImage& image = pictures_[picture];
+    if (!(layers_ & kPictures) || image.isNull()) return plain;
+    QBrush b(image);
+    const QPointF origin = to_screen(0, 0);
+    const double s = scale_ * kPictureCells / image.width();
+    b.setTransform(QTransform(s, 0, 0, -s, origin.x(), origin.y()));
+    return b;
+}
+void MapView::paint_ground(QPainter& p) {
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.setPen(QPen(QColor(30, 26, 22), 1));
-    for (int z = 0; z < kGrid; ++z)
-        for (int x = 0; x < kGrid; ++x) {
-            if (!level_.record.walls[z][x]) continue;
-            const QRectF r(to_screen(kGridOrigin + float(x) * kCell, kGridOrigin + float(z + 1) * kCell), to_screen(kGridOrigin + float(x + 1) * kCell, kGridOrigin + float(z) * kCell));
-            if (stone) p.drawImage(r, *stone); else p.fillRect(r, QColor(120, 82, 66));
-            p.drawRect(r);
+    p.fillRect(cells_on_screen(0, 0, kFieldCells, kFieldCells), brush(0, QColor(112, 112, 116)));
+    const auto runs = [&](Ground wanted, const QBrush& b) { // whole runs, so that no seams show between cells
+        for (int z = 0; z < kFieldCells; ++z)
+            for (int x = 0; x < kFieldCells; ++x) {
+                const int first = x;
+                while (x < kFieldCells && ground_at(cell_index(x, z)) == wanted) ++x;
+                if (x > first) p.fillRect(cells_on_screen(first, z, x - first, 1), b);
+            }
+    };
+    runs(Ground::Filled, brush(2, QColor(176, 122, 78)));
+    if (field_) { runs(Ground::Rising, QColor(236, 196, 96)); runs(Ground::Trail, QColor(250, 250, 160)); }
+    // Edges between filled and open ground, where balls bounce.
+    p.setPen(QPen(QColor(30, 24, 18), std::clamp(scale_ / 8, 1.0, 2.5)));
+    const auto solid = [&](int x, int z) { const Ground g = ground_at(cell_index(x, z)); return g == Ground::Filled || g == Ground::Rising; };
+    for (int z = 0; z < kFieldCells; ++z)
+        for (int x = 0; x < kFieldCells; ++x) {
+            if (x + 1 < kFieldCells && solid(x, z) != solid(x + 1, z)) p.drawLine(to_screen(float(x + 1), float(z)), to_screen(float(x + 1), float(z + 1)));
+            if (z + 1 < kFieldCells && solid(x, z) != solid(x, z + 1)) p.drawLine(to_screen(float(x), float(z + 1)), to_screen(float(x + 1), float(z + 1)));
         }
+    p.setRenderHint(QPainter::Antialiasing);
+}
+void MapView::paint_cells(QPainter& p, const std::function<QColor(size_t)>& colour) {
+    QImage image(kFieldCells, kFieldCells, QImage::Format_ARGB32);
+    for (int z = 0; z < kFieldCells; ++z)
+        for (int x = 0; x < kFieldCells; ++x) image.setPixelColor(x, kFieldCells - 1 - z, colour(cell_index(x, z)));
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    p.drawImage(cells_on_screen(0, 0, kFieldCells, kFieldCells), image);
     p.restore();
 }
-void MapView::paint_objects(QPainter& p) {
-    if (layers_ & kObjects) {
-        for (const Point2 s : points(level_.record.stumps)) {
-            p.setPen(QPen(QColor(60, 38, 20), 1.5));
-            p.setBrush(QColor(176, 128, 78));
-            p.drawEllipse(disc(s, 0.006));
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QColor(110, 74, 40));
-            p.drawEllipse(disc(s, 0.0038));
-            p.drawEllipse(disc(s, 0.0018));
-        }
-        p.setPen(QPen(QColor(45, 45, 48), 1.5));
-        p.setBrush(QColor(146, 148, 154));
-        for (const Point2 s : points(level_.record.stones)) p.drawEllipse(disc(s, 0.0035));
-    }
-    if (layers_ & kFood) {
-        const LevelRecord& r = level_.record;
-        for (size_t i = 0; i < level_.fruit_places.size(); ++i) { // the game sets apples, then cherries, then mushrooms
-            const QColor c = i < r.appleCount ? QColor(222, 196, 40) : i < size_t(r.appleCount) + r.cherryCount ? QColor(140, 20, 60) : QColor(222, 60, 40);
-            p.setPen(QPen(c.darker(180), 1.5));
-            p.setBrush(c);
-            p.drawEllipse(disc(level_.fruit_places[i], 0.0035));
-        }
-    }
-    if (layers_ & kCollision) {
-        p.setBrush(with_alpha(QColor(255, 60, 60), 50));
-        p.setPen(QPen(QColor(255, 60, 60), 1.2));
-        for (const Point2 s : points(level_.record.stumps)) p.drawEllipse(disc(s, kStumpRadius));
-        for (int z = 0; z < kGrid; ++z)
-            for (int x = 0; x < kGrid; ++x)
-                if (level_.record.walls[z][x]) p.drawRect(QRectF(to_screen(kGridOrigin + float(x) * kCell, kGridOrigin + float(z + 1) * kCell), to_screen(kGridOrigin + float(x + 1) * kCell, kGridOrigin + float(z) * kCell)));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(disc({kCentre, kCentre}, kClearingRadius));
-        p.setPen(QPen(QColor(255, 170, 40), 1.2, Qt::DashLine)); // the mouth eats within 0.004
-        for (const Point2 s : points(level_.record.stones)) p.drawEllipse(disc(s, 0.004));
-    }
-}
-void MapView::paint_creatures(QPainter& p) {
-    const LevelRecord& r = level_.record;
-    const auto label = [&](double degrees, double radius, const QString& t) {
-        const double a = degrees * kPi / 180;
-        const QPointF c = to_screen(float(kCentre + radius * std::cos(a)), float(kCentre + radius * std::sin(a)));
-        const QRectF box = p.fontMetrics().boundingRect(t).adjusted(-5, -2, 5, 2);
-        const QRectF at(c.x() - box.width() / 2, c.y() - box.height() / 2, box.width(), box.height());
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(20, 20, 24, 210));
-        p.drawRoundedRect(at, 4, 4);
-        p.setPen(Qt::white);
-        p.drawText(at, Qt::AlignCenter, t);
-    };
+void MapView::paint_obstacles(QPainter& p) {
     p.setBrush(Qt::NoBrush);
-    if (r.monsterCount) { // equal sectors of 345 degrees; 15 stay free at the exit
-        const double each = 345.0 / r.monsterCount;
-        for (uint32_t i = 0; i < r.monsterCount; ++i) {
-            const double from = 97.5 + each * i;
-            p.setPen(QPen(QColor(230, 210, 60), 2));
-            p.drawArc(disc({kCentre, kCentre}, 0.205), int((from + 2) * 16), int((each - 4) * 16));
-            label(from + each / 2, 0.205, QString("monster %1").arg(i + 1));
-        }
+    p.setPen(QPen(QColor(255, 255, 255, 170), 1.5, Qt::DashLine));
+    const LevelRecord& r = level_.record;
+    for (int i = 0; i < rules::kObstacles; ++i) {
+        const int x = r.obstacle_centre_x[i], z = r.obstacle_centre_z[i], half = r.obstacle_half_size[i];
+        if (ObstacleShape(r.obstacle_shape[i]) == ObstacleShape::Rectangle) p.drawRect(cells_on_screen(x - half, z - half, 2 * half, 2 * half));
+        else if (ObstacleShape(r.obstacle_shape[i]) == ObstacleShape::Circle) p.drawEllipse(disc({float(x) + 0.5f, float(z) + 0.5f}, half));
     }
-    if (r.spiderCount) {
-        p.setPen(QPen(QColor(200, 120, 255), 1.5, Qt::DashLine));
-        p.drawEllipse(disc({kCentre, kCentre}, 0.05));
-        p.drawEllipse(disc({kCentre, kCentre}, 0.178));
-        label(315, 0.115, QString("%1 spiders").arg(r.spiderCount));
-    }
-    if (r.beetleCount) {
-        p.setPen(QPen(QColor(90, 200, 230), 3));
-        p.drawArc(disc({kCentre, kCentre}, 0.1425), 105 * 16, 146 * 16);
-        p.drawArc(disc({kCentre, kCentre}, 0.1425), 289 * 16, 146 * 16);
-        label(200, 0.1425, QString("%1 beetles").arg(r.beetleCount));
-    }
-    QStringList roaming;
-    if (r.waspCount) roaming << QString("%1 wasps").arg(r.waspCount);
-    if (r.thiefCount) roaming << QString("%1 thieves").arg(r.thiefCount);
-    if (r.butterflyCount) roaming << QString("%1 butterflies").arg(r.butterflyCount);
-    if (!roaming.isEmpty()) label(90, 0.02, roaming.join(", ") + " anywhere");
 }
-void MapView::paint_gates(QPainter& p) {
-    const auto gate = [&](float from, float to, QColor c, const QString& name) {
-        const QRectF r(to_screen(kExitLeft, to), to_screen(kExitRight, from));
-        p.fillRect(r, with_alpha(c, 70));
-        p.setPen(QPen(c, 1.5));
-        p.drawLine(r.topLeft(), r.bottomLeft());
-        p.drawLine(r.topRight(), r.bottomRight());
-        p.drawText(r, Qt::AlignCenter, name);
-    };
-    gate(0.672f, 0.7f, QColor(90, 220, 110), "EXIT");
-    gate(0.3f, 0.328f, QColor(120, 170, 255), {});
-    p.setPen(QPen(QColor(90, 220, 110), 2, Qt::DashLine));
-    p.drawLine(to_screen(kExitLeft, kExitZ), to_screen(kExitRight, kExitZ));
+void MapView::paint_balls(QPainter& p) {
+    const LevelRecord& r = level_.record;
+    for (const BallStart& b : level_.ball_starts) {
+        const QColor c = ball_colour(b.hard);
+        const double angle = b.heading * std::numbers::pi / 180;
+        p.setPen(QPen(c.darker(220), 1.5));
+        p.setBrush(c);
+        p.drawEllipse(disc(b.at, kBallRadius));
+        p.setPen(QPen(Qt::white, 2));
+        arrow(p, to_screen(b.at.x, b.at.z), angle, std::max(2.0, r.ball_speed * 0.4) * scale_); // the way of 0.4 seconds
+    }
+    const int left_over = r.soft_ball_count + r.hard_ball_count - int(level_.ball_starts.size());
+    if (left_over <= 0) return;
+    const auto given_hard = std::ranges::count(level_.ball_starts, true, &BallStart::hard);
+    const int hard = r.hard_ball_count - int(given_hard);
+    label(p, to_screen(float(kMiddle), -6.5f), QString("%1 soft and %2 hard balls at random places").arg(left_over - hard).arg(hard));
+}
+void MapView::paint_enemies(QPainter& p) {
+    const LevelRecord& r = level_.record;
+    if (r.mine_count) label(p, to_screen(kMineEntry.x, kMineEntry.z + 3.5f), QString("%1 mines drop here").arg(r.mine_count));
+    if (r.digger_speed) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(120, 240, 130), 1.5, Qt::DashLine));
+        p.drawRect(cells_on_screen(kDiggerFirstCell, kDiggerFirstCell, kDiggerCells, kDiggerCells));
+        label(p, to_screen(float(kMiddle), kDiggerFirstCell), "the digger begins inside");
+    }
+    if (r.chaser_speed) {
+        p.setPen(QPen(QColor(240, 120, 240), 2));
+        p.setBrush(with_alpha(QColor(240, 120, 240), 60));
+        p.drawEllipse(disc(kChaserStart, 2));
+        label(p, to_screen(kChaserStart.x, kChaserStart.z + 4), "chaser");
+    }
 }
 void MapView::paint_start(QPainter& p) {
-    const double a = level_.start_heading * kPi / 180;
-    const Point2 s = level_.start;
-    const auto along = [&](double d) { return to_screen(float(s.x + d * std::cos(a)), float(s.z + d * std::sin(a))); };
-    const QColor c(120, 170, 255);
-    p.setPen(QPen(c, 2));
-    p.setBrush(with_alpha(c, 120));
-    p.drawEllipse(disc(s, 0.005));
-    p.setPen(QPen(c, 2, Qt::DotLine));
-    p.drawLine(along(0.005), along(kIntroTravel)); // the snake covers this by itself
-    p.setPen(QPen(c, 2));
-    for (const double side : {2.5, -2.5}) {
-        const QPointF tip = along(kIntroTravel);
-        p.drawLine(tip, tip + QPointF(std::cos(a + side), -std::sin(a + side)) * 0.008 * scale_);
+    const auto cell = level_.player_start.value_or(rules::kOriginalStart);
+    const FieldPoint at{float(cell.x) + 0.5f, float(cell.z) + 0.5f};
+    p.setPen(QPen(QColor(10, 60, 60), 1.5));
+    p.setBrush(QColor(40, 190, 170));
+    p.drawEllipse(disc(at, kDeviceRadius));
+    p.setPen(QPen(Qt::white, 2));
+    const double reach = kDeviceRadius * scale_ * 1.2;
+    const QPointF c = to_screen(at.x, at.z);
+    p.drawLine(c - QPointF(reach, -reach / 3), c + QPointF(reach, -reach / 3));
+}
+void MapView::paint_problems(QPainter& p) {
+    for (const Problem& problem : problems_) {
+        if (!problem.where) continue;
+        const QPointF c = to_screen(problem.where->x, problem.where->z);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(severity_colour(problem.severity), 2.5));
+        p.drawEllipse(c, 13, 13);
+        p.setBrush(severity_colour(problem.severity));
+        p.setPen(Qt::white);
+        const QRectF badge(c.x() + 6, c.y() - 20, 14, 14);
+        p.drawEllipse(badge);
+        p.drawText(badge, Qt::AlignCenter, "!");
     }
 }
 
 void MapView::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.fillRect(rect(), QColor(24, 34, 26));
-    p.setRenderHint(QPainter::Antialiasing);
+    p.fillRect(rect(), QColor(26, 30, 38));
     if (!has_level_) {
-        p.setPen(QColor(200, 205, 200));
+        p.setPen(QColor(200, 205, 210));
         p.drawText(rect(), Qt::AlignCenter, "No level selected");
         return;
     }
     paint_ground(p);
-    if (layers_ & kLight) { // full up to 0.13 from the centre, nothing at 0.17
-        QRadialGradient g(to_screen(kCentre, kCentre), kClearingRadius * scale_);
-        g.setColorAt(0, QColor(0, 0, 0, int(255 * night_)));
-        g.setColorAt(0.13 / kClearingRadius, QColor(0, 0, 0, int(255 * night_)));
-        g.setColorAt(0.17 / kClearingRadius, QColor(0, 0, 0, 255));
-        p.setPen(Qt::NoPen);
-        p.setBrush(g);
-        p.drawEllipse(disc({kCentre, kCentre}, kClearingRadius));
-        if (level_.record.thunderstorm) { // blue is 20 of 255
-            p.setCompositionMode(QPainter::CompositionMode_Multiply);
-            p.setBrush(QColor(255, 255, 20));
-            p.drawEllipse(disc({kCentre, kCentre}, kClearingRadius));
-            p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    if ((layers_ & kBallPlaces) && !field_) paint_cells(p, [&](size_t i) { return analysis_.ball_places[i] ? QColor(120, 255, 140, 90) : QColor(0, 0, 0, 0); });
+    if (layers_ & kRegions) {
+        Regions running;
+        if (field_) {
+            CellSet closed;
+            for (size_t i = 0; i < closed.size(); ++i) closed.set(i, (*field_)[i] != 0);
+            running = find_regions(closed);
         }
+        const auto& number = field_ ? running.number : analysis_.regions.number;
+        paint_cells(p, [&](size_t i) { return number[i] ? region_colour(number[i]) : QColor(0, 0, 0, 0); });
     }
-    if (layers_ & kReach) paint_reach(p);
-    if (layers_ & kGridLines) {
-        p.setPen(QPen(QColor(255, 255, 255, 60), 1));
-        for (int i = 0; i <= kGrid; ++i) {
-            const float at = kGridOrigin + float(i) * kCell, end = kGridOrigin + kGrid * kCell;
-            p.drawLine(to_screen(at, kGridOrigin), to_screen(at, end));
-            p.drawLine(to_screen(kGridOrigin, at), to_screen(end, at));
+    if ((layers_ & kGridLines) && scale_ > 2.5) {
+        p.setRenderHint(QPainter::Antialiasing, false);
+        for (int i = 0; i <= kFieldCells; ++i) {
+            p.setPen(QPen(QColor(255, 255, 255, i % 8 ? 34 : 90), 1));
+            p.drawLine(to_screen(float(i), 0), to_screen(float(i), float(kFieldCells)));
+            p.drawLine(to_screen(0, float(i)), to_screen(float(kFieldCells), float(i)));
         }
+        p.setRenderHint(QPainter::Antialiasing);
     }
-    if (layers_ & kGates) paint_gates(p);
-    if (layers_ & kStart) paint_start(p);
-    if (layers_ & kWalls) paint_walls(p);
-    paint_objects(p);
-    if (layers_ & kCreatures) paint_creatures(p);
+    if (layers_ & kObstacles) paint_obstacles(p);
+    if (!field_) { // these are places at the start
+        if (layers_ & kEnemies) paint_enemies(p);
+        if (layers_ & kStart) paint_start(p);
+        if (layers_ & kBalls) paint_balls(p);
+    }
     if (overlay_) overlay_(p);
     paint_editing(p);
-    if (layers_ & kProblems)
-        for (const Problem& problem : problems_) {
-            if (!problem.where) continue;
-            const QPointF c = to_screen(problem.where->x, problem.where->z);
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(severity_colour(problem.severity), 2.5));
-            p.drawEllipse(c, 13, 13);
-            p.setBrush(severity_colour(problem.severity));
-            p.setPen(Qt::white);
-            const QRectF badge(c.x() + 6, c.y() - 20, 14, 14);
-            p.drawEllipse(badge);
-            p.drawText(badge, Qt::AlignCenter, "!");
-        }
+    if (layers_ & kProblems) paint_problems(p);
 }
 } // namespace airxonix::editor
