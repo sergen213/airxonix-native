@@ -5,6 +5,7 @@
 //     --play-through 0,1      instead of the tour: plays these modes from the first level on, as a player would
 //     --lose 0                loses a game of this mode by waiting until the time is over, three times, and starts the next game
 //     --seed <n>              other random numbers (the start of the simulated clock)
+//     --step-ms <n>           length of a step of the simulated clock (6 … 20, default 8)
 //     --tries <n>             games on one level at most, if they are lost or show no bonus (default 6)
 //     --save <dir>            save directory (default: a temporary one); must be new for comparable hashes
 //     --markdown <file>  --json <file>  write the report there as well
@@ -525,7 +526,7 @@ int main(int argc, char** argv) {
     static Tour tour;
     std::filesystem::path save, markdown, json_file;
     std::string through, merge;
-    uint32_t clock_start = 60'000;
+    uint32_t clock_start = 60'000, step_ms = 8;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--trace") tour.trace = true;
@@ -537,6 +538,7 @@ int main(int argc, char** argv) {
         else if (a == "--tries") tour.tries = std::max(1, std::atoi(argv[++i]));
         else if (a == "--play-through") through = argv[++i];
         else if (a == "--lose") { through = argv[++i]; tour.lose = true; }
+        else if (a == "--step-ms") step_ms = uint32_t(std::clamp(std::atoi(argv[++i]), 6, 20));
         else if (a == "--seed") clock_start += uint32_t(std::atoi(argv[++i])) * 997;
         else if (a == "--merge") merge = argv[++i];
         else return 2;
@@ -578,7 +580,7 @@ int main(int argc, char** argv) {
         save = pattern;
     }
     StartOptions o;
-    o.game_dir = game; o.save_dir = save; o.registry_file = save / "registry.ini"; o.sound = false; o.sleep_really = false; o.height = 480; o.clock_start = clock_start;
+    o.game_dir = game; o.save_dir = save; o.registry_file = save / "registry.ini"; o.sound = false; o.sleep_really = false; o.height = 480; o.clock_start = clock_start; o.step_ms = step_ms;
     proton::set_frame_hook(finish_frame);
     std::string error;
     if (!start_game(o, tour, error)) { std::printf("failed: %s\n", error.c_str()); return 1; }

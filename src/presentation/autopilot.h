@@ -1,5 +1,6 @@
 #pragma once
 // Plays the game by itself, through its own menus and keys: for the self-test, the benchmark and the level tour.
+// It looks for cuts that are closed before a ball touches them, so it clears levels rather than imitating a person.
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -11,14 +12,14 @@ struct AutoKey { uint32_t vk; bool down; };
 
 class Autopilot { // reads GameState only, never writes; deterministic: no clock, no random numbers
 public:
-    explicit Autopilot(int mode = 0);                 // which mode to choose in the mode menu
+    explicit Autopilot(int mode = 0);                 // which game to choose in the menu: 0 Easy … 4 Extreme
     ~Autopilot();
     Autopilot(Autopilot&&) noexcept;
     Autopilot& operator=(Autopilot&&) noexcept;
     // Once per simulation step on the guest thread; returns the key changes of this step.
     std::vector<AutoKey> update(const GameState&, uint64_t step);
-    bool mode_refused() const { return refused_; }    // the edition did not start the mode
-    void set_steering(bool on) { steering_ = on; }    // off: walks through the menus but leaves the snake alone
+    bool mode_refused() const { return refused_; }    // the menu does not offer the mode
+    void set_steering(bool on) { steering_ = on; }    // off: walks through the menus but leaves the player where he is
 private:
     struct Pilot;
     void tap(std::vector<AutoKey>&, uint32_t vk, uint64_t step, uint64_t pause);

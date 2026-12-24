@@ -13,7 +13,7 @@ enum Vk : uint32_t { Backspace = 0x08, Enter = 0x0d, Escape = 0x1b, Left = 0x25,
 constexpr int kN = kFieldCells;
 constexpr float kCellsPerUnit = 1 / kCellSize;
 constexpr float kSubStepMs = 2;
-constexpr float kFootRise = 0.0001f, kRiseRate = 0.00002f;     // a captured area starts and grows, units and units per ms
+constexpr float kRiseRate = 0.00002f;                          // a captured area grows, units per ms
 constexpr float kMineReach = 2.08f, kChaserReach = 3.2f, kDiggerBallReach = 3.2f; // cells
 constexpr float kChaserLow = 0.026f, kChaserSinkRate = 0.00004f;
 constexpr float kDiggerShortestRun = 12.8f;                    // cells the digger goes before it may choose a new direction
@@ -155,7 +155,7 @@ struct Forecast {
                     a.x += a.vx * factor; a.z += a.vz * factor;
                 }
             }
-            move_mines(s, field, m, height, factor, substeps, bounce_apart);
+            move_mines(field, m, height, factor, substeps, bounce_apart);
             if (digger) {
                 const float way = digger_speed * factor * float(frame_ms);
                 if (digger_sure > 0) {
@@ -179,7 +179,7 @@ struct Forecast {
 
 private:
     template <class Field, class Movers, class Heights, class Bounce>
-    void move_mines(const GameState&, const Field& field, Movers& m, Heights& height, float factor, int substeps, const Bounce& bounce_apart) const {
+    void move_mines(const Field& field, Movers& m, Heights& height, float factor, int substeps, const Bounce& bounce_apart) const {
         const auto blocked = [&](int x, int z) {
             if (x < kPlayerMinimumCell || z < kPlayerMinimumCell || x > kPlayerMaximumCell || z > kPlayerMaximumCell) return true;
             return x > 0 && z > 0 && x < kN - 1 && z < kN - 1 && field[size_t(z * kN + x)] != uint8_t(FieldCell::Filled);
@@ -315,7 +315,7 @@ struct Autopilot::Pilot {
         const bool moved = p.to != last_to_ || p.drawing_trail != was_drawing_;
         const bool resting = p.from == p.to;
         restart = false;
-        if (moved || (resting && step >= decided_at_ + 4) || (p.drawing_trail && burning(s) && !was_burning_)) {
+        if (moved || (resting && step >= decided_at_ + uint64_t(std::max(1, 32 / std::max(s.step_ms, 1)))) || (p.drawing_trail && burning(s) && !was_burning_)) {
             decided_at_ = step;
             tick_ms_ = std::max(1, int(1 / std::max(p.speed_limit, 0.005f)));
             start_ms_ = resting ? 0 : int(p.remainder / std::max(p.speed, 0.0001f));
@@ -334,7 +334,7 @@ private:
     uint64_t last_step_ = 0, decided_at_ = 0;
     int level_ = 0, mode_ = -1, going_ = Stay, tick_ms_ = 33, start_ms_ = 0;
     Cell last_to_;
-    bool was_drawing_ = false, was_burning_ = false, has_plan_ = false;
+    bool was_drawing_ = false, was_burning_ = false, has_plan_ = false, in_flight_ = false;
     Cut plan_;
     std::vector<Cell> route_;           // rest of the cut in flight, the cell after `to` first
     float digger_run_ = 0, digger_x_ = 0, digger_z_ = 0, digger_vx_ = 0, digger_vz_ = 0;
@@ -376,7 +376,7 @@ private:
         Rows open = open_, reached{};
         for (size_t z = 0; z < open.size(); ++z) open[z] &= ~trail_[z];
         cut.each_cell([&](Cell c) { if (inside(c)) open[size_t(c.z)] &= ~(uint64_t(1) << c.x); });
-        if (was_drawing_now_) open[size_t(cut.from.z)] &= ~(uint64_t(1) << cut.from.x);
+        if (in_flight_) open[size_t(cut.from.z)] &= ~(uint64_t(1) << cut.from.x);
         const int frame = forecast_->frame_at(ms);
         const auto seed = [&](int cell) { if (open[size_t(cell / kN)] >> (cell % kN) & 1) reached[size_t(cell / kN)] |= uint64_t(1) << (cell % kN); };
         for (uint32_t i = 0; i < forecast_->balls; ++i) seed(forecast_->ball_cell[size_t(frame)][i]);
@@ -384,7 +384,6 @@ private:
         flood(open, reached);
         return open_count_ - count(reached);
     }
-    bool was_drawing_now_ = false;
 
     // Tries all cuts that start at `from` in `direction` when `first_ms` is the time at which the first cell is entered. `limit`: frame in
     // which a cell that already belongs to the trail is touched. Calls found(cut) for each one that closes in time.
@@ -417,7 +416,7 @@ private:
             const Cell next = a + kStep[direction];
             const Ahead what = ahead(next, ms);
             if (what == Ahead::Blocked) return;
-            if (what == Ahead::Wall) { if (i > 1 || was_drawing_now_) { cut.length = {int8_t(i - 1), 0, 0}; cut.close_ms = ms - tick_ms_; found(cut); } return; }
+            if (what == Ahead::Wall) { if (i > 1 || in_flight_) { cut.length = {int8_t(i - 1), 0, 0}; cut.close_ms = ms - tick_ms_; found(cut); } return; }
             a = next;
             if (!enter(a, ms, lim1)) return;
             for (const int quarter : {1, 3}) {
@@ -558,7 +557,7 @@ private:
 
     void decide_on_ground(const GameState& s) {
         const auto& p = s.player;
-        was_drawing_now_ = false;
+        in_flight_ = false;
         going_ = Stay;
         route_.clear();
         const int needed = s.required_cells - (s.filled_cells - s.initial_filled_cells);
@@ -614,7 +613,9 @@ private:
         bool ok = false;
         const Cut wanted = cut;
         search_from(wanted.from, wanted.direction[0], start_tick, first_ms_of(s, start_tick, waited(start_tick, wanted.from)), Forecast::kFrames, 1, wanted.length[2] > 0, [&](const Cut& found) {
-            if (found.length == wanted.length && found.direction[1] * (found.length[1] > 0) == wanted.direction[1] * (wanted.length[1] > 0) && found.direction[2] * (found.length[2] > 0) == wanted.direction[2] * (wanted.length[2] > 0)) { cut = found; ok = true; }
+            bool same = found.length == wanted.length;
+            for (size_t leg = 1; leg < 3; ++leg) same = same && (!wanted.length[leg] || found.direction[leg] == wanted.direction[leg]);
+            if (same) { cut = found; ok = true; }
         });
         if (!ok) return false;
         if (gain_of(cut, cut.close_ms) < 0.7f * planned_gain_) return false;
@@ -700,7 +701,7 @@ private:
 
     void decide_in_flight(const GameState& s) {
         const auto& p = s.player;
-        was_drawing_now_ = true;
+        in_flight_ = true;
         has_plan_ = false;
         const int needed = s.required_cells - (s.filled_cells - s.initial_filled_cells);
         Ground& g = *ground_;
@@ -710,8 +711,7 @@ private:
         // Follow the plan if it still closes in time.
         while (!route_.empty() && route_.front() != p.to) route_.erase(route_.begin());
         int limit = Forecast::kFrames;
-        const int frame_now = 1;
-        for (const TrailCell& t : s.all_trail()) limit = std::min(limit, forecast_->next_danger(t.cell_z * kN + t.cell_x, frame_now));
+        for (const TrailCell& t : s.all_trail()) limit = std::min(limit, forecast_->next_danger(t.cell_z * kN + t.cell_x, 1));
         const int here = std::min(limit, forecast_->next_danger(index_of(p.to), forecast_->frame_at(start_ms_)));
         const bool fire = burning(s);
         if (route_.size() >= 2 && !fire) {
@@ -721,7 +721,7 @@ private:
                 const Cell c = route_[i];
                 ms += tick_ms_;
                 if (!inside(c) || (!has(open_, c) && !has(solid_, c)) || has(trail_, c)) ok = false;
-                else if (has(solid_, c)) { ok = i + 1 == route_.size() || i > 0; if (i + 1 < route_.size()) route_.resize(i + 1); }
+                else if (has(solid_, c)) { if (i + 1 < route_.size()) route_.resize(i + 1); }
                 else {
                     if (i + 1 == route_.size()) { ok = false; break; } // the wall there is gone
                     lim = std::min(lim, forecast_->next_danger(index_of(c), forecast_->frame_at(ms)));
