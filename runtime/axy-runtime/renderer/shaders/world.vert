@@ -1,16 +1,14 @@
 #version 460
 #extension GL_GOOGLE_include_directive : enable
 #include "common.glsl"
-// Draws one mesh between two poses. Variants: CLASSIC (original vertex light), PREPASS (adds motion), SHADOW, default lit.
-PUSH { int cascade_index; int reversed; } push;
+// Draws one mesh between two poses. Variants: CLASSIC (original vertex light), PREPASS (adds motion), SHADOW,
+// MIRROR (seen in a horizontal plane), default lit.
+PUSH { int index; int reversed; } push;    // of the cascade or the mirror
 invariant gl_Position;
 #ifdef CLASSIC
 layout(location = 0) out vec4 out_color;
 layout(location = 1) out vec2 out_uv;
 layout(location = 2) flat out uint out_draw;
-#elif defined(CUTOUT)
-layout(location = 2) out vec2 out_uv;
-layout(location = 4) flat out uint out_draw;
 #elif !defined(SHADOW)
 layout(location = 0) out vec3 out_position;
 layout(location = 1) out vec3 out_normal;
@@ -30,15 +28,9 @@ void main() {
     Vertex b = a;
     if (d.now != d.before) { b = vertices[d.before + VERTEX_INDEX]; pos = mix(b.pos, a.pos, d.mix_now); }
     pos += d.origin;
-    bool leaves = (d.flags & kLeaves) != 0 && g.wind_on != 0;
-    if (leaves) pos = sway(pos, d.base, g.seconds);
-#ifdef CUTOUT
-    out_uv = mix(b.uv, a.uv, d.mix_now);
-    out_draw = INSTANCE_INDEX;
-#endif
 #ifdef SHADOW
-    vec4 p = g.cascade[push.cascade_index] * vec4(pos, 1);
-    gl_Position = vec4(p.x * 4 - (push.cascade_index == 0 ? 1 : 3), p.y * 2 - 1, p.z, 1);
+    vec4 p = g.cascade[push.index] * vec4(pos, 1);
+    gl_Position = vec4(p.x * 2 * float(g.cascade_count) - float(1 + 2 * push.index), p.y * 2 - 1, p.z, 1);
 #else
     CameraData c = cameras[d.camera];
 #ifdef CLASSIC
@@ -48,7 +40,12 @@ void main() {
     out_uv = a.uv;
     out_draw = INSTANCE_INDEX;
 #else
+#ifdef MIRROR // turned left to right as well, so that triangles keep their facing
+    gl_Position = g.view_proj * vec4(pos.x, 2 * g.mirror_height[push.index] - pos.y, pos.z, 1);
+    gl_Position.x = -gl_Position.x;
+#else
     gl_Position = (d.flags & kInterface) != 0 ? c.view_proj * vec4(pos, 1) : g.view_proj * vec4(pos, 1);
+#endif
     out_position = pos;
     out_normal = unpack_normal(a.normal);
     out_light = unpackHalf2x16(a.light);
@@ -60,7 +57,6 @@ void main() {
     out_draw = INSTANCE_INDEX;
 #ifdef PREPASS
     vec3 last = mix(vertices[d.last_before + VERTEX_INDEX].pos, vertices[d.last_now + VERTEX_INDEX].pos, d.mix_last) + d.last_origin;
-    if (leaves) last = sway(last, d.base, g.last_seconds);
     out_now = (g.clean_view_proj * vec4(pos, 1)).xyw;
     out_last = (g.last_view_proj * vec4(last, 1)).xyw;
 #endif

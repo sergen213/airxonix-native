@@ -13,7 +13,7 @@ public:
     // Records the builds for this frame. The frame set (vertices) must be bound for compute. False: nothing to trace.
     bool build(const Prepared&, std::span<const DrawData>, uint64_t tick);
     VkAccelerationStructureKHR world() const { return world_.handle; }
-    uint32_t structures() const { return uint32_t(shared_.size() + own_.size()); }
+    uint32_t built() const { return uint32_t(work_.size()); } // structures of objects built or refitted in this frame
 
 private:
     struct Structure { VkAccelerationStructureKHR handle = VK_NULL_HANDLE; Buffer memory; VkDeviceAddress address = 0; uint64_t used = 0; const Topology* topology = nullptr; uint32_t refits = 0; };

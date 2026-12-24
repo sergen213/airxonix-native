@@ -1,6 +1,7 @@
 #pragma once
 // Mixes looping or one-shot PCM voices whose sample memory belongs to the caller and may be rewritten while playing,
 // which is what DirectSound streaming buffers need.
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -39,7 +40,11 @@ public:
     void add(Voice*);
     void remove(Voice*);                                           // afterwards the voice is never touched again
     std::unique_lock<std::mutex> lock() { return std::unique_lock(mutex_); }
-    void mix(float* stereo, int frames);                           // for tests and the device callback
+    void mix(float* stereo, int frames);                           // the voices at kRate
+    // What the device gets: mix(), or scene() while one of its outputs is chosen. The voices keep playing silently then,
+    // because the program reads their positions. `rate` is kRate for Original.
+    void fill(float* stereo, int frames);
+    int fill_rate() const { return rate_; }
     int output_rate() const { return kRate; }
     uint64_t mixed_frames() const { return mixed_; }
     static constexpr int kRate = 48000;
@@ -48,11 +53,24 @@ private:
     std::mutex mutex_;
     std::vector<Voice*> voices_;
     std::vector<float> block_;
-    static bool device_event(void* self, SDL_Event*); // a chosen device that disappears is replaced by the default one
-    std::mutex device_mutex_;                         // stream_ and device_; never taken by the audio callback
+    static bool device_event(void* self, SDL_Event*);
+    bool connect(std::string& error);                 // to the wanted device, or else to the default one; device_mutex_ held
+    void ask_rate();
+    void mix_scene(float* stereo, int frames);
+    std::mutex device_mutex_;                         // stream_, device_, wanted_; never taken by the audio callback
     SDL_AudioStream* stream_ = nullptr;
+    std::string wanted_;                              // empty = default
     uint32_t device_ = 0;                             // chosen physical device; 0 = SDL follows the default itself
-    bool paused_ = false;
+    bool watching_ = false, paused_ = false;
+    std::atomic<int> device_rate_{kRate};
+    std::atomic<bool> held_{false};                   // paused while the scene plays: fade out first
+    // Only the callback touches these.
+    bool playing_scene_ = false;
+    int rate_ = kRate;
+    float fade_ = 1;                                  // while changing between the two
+    float volume_ = 0;
+    double clock_ = 0, asked_ = 0, voice_frames_ = 0;
+    std::vector<float> unheard_;
     float volumes_[2] = {1, 1};
     uint64_t mixed_ = 0;
 };

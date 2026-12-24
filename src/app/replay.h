@@ -11,10 +11,10 @@
 
 namespace airxonix {
 struct ReplayEvent { uint64_t step; InputEvent input; };
-struct ReplayMark { uint64_t step; std::string kind; int value = 0; };   // "level", "grow", "score", "death", "clear", "checkpoint"
+struct ReplayMark { uint64_t step; std::string kind; int value = 0; };   // "level", "capture", "bonus", "score", "death", "time over", "clear"
 struct Replay {
     static constexpr int kVersion = 1;
-    std::string game = "airxonix", edition, application, created;         // edition: sha256 prefix of the executable and engine
+    std::string game = "airxonix", edition, application, created;         // edition: Build::id
     int step_ms = 8, screen_height = 960;
     double aspect = 4.0 / 3.0;
     uint32_t clock_start = 60'000;
@@ -22,8 +22,8 @@ struct Replay {
     int mode = -1, level = 0, score = 0;                                  // of the session's last state
     std::string profile;
     std::string custom_level;                                             // text of the level that was played instead of the first one
-    // The player's options and high scores at the start: both change what happens. setup.bin is left out on purpose; it
-    // holds the registration, and playback takes the viewer's own.
+    // The player's options and high scores at the start: both change what happens. setup.bin is left out on purpose: it
+    // has a private part, and the engine's settings are given by this program.
     static constexpr const char* kFiles[] = {"gameinf.bin", "hscore.bin"};
     std::map<std::string, std::string> files;                             // name -> contents
     std::vector<ReplayEvent> events;

@@ -1,0 +1,54 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Reflections of the picture: pixels on a mirror plane look into its view of the scene, the others keep what the
+// screen-space rays found. Things that stand on the plane are sharp, higher ones blur with the roughness.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) depth_tex;
+TEXTURE(1) normal_tex;
+TEXTURE(2) view_0;       // colour times coverage, coverage; with mips
+TEXTURE(3) view_1;
+TEXTURE(4) height_0;     // above the plane
+TEXTURE(5) height_1;
+TEXTURE(6) screen;       // of the target's size
+TARGET(0) target;
+PUSH { int div, has_screen; } push;
+
+vec2 vogel(int i, int n) { float r = sqrt((float(i) + 0.5) / float(n)), t = float(i) * 2.39996323; return r * vec2(cos(t), sin(t)); }
+vec4 look(TEXTURE2D view, TEXTURE2D heights, vec2 uv, float roughness, float z, float steepness) {
+    vec2 size = vec2(textureSize(view, 0)), unit = 1 / size;
+    // Radius in texels per unit of height: the lobe's opening angle times the way to the reflected point.
+    float cone = sq(roughness) * 0.8 / max(steepness, 0.25) / (2 * g.tan_x * z) * size.x;
+    vec2 stretch = vec2(mix(0.55, 1.0, steepness), 1); // a rough plane draws reflections out towards the viewer
+    float reach = min(cone * g.mirror_reach * 0.5, size.x * 0.06);
+    float height = 0, found = 0;
+    if (reach > 0.7) {
+        for (int i = 0; i < 8; ++i) {
+            float h = nearest(heights, uv + vogel(i, 8) * stretch * reach * unit).x;
+            if (h > 0) { height += h; ++found; }
+        }
+        height = found > 0 ? height / found : g.object_size * 0.4;
+    }
+    float radius = min(cone * height, reach);
+    if (radius < 0.7) return textureLod(SMOOTH(view), uv, 0);
+    float lod = max(log2(radius * 0.6), 0.0);
+    vec4 sum = vec4(0);
+    for (int i = 0; i < 12; ++i) sum += textureLod(SMOOTH(view), uv + vogel(i, 12) * stretch * radius * unit, lod);
+    return sum / 12;
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    ivec2 full = min(p * push.div, ivec2(g.size) - 1);
+    vec4 nr = texelFetch(normal_tex, full, 0), result = vec4(0);
+    if (on_mirror(nr.a)) {
+        float z = texelFetch(depth_tex, full, 0).x;
+        vec3 pos = world_at(vec2(full) + 0.5, z);
+        vec2 uv = (vec2(full) + 0.5) * g.inv_size;
+        uv.x = 1 - uv.x;                        // the views are turned, see world.vert
+        float steepness = clamp(normalize(g.position - pos).y, 0.0, 1.0);
+        if (g.mirror_count > 1 && abs(pos.y - g.mirror_height.y) < abs(pos.y - g.mirror_height.x)) result = look(view_1, height_1, uv, nr.z, z, steepness);
+        else result = look(view_0, height_0, uv, nr.z, z, steepness);
+    } else if (push.has_screen != 0 && reflects(nr.a)) result = texelFetch(screen, p, 0);
+    imageStore(target, p, result);
+}

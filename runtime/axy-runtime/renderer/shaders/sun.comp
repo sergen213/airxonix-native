@@ -2,7 +2,8 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "common.glsl"
 // Visibility of the sun per pixel: shadow maps with contact-hardening filtering, then a short march through the depth
-// buffer for the contact with the ground that a map cannot resolve.
+// buffer for the contact with the ground that a map cannot resolve. Round objects are given as spheres: their soft shadow
+// and their occlusion of the ambient light (second channel) are computed, not sampled.
 layout(local_size_x = 8, local_size_y = 8) in;
 TEXTURE(0) depth_tex;
 TEXTURE(1) normal_tex;
@@ -18,6 +19,7 @@ float map_visibility(vec3 pos, vec3 n, float nl, int c, float phi) {
     float texel = g.cascade_info[c].x, range = g.cascade_info[c].y;
     pos += n * texel * (0.6 + 1.8 * sqrt(1 - nl * nl)) + g.toward_sun * texel * 0.5;
     vec3 at = (g.cascade[c] * vec4(pos, 1)).xyz;
+    at.z = max(at.z, 0.0);                      // below everything that casts
     vec2 around = texelFetch(range_tex, clamp(ivec2(at.xy * vec2(textureSize(range_tex, 0))), ivec2(0), textureSize(range_tex, 0) - 1), 0).xy;
     if (around.x <= at.z) return 1;
     near_caster = true;
@@ -41,20 +43,39 @@ float map_visibility(vec3 pos, vec3 n, float nl, int c, float phi) {
     for (int i = 0; i < push.taps; ++i) sum += textureLod(SHADOW_MAP(shadow_map), vec3(at.xy + vogel(i, push.taps, phi) * penumbra * unit, at.z), 0);
     return sum / float(push.taps);
 }
+// How much of the sun's disc the sphere's disc covers, both seen from `to` = centre - position.
+float sphere_shadow(vec3 to, float radius) {
+    float along = dot(to, g.toward_sun), far2 = dot(to, to);
+    if (along <= 0 || far2 - along * along > sq(radius + along * g.sun_size * 1.1)) return 0;
+    float d = inversesqrt(far2), cover = asin(min(radius * d, 1.0)), between = acos(min(along * d, 1.0)), sun = atan(g.sun_size);
+    float small = min(cover, sun);
+    return min(sq(cover / sun), 1.0) * smoothstep(0.0, 1.0, (cover + sun - between) / (2 * small));
+}
+// Share of the cosine-weighted hemisphere around n that the sphere fills (Quilez, "sphere ambient occlusion").
+float sphere_occlusion(vec3 to, float radius, vec3 n) {
+    float l = length(to), nl = dot(n, to) / l, h = l / radius, h2 = h * h;
+    if (h > 7) return 0;
+    float k2 = 1 - h2 * nl * nl, share = max(nl, 0.0) / h2;
+    if (k2 > 0) share = max((nl * acos(clamp(-nl * sqrt((h2 - 1) / max(1 - nl * nl, 1e-6)), -1.0, 1.0)) - sqrt(k2 * (h2 - 1))) / h2 + atan(sqrt(k2 / (h2 - 1))), 0.0) / kPi;
+    return share * (1 - smoothstep(4.0, 7.0, h));
+}
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, imageSize(target)))) return;
     float z = texelFetch(depth_tex, p, 0).x;
     if (z > 900) { imageStore(target, p, vec4(1)); return; }
-    vec3 pos = world_at(vec2(p) + 0.5, z), n = decode_normal(texelFetch(normal_tex, p, 0).xy);
+    vec4 surface = texelFetch(normal_tex, p, 0);
+    vec3 pos = world_at(vec2(p) + 0.5, z), n = decode_normal(surface.xy);
     float nl = dot(n, g.toward_sun), lit = nl > 0 ? 1 : 0;
     float noise = gradient_noise(vec2(p) + float(push.seed) * 5.588238);
     if (nl > 0) {
         if (push.mode == 1) {
             float phi = noise * 2 * kPi;
-            vec2 u = (g.cascade[0] * vec4(pos, 1)).xy * vec2(4, 2) - 1;     // -1..1 inside the near cascade
-            float edge = max(abs(u.x), abs(u.y)), far = smoothstep(0.8, 0.95, edge);
-            float sum = 0;
+            float far = 0, sum = 0;
+            if (g.cascade_count > 1) {
+                vec2 u = (g.cascade[0] * vec4(pos, 1)).xy * vec2(4, 2) - 1; // -1..1 inside the near cascade
+                far = smoothstep(0.8, 0.95, max(abs(u.x), abs(u.y)));
+            }
             if (far < 1) sum += (1 - far) * map_visibility(pos, n, nl, 0, phi);
             if (far > 0) {
                 vec2 w = (g.cascade[1] * vec4(pos, 1)).xy * vec2(4, 2) - vec2(3, 1);
@@ -71,9 +92,11 @@ void main() {
                 if (any(lessThan(at.xy, vec2(0))) || any(greaterThanEqual(at.xy, vec2(1)))) break;
                 float behind = at.z - texelFetch(depth_tex, ivec2(at.xy * g.size), 0).x;
                 if (behind <= bias || behind >= g.object_size * 0.35) continue;
+                vec4 found = texelFetch(normal_tex, ivec2(at.xy * g.size), 0);
+                if (g.sphere_shadows != 0 && is_round(found.a)) continue; // has its exact shadow below
                 // Things are round: thin where the surface turns away from the viewer. One thickness for all would push
                 // the whole outline down onto the ground as a box.
-                float facing = abs(dot(decode_normal(texelFetch(normal_tex, ivec2(at.xy * g.size), 0).xy), normalize(pos - g.position)));
+                float facing = abs(dot(decode_normal(found.xy), normalize(pos - g.position)));
                 if (behind < g.object_size * 0.35 * facing) { hit = 1 - t * t; break; }
             }
             lit = min(lit, 1 - hit * 0.85);
@@ -81,5 +104,13 @@ void main() {
         lit *= smoothstep(0.0, 0.06, nl);         // no acne where the light only grazes
     }
     if (push.mode == 2) lit = min(lit, texelFetch(traced, min(p * textureSize(traced, 0) / ivec2(g.size), textureSize(traced, 0) - 1), 0).r);
-    imageStore(target, p, vec4(lit));
+    float open = 1;
+    for (uint i = 0; i < g.sphere_count; ++i) {
+        vec3 to = g.spheres[i].xyz - pos;
+        float radius = g.spheres[i].w;
+        if (dot(to, to) < sq(radius * 1.06)) continue; // its own surface
+        if (g.sphere_shadows != 0 && lit > 0) lit *= 1 - sphere_shadow(to, radius);
+        if (g.sphere_occlusion != 0) open *= 1 - sphere_occlusion(to, radius, n);
+    }
+    imageStore(target, p, vec4(lit, open, 0, 0));
 }

@@ -33,7 +33,6 @@ struct Options {
     Level ambient_occlusion = Level::High;
     Level indirect = Level::Medium;
     Level reflections = Level::Medium;
-    Level vegetation = Level::High;             // wind and light through leaves
     Level particles = Level::High;
     bool reduced_effects = false, reduced_flashing = false;
     float bloom = 0.35f;                        // 0 = off
@@ -41,24 +40,43 @@ struct Options {
     float saturation = 1, contrast = 1, exposure = 1;
     AntiAliasing aa = AntiAliasing::Msaa4;
     float render_scale = 1;                     // 0.5 .. 2 of the scene; the interface is always native
+    bool dynamic_resolution = false;            // Enhanced: lowers the scene's scale while the GPU needs longer than ...
+    float target_frame_ms = 16.6f;              // ... this for a picture, ...
+    float lowest_scale = 0.6f;                  // ... to no less than this share of render_scale
+    bool low_latency = false;                   // draw() returns once its picture is on the display: one picture in flight
     Upscaler upscaler = Upscaler::Fsr1;
     // Hardware ray tracing (Vulkan ray query). Ignored where Stats::ray_query is false.
     bool rt_shadows = false, rt_reflections = false, rt_ambient_occlusion = false, rt_indirect = false;
     Level rt_quality = Level::High;
     bool denoise = true;
     bool hdr = false;
-    float reference_white = 203, peak_white = 1000, ui_brightness = 1; // nits; ui relative to reference white
+    float reference_white = 0, peak_white = 0, ui_brightness = 1; // nits, 0 = what the display reports (else 203 and 1000); ui relative to reference white
     bool operator==(const Options&) const = default;
 };
 
 // Lights and materials the game adapter knows about; the renderer has no idea which game it draws.
 struct PointLight { gfx::Vec3 position; gfx::Vec3 color; float radius = 0.1f; };
-enum class Surface : uint8_t { Generic, Ground, Skin, Eye, Stone, Foliage, Wood, Food, Metal, Glow, Creature, Sky, Water, Shadow /* drawn blob shadow: hidden while real shadows are on */, Count };
+enum class Surface : uint8_t {
+    Generic,
+    Ground,                                     // the open floor: receives shadows, casts none
+    Block,                                      // raised territory, its top and its walls
+    Frame,                                      // border around the ground
+    Ball, Vehicle, Mine, Bonus,
+    Glow,                                       // gives light, takes none; as a mesh it adds to what lies behind it
+    Backdrop,                                   // surroundings with painted light, far away: casts nothing, never measured
+    Label,                                      // lettering and signs inside the scene
+    InterfaceMetal, InterfaceStone,             // buttons and symbols
+    Shadow,                                     // drawn blob shadow: hidden while real shadows are on
+    Count
+};
 struct SurfaceTag {
     Surface surface = Surface::Generic;
     bool interface = false;                     // 3D interface object (HUD, menu buttons): no scene lights, shadows, AO, fog
+    float polish = 0;                           // -1 = fully matt, 0 = the material as it is, 1 = smooth and mirroring
+    float glow = 0;                             // own light, as a fraction of the surface colour
 };
 
+constexpr size_t kMaxSpheres = 32, kMaxMirrors = 2;
 struct Scene {
     gfx::FramePtr previous, current;            // previous may be null
     float alpha = 1;                            // 0 = previous, 1 = current
@@ -66,11 +84,28 @@ struct Scene {
     std::vector<SurfaceTag> surfaces;           // one per current->world_draws, or empty
     float teleport_distance = 0.03f;            // an origin that moves further than this in one step jumps instead of gliding
     std::vector<PointLight> lights;
+    // Round objects at their place on the displayed picture, at most kMaxSpheres: their sun shadow and occlusion are computed
+    // exactly. Draws with the same bounds are left out of the shadow maps and of the screen-space occlusion.
+    struct Sphere { gfx::Vec3 centre; float radius = 0; };
+    std::vector<Sphere> spheres;
+    // Horizontal planes, at most kMaxMirrors, whose glossy pixels reflect a mirrored view of the scene instead of searching the
+    // screen for what they reflect.
+    struct Mirror { float height = 0, low_x = 0, low_z = 0, high_x = 0, high_z = 0; };
+    std::vector<Mirror> mirrors;
+    float object_size = 0;                      // usual diameter of a moving object, the scale of shadows and occlusion; 0 = guessed from the meshes
     gfx::Vec3 sky{0.45f, 0.6f, 0.85f}, sun_color{1, 0.96f, 0.88f}, ground_bounce{0.3f, 0.28f, 0.2f}; // linear
-    // Extra world geometry built by the presentation layer (for example a smooth snake body). Replaces the draws whose
-    // index is listed in `hidden`.
+    // Extra world geometry built by the presentation layer. Replaces the draws whose index is listed in `hidden`. Meshes are
+    // found again by content: an unchanged one is uploaded once.
     // `camera` is an index into current->cameras.
-    struct Mesh { uint32_t camera = 0; Surface surface = Surface::Generic; uint8_t texture = gfx::kNoTexture; gfx::Vec3 rgb{1, 1, 1}; std::vector<gfx::WorldVertex> vertices; std::vector<uint32_t> indices; };
+    struct Mesh {
+        uint32_t camera = 0;
+        Surface surface = Surface::Generic;
+        uint8_t texture = gfx::kNoTexture;
+        gfx::Vec3 rgb{1, 1, 1};
+        std::vector<gfx::WorldVertex> vertices;
+        std::vector<uint32_t> indices;
+        float polish = 0, glow = 0;             // as in SurfaceTag
+    };
     std::vector<Mesh> meshes;
     std::vector<uint32_t> hidden;
     // Lines in world space for diagnostics, drawn on top.
@@ -89,6 +124,8 @@ struct Stats {
     uint64_t video_memory = 0;                  // bytes in use by this renderer
     std::vector<PassTime> passes;               // GPU, from timestamp queries of a recent frame
     float gpu_ms = 0;
+    float scale = 1;                            // of the scene in the last picture: render_scale and dynamic resolution
+    bool classic_only = false;                  // the device was lost twice; Enhanced stays off until the renderer is opened again
 };
 
 class Renderer {

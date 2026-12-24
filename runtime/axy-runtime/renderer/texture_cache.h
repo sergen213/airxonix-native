@@ -26,7 +26,7 @@ CacheConfig cache_config();                     // with the default directory fi
 using Pixels = std::shared_ptr<const std::vector<uint32_t>>; // 0xAABBGGRR, top row first
 // Edge-aware enlargement of a wrapping texture by 2 or 4. `stop` ends it early with a null result.
 Pixels enlarge(const std::vector<uint32_t>& rgba, int width, int height, int factor, const std::atomic<bool>* stop = nullptr);
-constexpr uint32_t kEnlargeVersion = 1;
+constexpr uint32_t kEnlargeVersion = 2;
 
 struct EnlargedTexture { int width = 0, height = 0; Pixels rgba; };
 struct CacheProgress { uint32_t requested = 0, finished = 0; bool busy() const { return finished < requested; } };

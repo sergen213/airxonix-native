@@ -85,4 +85,22 @@ TEST_F(TextureCacheTest, CancelDropsWaitingWork) {
     EXPECT_LE(c.progress().requested, 2u);      // at most the one in work, and one that was just finished
     EXPECT_TRUE(fetch(c, all[11], 128, 4)) << "a cancelled texture can be asked for again";
 }
+
+TEST(Enlarge, SmoothsTheStepsOfSixteenBitPictures) {
+    constexpr int n = 64;
+    std::vector<uint32_t> p;                    // a slow slope over a quarter of the range, stored with 5, 6 and 5 bits
+    const auto exact = [](float x) { return 96.f + 64.f * x / float(n); };
+    for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+        const uint32_t v = uint32_t(exact(float(x) + 0.5f)), five = v >> 3, six = v >> 2;
+        p.push_back((five << 3 | five >> 2) | (six << 2 | six >> 4) << 8 | (five << 3 | five >> 2) << 16 | 0xff000000u);
+    }
+    const auto roughness = [&](const std::vector<uint32_t>& rgba) { // of the slope of red over the middle
+        double sum = 0;
+        for (int x = 2 * 10; x < 2 * (n - 10); ++x) { const auto at = [&](int k) { return double(rgba[size_t(n * 2 * n + k)] & 255); }; sum += std::fabs(at(x + 1) - 2 * at(x) + at(x - 1)); }
+        return sum;
+    };
+    auto fine = p;
+    fine[0] = 0xff010101u;                      // not a 16-bit picture: left as it is
+    EXPECT_LT(roughness(*enlarge(p, n, n, 2)), roughness(*enlarge(fine, n, n, 2)) * 0.8);
+}
 } // namespace

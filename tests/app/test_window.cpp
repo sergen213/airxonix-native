@@ -1,7 +1,6 @@
 // The real window with a virtual controller, in the private desktop of scripts/headless.sh. The controller exists only
-// inside this process. AXY_GAME_DIR=<folder with AirXonix.exe>
+// inside this process. AIRXONIX_GAME_DIR=<folder with program.exe>
 #include <SDL3/SDL.h>
-#include <cmath>
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <thread>
@@ -29,8 +28,8 @@ struct VirtualPad {
 } // namespace
 
 TEST(Window, AControllerPlaysTheGame) {
-    const char* game = std::getenv("AXY_GAME_DIR");
-    if (!game) GTEST_SKIP() << "AXY_GAME_DIR is not set";
+    const char* game = std::getenv("AIRXONIX_GAME_DIR");
+    if (!game) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
     if (!std::getenv("AXY_HEADLESS_ID")) GTEST_SKIP() << "runs only inside scripts/headless.sh";
     std::string t = (fs::temp_directory_path() / "axy-window-XXXXXX").string();
     ASSERT_NE(::mkdtemp(t.data()), nullptr);
@@ -60,10 +59,11 @@ TEST(Window, AControllerPlaysTheGame) {
     using Clock = std::chrono::steady_clock;
     const auto begin = Clock::now();
     auto phase_start = begin;
-    int phase = 0;
-    float heading = 0, neutral = 0, after = 0, half = 0, full = 0, idle_speed = 0, fast = 0;
-    bool paused_by_unplugging = false, resumed_down = false;
-    const auto next = [&](float h) { ++phase; phase_start = Clock::now(); heading = h; };
+    enum class Phase { Menus, InsideTheDeadZone, StickLeft, StickCentred, Trail, Unplugged } phase = Phase::Menus;
+    gfx::Vec3 from;
+    float drift = 0, moved_left = 0, coasted = 0;
+    bool drew_a_trail = false, paused_by_unplugging = false, still_down = false;
+    const auto next = [&](Phase p, const GameState& g) { phase = p; phase_start = Clock::now(); from = g.player.position; };
     display.run([&] {
         std::shared_ptr<const gfx::Frame> f;
         { std::lock_guard l(mutex); f = latest; }
@@ -71,38 +71,37 @@ TEST(Window, AControllerPlaysTheGame) {
         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - phase_start).count();
         if (Clock::now() - begin > std::chrono::seconds(60) || guest::has_exited()) return false;
         if (!g) return true;
+        const float dx = g->player.position.x - from.x;
         switch (phase) {
-        case 0: { // A leads through the menus: press for 100 ms, wait 700
-            if (g->screen == Screen::Play) { pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false); if (ms > 0) next(g->heading); break; }
+        case Phase::Menus: { // A leads through them: press for 100 ms, wait 700
+            if (g->screen == Screen::Play) { pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false); next(Phase::InsideTheDeadZone, *g); break; }
             const auto beat = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count() % 800;
             pad.button(SDL_GAMEPAD_BUTTON_SOUTH, beat < 100);
             break;
         }
-        case 1: pad.axis(0, 0.2); if (ms > 400) { neutral = g->heading - heading; next(g->heading); } break;   // inside the dead zone
-        case 2: pad.axis(0, -0.6); if (ms > 400) { half = g->heading - heading; next(g->heading); } break;     // a little left
-        case 3: pad.axis(0, -1); if (ms > 400) { full = g->heading - heading; pad.axis(0, 0); idle_speed = g->speed; next(g->heading); } break;
-        case 4: // nothing left over once the stick is back
-            if (ms > 60 && after == 0) { heading = g->heading; after = 1; }
-            if (ms > 400) { after = g->heading - heading; next(0); }
+        case Phase::InsideTheDeadZone: pad.axis(0, 0.2); if (ms > 300) { drift = dx; next(Phase::StickLeft, *g); } break;
+        case Phase::StickLeft: pad.axis(0, -0.8); pad.axis(1, 0.3); if (ms > 400) { moved_left = -dx; pad.axis(0, 0); pad.axis(1, 0); next(Phase::StickCentred, *g); } break;
+        case Phase::StickCentred: // it stops at the next cell
+            if (ms > 100 && ms < 200) from = g->player.position;
+            if (ms > 400) { coasted = dx; next(Phase::Trail, *g); }
             break;
-        case 5: pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true); if (ms > 600) { fast = g->speed; next(0); } break;  // A is "faster" while playing
-        case 6: // unplugged with a button held: the button goes up and the game pauses
+        case Phase::Trail: pad.button(SDL_GAMEPAD_BUTTON_DPAD_UP, true); drew_a_trail |= g->player.drawing_trail; if (ms > 500) next(Phase::Unplugged, *g); break;
+        case Phase::Unplugged: // with a button held: the button goes up and the game pauses
             if (pad.stick) pad.unplug();
-            paused_by_unplugging |= g->paused;
-            if (ms > 800) { resumed_down = axy::win32::key_down(0x26); return false; }
+            paused_by_unplugging |= g->screen == Screen::Pause;
+            if (ms > 800) { still_down = axy::win32::key_down(0x26); return false; }
             break;
         }
         return true;
     });
     session->stop();
-    EXPECT_EQ(phase, 6) << "stopped early";
-    EXPECT_NEAR(neutral, 0, 0.02);
-    EXPECT_GT(half, 0.02) << "left turns the heading up";
-    EXPECT_GT(full, half * 1.5f) << "the stick is analogue";
-    EXPECT_NEAR(after, 0, 0.02) << "still turning after the release";
-    EXPECT_GT(fast, idle_speed + 0.01f);
+    EXPECT_EQ(int(phase), int(Phase::Unplugged)) << "stopped early";
+    EXPECT_EQ(drift, 0);
+    EXPECT_GT(moved_left, 3 * kCellSize);
+    EXPECT_EQ(coasted, 0) << "still moving after the stick was let go";
+    EXPECT_TRUE(drew_a_trail);
     EXPECT_TRUE(paused_by_unplugging);
-    EXPECT_FALSE(resumed_down) << "the held button stayed down";
+    EXPECT_FALSE(still_down) << "the held button stayed down";
     display.close();
     std::error_code ec;
     fs::remove_all(dir, ec);

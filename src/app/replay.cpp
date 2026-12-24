@@ -1,7 +1,6 @@
 #include "app/replay.h"
 #include <algorithm>
 #include <charconv>
-#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -40,8 +39,6 @@ bool Replay::save(const std::filesystem::path& path, std::string& error) const {
         hashes_until(step);
         switch (e.type) {
         case InputEvent::Key: out += std::format("{} K {} {} {}\n", step, e.a, e.b, e.c); break;
-        case InputEvent::Mouse: out += std::format("{} M {} {}\n", step, e.a, e.b); break;
-        case InputEvent::Button: out += std::format("{} B {} {}\n", step, e.a, e.b); break;
         case InputEvent::Text: out += std::format("{} T {}\n", step, to_hex(e.text)); break;
         }
     }
@@ -72,7 +69,8 @@ bool Replay::load(const std::filesystem::path& path, Replay& r, std::string& err
         }
         if (h.contains("marks")) for (const auto& m : h["marks"]) r.marks.push_back({m.at("step"), m.at("kind"), m.at("value")});
     } catch (const nlohmann::json::exception&) { return fail("damaged header"); }
-    if (r.step_ms < 5 || r.step_ms > 20 || r.aspect < 1 || r.aspect > 4) return fail("values out of range");
+    if (r.game != "airxonix") return fail("made with another game");
+    if (r.step_ms < 6 || r.step_ms % 2 || r.step_ms > 20 || r.aspect < 1 || r.aspect > 4) return fail("values out of range");
     bool complete = false;
     while (!complete && std::getline(in, line)) {
         std::istringstream s(line);
@@ -83,8 +81,6 @@ bool Replay::load(const std::filesystem::path& path, Replay& r, std::string& err
         bool ok = bool(s >> step >> kind);
         switch (kind) {
         case 'K': e.type = InputEvent::Key; ok = ok && s >> e.a >> e.b >> e.c && e.a > 0 && e.a < 256 && e.b >= 0 && e.b <= 2; break;
-        case 'M': e.type = InputEvent::Mouse; ok = ok && s >> e.a >> e.b && std::abs(e.a) < 100'000 && std::abs(e.b) < 100'000; break;
-        case 'B': e.type = InputEvent::Button; ok = ok && s >> e.a >> e.b && e.a >= 0 && e.a < 3; break;
         case 'T': e.type = InputEvent::Text; ok = ok && s >> text && from_hex(text, e.text); break;
         case 'H': {
             uint64_t v = 0;

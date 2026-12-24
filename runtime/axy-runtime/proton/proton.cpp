@@ -269,24 +269,8 @@ void set_frame_hook(std::function<void(gfx::Frame&)> f) { g_frame_hook = std::mo
 
 void set_start_settings(const StartSettings& s) { g_start = s; }
 
-namespace { struct { bool wanted = false; std::string name, code; RegistrationResult result = RegistrationResult::NotAsked; } g_registration; }
-void request_registration(std::string name, std::string code) { g_registration = {true, std::move(name), std::move(code), RegistrationResult::NotAsked}; }
-RegistrationResult registration_result() { return g_registration.result; }
-
 void answer_dialog(win32::Dialog& d) {
-    if (d.name.starts_with("DLG") && g_registration.wanted) {
-        d.command(0x3ea, 0);                                      // opens REG_DIALOG, handled below
-        d.command(2, 0);
-        return;
-    }
-    if (d.name == "REG_DIALOG" && g_registration.wanted) {
-        d.controls[0x3f1].text = g_registration.name; d.controls[0x430].text = g_registration.code;
-        d.command(1, 0);
-        return;
-    }
-    if (d.name == "REG_OK") { g_registration.result = RegistrationResult::Accepted; d.command(1, 0); return; }
-    if (d.name == "REG_FAULT") { if (g_registration.result != RegistrationResult::Accepted) g_registration.result = RegistrationResult::Refused; d.command(2, 0); return; }
-    if (d.name.starts_with("DLG")) {                              // start dialog: 1 play, 2 leave, 0x3e8 settings, 0x3ea registration
+    if (d.name.starts_with("DLG")) {                              // start dialog: 1 play, 2 leave, 0x3e8 settings
         d.command(0x3e8, 0);
         d.command(1, 0);
         return;

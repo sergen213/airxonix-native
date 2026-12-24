@@ -37,7 +37,10 @@ public:
 private:
     void handle(const SDL_Event&);
     void key(const SDL_Event&);
-    bool shortcut(const SDL_Event&);              // true when the game must not see the key
+    bool window_shortcut(const SDL_Event&);       // true when nobody else may see the key
+    bool replay_control(const SDL_Event&);        // likewise
+    void perform(Action, bool down, uint64_t source);
+    void toggle_fullscreen();
     void pad_button(int button, bool down);
     void pad_steer();
     // `source` is the physical key, button or finger. What it pressed is what it releases, whatever the screen is by then.

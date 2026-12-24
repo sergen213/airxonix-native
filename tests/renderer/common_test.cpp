@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 #include <map>
+#include "common/dynamic_scale.h"
+#include "common/loss_policy.h"
+#include "common/materials.h"
 #include "common/prepare.h"
 #include "synthetic.h"
 
@@ -177,5 +180,44 @@ TEST(Classify, FindsGroundAndDrawnShadows) {
     EXPECT_EQ(tags[1].surface, Surface::Shadow);
     EXPECT_EQ(tags[2].surface, Surface::Generic);
     EXPECT_EQ(tags[4].surface, Surface::Glow);
+}
+
+TEST(LossPolicy, ForgetsOldLosses) {
+    LossPolicy p;
+    EXPECT_EQ(p.lost(10), AfterLoss::Restart);
+    EXPECT_EQ(p.lost(10 + LossPolicy::kForget + 1), AfterLoss::Restart);
+    EXPECT_EQ(p.lost(10 + LossPolicy::kForget + 20), AfterLoss::RestartClassic);
+    EXPECT_TRUE(p.classic_only());
+    EXPECT_EQ(p.lost(1e6), AfterLoss::GiveUp);  // even Classic fails: never again
+}
+// A GPU whose time follows the number of pixels.
+struct Load { float full_ms; DynamicScale scale{}; float at = 1; int changes = 0;
+    void run(int pictures, float target, float lowest) { for (int i = 0; i < pictures; ++i) { const float next = scale.update(full_ms * at * at, target, lowest); changes += next != at; at = next; } } };
+TEST(DynamicScale, FindsASizeAndStaysThere) {
+    Load l{20};
+    l.run(2000, 10, 0.5f);
+    EXPECT_LT(l.full_ms * l.at * l.at, 10);     // fits
+    EXPECT_GT(l.full_ms * l.at * l.at, 5);      // and is not smaller than it has to be
+    const int changes = l.changes;
+    l.run(5000, 10, 0.5f);
+    EXPECT_EQ(l.changes, changes);              // no swinging between two sizes
+    l.full_ms = 6;                              // the scene got simpler
+    l.run(179, 10, 0.5f);
+    EXPECT_EQ(l.changes, changes);              // not at once
+    l.run(2000, 10, 0.5f);
+    EXPECT_FLOAT_EQ(l.at, 1);
+}
+TEST(DynamicScale, KeepsItsLimitAndIgnoresSpikes) {
+    Load l{200};
+    l.run(3000, 10, 0.65f);
+    EXPECT_NEAR(l.at, 0.7f, 1e-4f);             // the smallest step that is not below the limit
+    DynamicScale s;
+    for (int i = 0; i < 1000; ++i) EXPECT_EQ(s.update(i % 50 ? 5.f : 60.f, 10, 0.5f), 1) << i;
+}
+TEST(Materials, PolishMakesGroundAMirrorAndNothingElseGlossy) {
+    EXPECT_FALSE(mirrors(kMaterials[size_t(Surface::Ground)]));
+    EXPECT_TRUE(mirrors(polished(kMaterials[size_t(Surface::Ground)], 1)));
+    EXPECT_FALSE(mirrors(polished(kMaterials[size_t(Surface::Block)], -1)));
+    EXPECT_GT(kMaterials[size_t(Surface::Ground)].roughness, kMaterials[size_t(Surface::Block)].roughness + 0.2f); // captured and open ground answer light differently
 }
 } // namespace

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -9,6 +10,14 @@
 
 using namespace axy::render;
 namespace gfx = axy::gfx;
+namespace { std::atomic<bool> g_count_allocations{false}; std::atomic<int> g_allocations{0}; }
+void* operator new(size_t n) {
+    if (g_count_allocations) ++g_allocations;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
 namespace {
 struct Difference { double mean = 0, over8 = 0; int worst = 0; }; // 0..255 per channel; share of pixels off by more than 8
 int channel(uint32_t c, int i) { return int(c >> (8 * i) & 255); }
@@ -165,6 +174,23 @@ TEST_P(Drawing, InterfaceIsDrawnAboveTheSceneAtNativeResolution) {
     const auto i = draw(still(f), o);
     for (int x : {21, 100, 198}) for (int y : {421, 440, 458}) EXPECT_EQ(i.rgba[size_t(y * 640 + x)] & 0xffffffu, 0x20a0c0u) << x << ' ' << y; // sharp to the last pixel, no tone mapping
 }
+TEST_P(Drawing, InterfaceInTheMiddleOfTheSceneStaysOnTop) {
+    synthetic::Builder b;
+    b.texture(synthetic::checker(1, 0xff909090u, 0xffb0b0b0u));
+    b.rectangle(0, 0, 640, 480, 0xff000040u, synthetic::state(0xff, 8)); // behind everything
+    b.add(synthetic::plane(0.12f, 0, 0.8f), {}, 1, synthetic::state(0, 8));
+    b.rectangle(300, 200, 40, 40, 0xffc0a020u, synthetic::state(0xff, 8)); // a counter drawn before the last object
+    b.add(synthetic::sphere(0.012f), {0.03f, 0.0121f, 0}, 2, synthetic::state(0));
+    b.add(synthetic::sphere(0.012f), {-0.03f, 0.0121f, 0}, 3, synthetic::state(0));
+    Scene s = still(b.done());
+    s.surfaces = {{Surface::Ground}, {Surface::InterfaceMetal, true}, {Surface::Ball}};
+    const auto i = draw(s, enhanced());
+    EXPECT_EQ(i.rgba[220 * 640 + 320] & 0xffffffu, 0x20a0c0u);
+    const Pixel symbol = project(*s.current, {0.03f, 0.0121f, 0}, 640, 480);
+    EXPECT_GT(brightness(i, symbol.x, symbol.y), 60);
+    EXPECT_LT(channel(i.rgba[5], 0), 8);        // the picture behind the scene is still there, above the horizon
+    EXPECT_GT(channel(i.rgba[5], 2), 30);
+}
 TEST_P(Drawing, PointLightsAddLightNearThem) {
     Scene s = still(synthetic::scene());
     const auto without = draw(s, enhanced());
@@ -190,31 +216,6 @@ TEST_P(Drawing, ExtraMeshesReplaceHiddenDraws) {
     EXPECT_GT(std::abs(brightness(gone, p.x, p.y) - brightness(expected, p.x, p.y)), 5);
     EXPECT_LT(compare(replaced, expected).mean, 0.05);
 }
-TEST_P(Drawing, LeavesAreTwoSidedCutOutAndCastShadows) {
-    synthetic::Builder b;
-    auto picture = std::make_shared<std::vector<uint32_t>>(); // left half opaque, right half transparent
-    for (int i = 0; i < 64 * 64; ++i) picture->push_back(i % 64 < 32 ? 0xff30c030u : 0x0030c030u);
-    b.texture({77, 1, 64, 64, picture});
-    b.add(synthetic::plane(0.12f, 0, 0.8f), {}, 1, synthetic::state(0xff, 8));
-    Scene s = still(b.done());
-    Scene::Mesh leaf;
-    leaf.surface = Surface::Foliage; leaf.texture = 0;
-    for (const auto& [x, y, u, v] : {std::tuple{-0.02f, 0.f, 0.f, 1.f}, {0.02f, 0.f, 1.f, 1.f}, {0.02f, 0.03f, 1.f, 0.f}, {-0.02f, 0.03f, 0.f, 0.f}}) leaf.vertices.push_back({{x, y, 0}, 0.6f, {0, 0, -1}, u, v});
-    Options o = enhanced();
-    o.reflections = o.indirect = Level::Off; o.vegetation = Level::Off;
-    const auto empty = draw(s, o);
-    for (const std::vector<uint32_t>& order : {std::vector<uint32_t>{0, 1, 2, 0, 2, 3}, std::vector<uint32_t>{0, 2, 1, 0, 3, 2}}) {
-        leaf.indices = order;
-        s.meshes = {leaf};
-        const auto i = draw(s, o);
-        const Pixel solid = project(*s.current, {-0.01f, 0.015f, 0}, 640, 480), hole = project(*s.current, {0.012f, 0.02f, 0}, 640, 480);
-        const uint32_t c = i.rgba[size_t(solid.y * 640 + solid.x)];
-        EXPECT_GT(channel(c, 1), channel(c, 0) + 30) << "green leaf";
-        EXPECT_NEAR(brightness(i, hole.x, hole.y), brightness(empty, hole.x, hole.y), 25) << "see-through part";
-        const Pixel shadow = project(*s.current, Vec3{-0.01f, 0.015f, 0} - synthetic::kTowardLight * (0.015f / synthetic::kTowardLight.y), 640, 480);
-        EXPECT_LT(brightness(i, shadow.x, shadow.y), brightness(empty, shadow.x, shadow.y));
-    }
-}
 TEST_P(Drawing, OverlayCoversTheWholeTarget) {
     Scene s = still(synthetic::scene());
     UiLayer ui;
@@ -235,7 +236,7 @@ TEST_P(Drawing, EveryOptionAndSizeDraws) {
         for (const float scale : {0.5f, 1.f, 1.5f}) { Options o = enhanced(); o.aa = aa; o.render_scale = scale; o.sharpening = 0.4f; all.push_back(o); o = classic(true); o.aa = aa; o.render_scale = scale; all.push_back(o); }
     for (const Level l : {Level::Off, Level::Low, Level::Medium, Level::High, Level::Ultra}) {
         Options o = enhanced();
-        o.textures = o.geometry = o.materials = o.lighting = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.vegetation = o.particles = l;
+        o.textures = o.geometry = o.materials = o.lighting = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.particles = l;
         all.push_back(o);
     }
     { Options o = enhanced(); o.shadows = Level::Off; o.contact_shadows = false; o.ambient_occlusion = Level::Off; o.bloom = 0; o.reduced_effects = true; o.upscaler = Upscaler::Bilinear; o.render_scale = 0.7f; all.push_back(o); }
@@ -255,7 +256,7 @@ TEST_P(Drawing, RayTracingAgreesWithRasterisation) {
     Options o = enhanced();
     o.aa = AntiAliasing::Taa; o.rt_quality = Level::High;
     Scene s = still(f);
-    s.surfaces = {{Surface::Ground}, {Surface::Shadow}, {Surface::Food}, {Surface::Metal}, {Surface::Glow}}; // two of them reflect
+    s.surfaces = {{Surface::Ground}, {Surface::Shadow}, {Surface::Ball}, {Surface::InterfaceMetal}, {Surface::Glow}}; // two of them reflect
     const auto raster = draw(s, o, 320, 240);
     const auto reported = [&](std::string_view name) { for (const auto& p : renderer->stats().passes) if (p.name == name) return true; return false; };
     EXPECT_FALSE(reported("ray-traced shadows"));
@@ -312,6 +313,208 @@ TEST_P(Drawing, NoGapAtTheEdgesOfAFullPicture) {
     }
 }
 
+// A compact board like the ones of these games: ground, raised blocks, balls. Everything within 0.2 units.
+struct Board { Scene scene; std::vector<Vec3> balls; };
+constexpr float kBallRadius = 0.005f, kBlockHeight = 0.008f;
+Board board(std::vector<Vec3> balls, float polish = 0, gfx::Camera camera = synthetic::camera({0, 0.13f, -0.15f}, 0.75f)) {
+    synthetic::Builder b(camera);
+    b.texture(synthetic::checker(1, 0xff707070u, 0xff686868u)).texture(synthetic::checker(2, 0xffd04020u, 0xffd04020u, 8)).texture(synthetic::checker(3, 0xff306090u, 0xff285080u));
+    Board out;
+    b.add(synthetic::plane(0.1f, 0, 0.9f), {}, 0x100, synthetic::state(0, 8));
+    b.add(synthetic::box({0.02f, kBlockHeight / 2, 0.1f}), {-0.08f, kBlockHeight / 2, 0}, 0x200, synthetic::state(2));
+    out.scene.surfaces = {{Surface::Ground, false, polish}, {Surface::Block, false, polish > 0 ? polish : -1}};
+    for (uint32_t i = 0; i < balls.size(); ++i) {
+        b.add(synthetic::sphere(kBallRadius, 20, 28), balls[i], 0x300, synthetic::state(1), {1, 1, 1}, i);
+        out.scene.surfaces.push_back({Surface::Ball});
+        out.scene.spheres.push_back({balls[i], kBallRadius});
+    }
+    out.scene.current = b.done();
+    out.scene.object_size = 2 * kBallRadius;
+    out.scene.mirrors = {{0, -0.1f, -0.1f, 0.1f, 0.1f}, {kBlockHeight, -0.1f, -0.1f, 0.1f, 0.1f}};
+    out.balls = std::move(balls);
+    return out;
+}
+Vec3 shadow_on(float height, Vec3 centre) { return centre - synthetic::kTowardLight * ((centre.y - height) / synthetic::kTowardLight.y); }
+Options plain_light() { Options o; o.enhanced = true; o.indirect = o.reflections = Level::Off; o.bloom = 0; o.materials = Level::Low; return o; }
+
+TEST_P(Drawing, SpheresCastTheShadowsOfTheirMeshes) {
+    for (const float height : {0.f, 0.002f, 0.008f, 0.02f}) {
+        const Vec3 centre{0.02f, kBallRadius + height, 0.01f};
+        Board b = board({centre});
+        Options o = plain_light();
+        o.shadows = Level::Ultra; o.ambient_occlusion = Level::Off; o.contact_shadows = false;
+        const auto exact = draw(b.scene, o, 1280, 960);
+        const Pixel middle = project(*b.scene.current, shadow_on(0, centre), 1280, 960), open = project(*b.scene.current, {0.06f, 0, -0.04f}, 1280, 960);
+        EXPECT_LT(brightness(exact, middle.x, middle.y, 1), brightness(exact, open.x, open.y) * 0.7) << "height " << height;
+        b.scene.spheres.clear();
+        const auto mapped = draw(b.scene, o, 1280, 960);
+        const Difference d = compare(exact, mapped);
+        EXPECT_LT(d.mean, 0.15) << "height " << height; EXPECT_LT(d.over8, 0.002) << "height " << height;
+    }
+}
+TEST_P(Drawing, ShadowsNeitherSpeckleNorDetach) {
+    const Board b = board({});
+    Options o = plain_light();
+    o.ambient_occlusion = Level::Off; o.contact_shadows = false;
+    for (const Level l : {Level::Low, Level::Medium, Level::High, Level::Ultra}) {
+        o.shadows = l;
+        const auto with = draw(b.scene, o, 1280, 960);
+        o.shadows = Level::Off;
+        const auto without = draw(b.scene, o, 1280, 960);
+        for (int k = 0; k < 40; ++k) {          // lit places: the block's top and open ground
+            for (const Vec3 at : {Vec3{-0.094f + 0.0007f * float(k), kBlockHeight, -0.08f + 0.004f * float(k)}, Vec3{0.0f + 0.002f * float(k), 0, -0.08f + 0.004f * float(k)}}) {
+                const Pixel p = project(*b.scene.current, at, 1280, 960);
+                EXPECT_NEAR(brightness(with, p.x, p.y, 1), brightness(without, p.x, p.y, 1), 2.5) << "level " << int(l) << " at " << at.x << ' ' << at.y << ' ' << at.z;
+            }
+        }
+        // The block's shadow begins at its foot: nothing bright between them.
+        for (int k = 0; k < 20; ++k) {
+            const Pixel p = project(*b.scene.current, {-0.0594f, 0, -0.08f + 0.008f * float(k)}, 1280, 960);
+            EXPECT_LT(brightness(with, p.x, p.y, 0), brightness(without, p.x, p.y, 0) * 0.75) << "level " << int(l) << " step " << k;
+        }
+    }
+}
+TEST_P(Drawing, SpheresDarkenTheirContactLikeRaysDo) {
+    const Board b = board({{0.02f, kBallRadius, 0}});
+    Options o = plain_light();
+    o.shadows = Level::Off; o.contact_shadows = false; o.aa = AntiAliasing::Off;
+    o.ambient_occlusion = Level::High;
+    const auto with = draw(b.scene, o, 1280, 960);
+    o.ambient_occlusion = Level::Off;
+    const auto without = draw(b.scene, o, 1280, 960);
+    const Pixel near = project(*b.scene.current, {0.0245f, 0, -0.003f}, 1280, 960), far = project(*b.scene.current, {0.07f, 0, -0.05f}, 1280, 960);
+    EXPECT_LT(brightness(with, near.x, near.y, 1), brightness(without, near.x, near.y, 1) - 3);
+    EXPECT_NEAR(brightness(with, far.x, far.y), brightness(without, far.x, far.y), 1);
+}
+TEST_P(Drawing, PolishedGroundMirrorsWhatStandsOnIt) {
+    // A blue ball above grey ground: its mirror image lies below the plane.
+    const Vec3 centre{0.03f, 0.009f, 0.02f}, image{centre.x, -centre.y, centre.z};
+    const auto blueness = [&](const gfx::Image& i, Pixel p) {
+        double sum = 0;
+        for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) { const uint32_t c = i.rgba[size_t((p.y + y) * 1280 + p.x + x)]; sum += channel(c, 2) - channel(c, 0); }
+        return sum / 25;
+    };
+    Options o = plain_light();
+    o.reflections = Level::High; o.materials = Level::High;
+    for (const float polish : {0.f, 1.f}) {
+        Board b = board({centre}, polish);
+        b.scene.surfaces[2].glow = 0.8f;        // its underside is in the shade otherwise
+        const auto picture = draw(b.scene, o, 1280, 960);
+        const Pixel at = project(*b.scene.current, image, 1280, 960), open = project(*b.scene.current, {0.07f, 0, -0.04f}, 1280, 960);
+        const double seen = blueness(picture, at) - blueness(picture, open);
+        if (polish > 0) EXPECT_GT(seen, 8); else EXPECT_LT(seen, 3);
+        bool drawn = false;
+        for (const auto& p : renderer->stats().passes) drawn |= p.name == "mirror views";
+        EXPECT_EQ(drawn, polish > 0);           // nothing glossy: no view is drawn
+    }
+    if (!renderer->stats().ray_query) return;
+    Board b = board({centre}, 1);
+    b.scene.surfaces[2].glow = 0.8f;
+    const auto planar = draw(b.scene, o, 1280, 960);
+    o.rt_reflections = true;
+    const Difference d = compare(planar, draw(b.scene, o, 1280, 960));
+    EXPECT_LT(d.mean, 1.5); EXPECT_LT(d.over8, 0.02);
+}
+TEST_P(Drawing, OwnLightShowsInTheDark) {
+    Board b = board({{0.02f, kBallRadius, 0}});
+    b.scene.sun_color = {}; 
+    Options o = plain_light();
+    o.ambient = 0.05f;
+    const Pixel p = project(*b.scene.current, b.balls[0], 640, 480);
+    const double dark = brightness(draw(b.scene, o), p.x, p.y, 1);
+    b.scene.surfaces[2].glow = 1;
+    EXPECT_GT(brightness(draw(b.scene, o), p.x, p.y, 1), dark + 30);
+}
+TEST_P(Drawing, FastObjectsLeaveNoTrail) {
+    Options o = enhanced();
+    o.aa = AntiAliasing::Taa;
+    renderer->set_options(o);
+    std::string error;
+    gfx::Image moved, settled;
+    Vec3 at{-0.04f, kBallRadius, 0};
+    for (int i = 0; i < 24; ++i) {              // 0.004 units, more than ten pixels, per picture
+        at.x += 0.004f;
+        ASSERT_TRUE(draw_offscreen(*renderer, board({at}).scene, 1280, 960, error, i == 23 ? &moved : nullptr)) << error;
+    }
+    settled = draw(board({at}).scene, o, 1280, 960);
+    const auto f = board({at}).scene.current;
+    for (int back = 2; back <= 8; ++back) {     // where the ball was up to eight pictures ago
+        const Pixel p = project(*f, {at.x - 0.004f * float(back), kBallRadius, 0}, 1280, 960);
+        if (std::abs(project(*f, at, 1280, 960).x - p.x) < 30) continue;
+        for (int c = 0; c < 3; ++c) {
+            const int a = channel(moved.rgba[size_t(p.y * 1280 + p.x)], c), b = channel(settled.rgba[size_t(p.y * 1280 + p.x)], c);
+            EXPECT_NEAR(a, b, 8) << back << " pictures ago, channel " << c;
+        }
+    }
+}
+TEST_P(Drawing, NothingIsCompiledInTheMiddleOfAGame) {
+    std::string error;
+    for (const Level l : {Level::Medium, Level::Ultra}) {
+        Options o = enhanced();
+        o.geometry = o.materials = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.particles = l;
+        o.contrast = l == Level::Ultra ? 1.02f : 1.01f; // an option set no other test used
+        renderer->set_options(o);
+        for (int i = 0; i < 3; ++i) ASSERT_TRUE(draw_offscreen(*renderer, board({}).scene, 640, 480, error)) << error;
+        const uint32_t before_effects = pipelines_made(*renderer);
+        Board b = board({{0.02f, 0.01f, 0}}, 1); // polished floor, a ball, a glow
+        Scene::Mesh glow;
+        const auto quad = synthetic::plane(0.01f, 0.004f, 0.8f, 1);
+        glow.surface = Surface::Glow; glow.vertices = quad.vertices; glow.indices = quad.indices;
+        b.scene.meshes.push_back(glow);
+        for (int i = 0; i < 3; ++i) ASSERT_TRUE(draw_offscreen(*renderer, b.scene, 640, 480, error)) << error;
+        EXPECT_EQ(pipelines_made(*renderer), before_effects);
+    }
+}
+TEST_P(Drawing, SteadyPicturesAllocateNothing) {
+    if (std::getenv("AXY_VK_VALIDATION") || std::getenv("AXY_GL_DEBUG")) GTEST_SKIP() << "the validation layer allocates with this program's operator new";
+    std::string error;
+    const Board b = board({{0.02f, kBallRadius, 0}, {0.05f, kBallRadius, 0.03f}}, 1);
+    Options o = enhanced();
+    o.reflections = Level::Ultra;
+    renderer->set_options(o);
+    for (int i = 0; i < 300; ++i) ASSERT_TRUE(draw_offscreen(*renderer, b.scene, 640, 480, error)) << error; // until the meshes of other tests have aged out
+    g_allocations = 0;
+    g_count_allocations = true;
+    for (int i = 0; i < 20; ++i) draw_offscreen(*renderer, b.scene, 640, 480, error);
+    g_count_allocations = false;
+    EXPECT_EQ(g_allocations, 0) << "in 20 pictures";
+}
+TEST_P(Drawing, OnlyChangedMeshesGetNewStructures) {
+    if (!renderer->stats().ray_query) GTEST_SKIP() << "the device cannot trace rays";
+    std::string error;
+    Board b = board({{0.02f, kBallRadius, 0}});
+    Scene::Mesh territory;
+    const auto shape = synthetic::box({0.01f, 0.004f, 0.01f});
+    territory.surface = Surface::Block; territory.vertices = shape.vertices; territory.indices = shape.indices;
+    b.scene.meshes.push_back(territory);
+    Options o = enhanced();
+    o.rt_shadows = true;
+    renderer->set_options(o);
+    for (int i = 0; i < 6; ++i) ASSERT_TRUE(draw_offscreen(*renderer, b.scene, 320, 240, error)) << error;
+    EXPECT_EQ(structures_built(*renderer), 0u); // everything stands still
+    for (auto& v : b.scene.meshes[0].vertices) v.pos.x += 0.001f;
+    ASSERT_TRUE(draw_offscreen(*renderer, b.scene, 320, 240, error)) << error;
+    EXPECT_EQ(structures_built(*renderer), 1u); // the changed mesh alone
+}
+TEST(DeviceLoss, SecondOneEndsEnhancedThirdOneEndsDrawing) {
+    std::string error;
+    const auto renderer = open_offscreen(Options{.enhanced = true}, error);
+    if (!renderer) GTEST_SKIP() << error;
+    const Scene s = board({{0.02f, kBallRadius, 0}}).scene;
+    const auto passes = [&](std::string_view name) { for (const auto& p : renderer->stats().passes) if (p.name == name) return true; return false; };
+    gfx::Image i;
+    for (int loss = 0; loss < 3; ++loss) {
+        ASSERT_TRUE(renderer->capture(s, nullptr, 320, 240, i, error)) << error;
+        EXPECT_EQ(renderer->stats().classic_only, loss == 2);
+        renderer->set_options(Options{.enhanced = true, .exposure = 1 + 0.01f * float(loss)}); // new options do not bring it back
+        for (int k = 0; k < 4; ++k) ASSERT_TRUE(draw_offscreen(*renderer, s, 320, 240, error)) << error;
+        EXPECT_EQ(passes("shading"), loss < 2);
+        lose_device(*renderer);
+    }
+    EXPECT_FALSE(renderer->capture(s, nullptr, 320, 240, i, error));
+    EXPECT_FALSE(error.empty());
+}
+
 TEST(Backends, DrawTheSamePicture) { // for every preset; what remains is rounding in derivatives and filters
     std::string reason;
     const auto vulkan = open_offscreen({}, reason, Backend::Vulkan), opengl = open_offscreen({}, reason, Backend::OpenGL);
@@ -320,7 +523,7 @@ TEST(Backends, DrawTheSamePicture) { // for every preset; what remains is roundi
     s.current = synthetic::scene(0.030f);
     s.previous = synthetic::scene(0.026f);
     s.alpha = 0.4f;
-    s.surfaces = {{Surface::Ground}, {Surface::Shadow}, {Surface::Food}, {Surface::Metal}, {Surface::Glow}};
+    s.surfaces = {{Surface::Ground}, {Surface::Shadow}, {Surface::Ball}, {Surface::InterfaceMetal}, {Surface::Glow}};
     s.lights.push_back({{0.06f, 0.01f, -0.04f}, {2, 0.3f, 0.2f}, 0.04f});
     const auto both = [&](const Options& o) {
         gfx::Image a, b;
@@ -339,7 +542,7 @@ TEST(Backends, DrawTheSamePicture) { // for every preset; what remains is roundi
     for (const Level l : {Level::Low, Level::Medium, Level::High, Level::Ultra}) {
         Options o;
         o.enhanced = true;
-        o.geometry = o.materials = o.lighting = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.vegetation = o.particles = l;
+        o.geometry = o.materials = o.lighting = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.particles = l;
         const Difference d = both(o);
         std::printf("preset %d: mean %.3f, >8 %.4f%%, worst %d\n", int(l), d.mean, d.over8 * 100, d.worst);
         EXPECT_LT(d.mean, 0.7) << int(l); EXPECT_LT(d.over8, 0.005) << int(l);

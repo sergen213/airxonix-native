@@ -10,13 +10,14 @@ template <> struct fields::Names<AntiAliasing> { static constexpr std::string_vi
 template <> struct fields::Names<render::Upscaler> { static constexpr std::string_view v[] = {"bilinear", "fsr1"}; };
 template <> struct fields::Names<airxonix::WindowMode> { static constexpr std::string_view v[] = {"windowed", "borderless", "fullscreen"}; };
 template <> struct fields::Names<airxonix::Aspect> { static constexpr std::string_view v[] = {"original", "wide"}; };
+template <> struct fields::Names<airxonix::SoundOutput> { static constexpr std::string_view v[] = {"original", "clean", "headphones"}; };
 template <> struct fields::Names<airxonix::Preset> { static constexpr std::string_view v[] = {"classic", "enhanced-low", "enhanced-medium", "enhanced-high", "enhanced-ultra", "rt-high", "rt-ultra", "steam-deck", "custom"}; };
 
 namespace airxonix {
 namespace {
 template <class S, class V> void visit(S& s, V&& f) {
     f("game.directory", s.game_dir); f("game.saves", s.save_dir); f("game.profile", s.profile);
-    f("game.step_ms", s.step_ms, 5, 20); f("game.low_latency", s.low_latency);
+    f("game.step_ms", s.step_ms, 6, 20); f("game.low_latency", s.low_latency);
     f("game.record_replays", s.record_replays); f("game.practice", s.practice); f("game.ghost", s.ghost); f("game.checkpoints", s.checkpoints);
     f("display.renderer", s.renderer); f("display.window_mode", s.window_mode); f("display.width", s.width, 0, 16384); f("display.height", s.height, 0, 16384);
     f("display.display", s.display, 0, 64); f("display.aspect", s.aspect); f("display.vsync", s.vsync); f("display.fps_limit", s.fps_limit, 0, 1000);
@@ -31,13 +32,16 @@ template <class S, class V> void visit(S& s, V&& f) {
     f("graphics.bloom", g.bloom, 0, 2); f("graphics.sharpening", g.sharpening, 0, 1); f("graphics.saturation", g.saturation, 0, 2);
     f("graphics.contrast", g.contrast, 0.5, 2); f("graphics.exposure", g.exposure, 0.25, 4);
     f("graphics.anti_aliasing", g.aa); f("graphics.render_scale", g.render_scale, 0.5, 2); f("graphics.upscaler", g.upscaler);
+    f("graphics.dynamic_resolution", g.dynamic_resolution); f("graphics.target_frame_ms", g.target_frame_ms, 4, 50); f("graphics.lowest_scale", g.lowest_scale, 0.4, 1);
     f("raytracing.shadows", g.rt_shadows); f("raytracing.reflections", g.rt_reflections); f("raytracing.ambient_occlusion", g.rt_ambient_occlusion);
     f("raytracing.indirect", g.rt_indirect); f("raytracing.quality", g.rt_quality); f("raytracing.denoise", g.denoise);
-    f("hdr.enabled", g.hdr); f("hdr.reference_white", g.reference_white, 80, 500); f("hdr.peak_white", g.peak_white, 200, 10000); f("hdr.ui_brightness", g.ui_brightness, 0.25, 4);
-    f("audio.master", s.master_volume, 0, 100); f("audio.music", s.music_volume, 0, 100); f("audio.effects", s.effects_volume, 0, 100); f("audio.device", s.audio_device);
-    f("input.up", s.key_up, 1, 255); f("input.down", s.key_down, 1, 255); f("input.left", s.key_left, 1, 255); f("input.right", s.key_right, 1, 255);
+    f("hdr.enabled", g.hdr); f("hdr.reference_white", g.reference_white, 0, 500); f("hdr.peak_white", g.peak_white, 0, 10000); f("hdr.ui_brightness", g.ui_brightness, 0.25, 4);
+    f("audio.master", s.master_volume, 0, 100); f("audio.music", s.music_volume, 0, 100); f("audio.effects", s.effects_volume, 0, 100); f("audio.device", s.audio_device); f("audio.output", s.sound_output);
+    for (const ActionInfo& a : all_actions()) {
+        f("keys." + std::string(a.id), s.bindings[a.action].key, 0, 255);
+        f("pad." + std::string(a.id), s.bindings[a.action].button, -1, 25);
+    }
     f("input.wasd", s.wasd);
-    f("input.pad_accept", s.pad_accept, 0, 25); f("input.pad_back", s.pad_back, 0, 25); f("input.pad_pause", s.pad_pause, 0, 25);
     f("input.pad_dead_zone", s.pad_dead_zone, 0, 0.9); f("input.pad_snap", s.pad_snap, 0, 0.4); f("input.rumble", s.rumble); f("input.buffer_ms", s.input_buffer_ms, 0, 250);
     f("launcher.skip", s.skip_launcher); f("launcher.language", s.launcher_language); f("launcher.theme", s.launcher_theme);
     f("debug.log_level", s.log_level); f("debug.overlay", s.overlay);
@@ -52,6 +56,7 @@ Settings Settings::load(const std::filesystem::path& p) {
     s.apply(s.preset);
     if (Preset preset; fields::parse(ini.get("graphics.preset"), preset)) s.apply(preset); // keys missing from the file follow the preset
     visit(s, fields::Reader{ini});
+    s.step_ms &= ~1;                                   // an odd step would make balls faster than everything else
     return s;
 }
 bool Settings::save(const std::filesystem::path& p) const {
@@ -94,6 +99,7 @@ void Settings::apply(Preset p) {
     case Preset::SteamDeck:
         all(Level::Low); g.shadows = g.geometry = g.materials = Level::Medium; g.ambient_occlusion = Level::Low; g.reflections = Level::Off; g.textures = Level::Low; g.aa = AntiAliasing::Msaa2; g.max_lights = 4; g.bloom = 0.2f;
         fps_limit = 60;
+        g.dynamic_resolution = true; g.target_frame_ms = 15; g.lowest_scale = 0.6f;
         break;
     case Preset::Custom: break;
     }

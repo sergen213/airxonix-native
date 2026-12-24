@@ -97,6 +97,7 @@ public:
     uint32_t messages() const override { return g_messages; }
 
     void set_vsync(bool on) override { context_->activate(); if (window_) SDL_GL_SetSwapInterval(on ? 1 : 0); }
+    void set_low_latency(bool on) override { low_latency_ = on; }
     void set_hdr(bool on, float) override {
         if (on && !told_hdr_) log::info(Cat::Renderer, "the OpenGL renderer has no HDR output; using SDR");
         told_hdr_ |= on;
@@ -112,6 +113,7 @@ public:
     bool present() override {
         submit();
         if (!SDL_GL_SwapWindow(window_)) log::debug(Cat::Renderer, "the window was not updated: {}", SDL_GetError());
+        if (low_latency_) glFinish();           // no picture waits in the driver's queue
         return true;
     }
 
@@ -154,6 +156,11 @@ public:
     void prepare(std::initializer_list<Source>) override {}
     void bind_images(std::initializer_list<Source>) override;
     bool bind(const PipelineKey&) override;
+    void warm_up(std::span<const PipelineKey> keys, std::span<const Shader> compute) override {
+        for (const PipelineKey& k : keys) program(k.vertex, k.fragment);
+        for (const Shader s : compute) program(s, Shader::Count);
+    }
+    uint32_t pipelines_made() const override { return uint32_t(programs_.size()); }
     void push(std::span<const std::byte>) override;
     void picture(uint32_t slot, int sampler) override {
         slot = std::min(slot, kPictures - 1);   // the last slot is always the white picture
@@ -254,7 +261,7 @@ private:
     uint32_t width_ = 0, height_ = 0, picture_ = ~0u;
     int picture_filter_ = -1;
     Program* program_ = nullptr;
-    bool written_ = false, lost_ = false, told_hdr_ = false;
+    bool written_ = false, lost_ = false, told_hdr_ = false, low_latency_ = false;
 };
 
 // ------------------------------------------------------------------------------------------------ life

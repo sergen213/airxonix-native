@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "common.glsl"
 // Temporal anti-aliasing: the sub-pixel shifted picture joins the previous one, which is limited to the colours around
-// each pixel and dropped where the surface was hidden before.
+// each pixel, dropped where the surface was hidden before, and counts little around the outline of moving objects.
 layout(local_size_x = 8, local_size_y = 8) in;
 TEXTURE(0) scene;
 TEXTURE(1) history;
@@ -30,25 +30,29 @@ void main() {
     vec3 now = squeeze(texelFetch(scene, p, 0).rgb), result = now;
     if (push.valid != 0) {
         vec3 m1 = vec3(0), m2 = vec3(0);
-        ivec2 nearest = p; float z = 1e9;
+        ivec2 nearest = p; float z = 1e9, back = 0;
         for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
             vec3 c = squeeze(texelFetch(scene, q, 0).rgb);
             m1 += c; m2 += c * c;
             float d = texelFetch(depth_tex, q, 0).x;
             if (d < z) { z = d; nearest = q; }
+            back = max(back, d);
         }
         m1 /= 9; vec3 dev = sqrt(max(m2 / 9 - m1 * m1, 0.0));
         vec2 motion = texelFetch(motion_tex, nearest, 0).xy, uv = (vec2(p) + 0.5) * g.inv_size - motion;
         if (all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)))) {
             float lz = texelFetch(last_depth, ivec2(uv * g.size), 0).x;
-            bool hidden = lz < z * 0.94 - g.object_size * 0.2;
+            // Something stood in front of everything that is here now. Flat ground seen at an angle has its own slope in `back - z`.
+            bool hidden = lz < z - (back - z) - z * 0.004 - g.object_size * 0.12;
             vec3 past = squeeze(catmull(uv));
             vec3 toward = past - m1, limit = dev * 1.15 + 0.002;
             float over = max(max(abs(toward.x) / limit.x, abs(toward.y) / limit.y), abs(toward.z) / limit.z);
             if (over > 1) past = m1 + toward / over;
             float speed = length(motion * g.size);
-            float fresh = hidden ? 1 : mix(push.steady, 0.22, clamp(speed * 0.06, 0.0, 1.0));
+            // Another motion than that of the nearest neighbour: the pixel lies on the outline of something that moves.
+            float slip = length((motion - texelFetch(motion_tex, p, 0).xy) * g.size);
+            float fresh = hidden ? 1 : max(mix(push.steady, 0.35, clamp(speed * 0.08, 0.0, 1.0)), clamp(slip * 0.2, 0.0, 0.6));
             result = mix(past, now, fresh);
         }
     }

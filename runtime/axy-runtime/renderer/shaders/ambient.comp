@@ -36,7 +36,7 @@ void main() {
         float cos_n = clamp(dot(pn, v) / len, 0.0, 1.0);
         float a = sign(dot(ortho, pn)) * acos(cos_n);
         for (int side = 0; side < 2; ++side) {
-            float low = cos(a + (side == 0 ? 0.5 : -0.5) * kPi), horizon = low;
+            float low = cos(a + (side == 0 ? 0.5 : -0.5) * kPi), horizon = low, lit_horizon = low;
             for (int s = 0; s < push.steps; ++s) {
                 float t = sq((float(s) + offset) / float(push.steps)) * radius_px + 1.3;
                 vec2 at = pixel + dir * (side == 0 ? t : -t);
@@ -50,13 +50,15 @@ void main() {
                 float weight = clamp(1.6 - 1.6 * l / push.radius, 0.0, 1.0);
                 float c = mix(low, dot(q, v), weight);
                 if (c > horizon) {
-                    if (push.bounce > 0) {
+                    if (push.bounce > 0 && c > lit_horizon) {
                         vec3 world = world_at(at, sz);
                         vec3 then = view_to_screen(world, g.last_view_proj);
                         vec3 radiance = textureLod(SMOOTH(last_scene), then.xy, float(level)).rgb;
-                        light += min(radiance, 2.0) * (c - horizon) * clamp(dot(n, q), 0.0, 1.0);
+                        light += min(radiance, 2.0) * (c - lit_horizon) * clamp(dot(n, q), 0.0, 1.0);
+                        lit_horizon = c;
                     }
-                    horizon = c;
+                    // Round objects occlude exactly in the sun pass; here they only give light.
+                    if (g.sphere_occlusion == 0 || !is_round(texelFetch(normal_tex, ivec2(at), 0).a)) horizon = c;
                 }
             }
             float h = (side == 0 ? 1 : -1) * acos(clamp(horizon, -1.0, 1.0));

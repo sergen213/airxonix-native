@@ -1,12 +1,14 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include "app/bindings.h"
 #include "renderer/renderer.h"
 
 namespace airxonix {
 namespace render = axy::render;
 enum class WindowMode { Windowed, Borderless, Fullscreen };
 enum class Aspect { Original, Wide };                  // Original = 4:3 with bars; Wide = the window's shape
+enum class SoundOutput { Original, Clean, Headphones }; // the game's own 8-bit mix; the same sounds mixed again at full quality; that for headphones
 enum class Preset { Classic, EnhancedLow, EnhancedMedium, EnhancedHigh, EnhancedUltra, RayTracingHigh, RayTracingUltra, SteamDeck, Custom };
 
 struct Settings {
@@ -27,16 +29,15 @@ struct Settings {
     render::Level trail = render::Level::High;         // light and glow along the line being drawn
     render::Level capture = render::Level::High;       // what a newly filled area looks like for a moment
 
-    int step_ms = 8;                                   // simulation step, 5..20
+    int step_ms = 8;                                   // length of a simulation step: even, 6 .. 20
     bool low_latency = false;                          // show the newest step instead of interpolating
 
     int master_volume = 100, music_volume = 100, effects_volume = 100;
     std::string audio_device;
+    SoundOutput sound_output = SoundOutput::Clean;
 
-    // Windows virtual-key codes; the game's own second key set stays available as well.
-    int key_up = 0x26, key_down = 0x28, key_left = 0x25, key_right = 0x27;
-    bool wasd = false;
-    int pad_accept = 0, pad_back = 1, pad_pause = 6;   // SDL_GamepadButton
+    Bindings bindings;                                 // a key that is assigned to nothing goes to the game as it is
+    bool wasd = false;                                 // W, A, S, D steer as well, unless they are assigned to something
     double pad_dead_zone = 0.25;
     double pad_snap = 0.2;                             // share of a direction by which the held one is wider: 0 .. 0.4
     bool rumble = true;

@@ -5,6 +5,7 @@
 #include <span>
 #include <tuple>
 #include <utility>
+#include "core/log.h"
 #include "core/paths.h"
 #include "guest/guest.h"
 #include "guest/snapshot.h"
@@ -127,6 +128,10 @@ bool start_game(const StartOptions& o, win32::Host& host, std::string& error) {
     g_music.variable = guest_address(kMusicVolumeFactor); g_effects.variable = guest_address(kSoundVolumeFactor);
     proton::StartSettings s;
     s.height = o.height; s.width = o.height * 4 / 3; s.sound = o.sound; s.joystick = o.joystick;
+    if (s.sound && !resolve_nocase(o.game_dir, "music/29.mus")) { // the game reads from address 0 at its first sound (0x40a317)
+        log::warn(log::Cat::Audio, "music/29.mus with the sound effects is missing: the game runs without any sound");
+        s.sound = false;
+    }
     proton::set_start_settings(s);
     proton::install(engine_map(), {o.aspect, o.capture_world, o.adjust, reference_address}, proton::Linkage::Internal);
     return guest::start_main(*game, 0x100000, error);

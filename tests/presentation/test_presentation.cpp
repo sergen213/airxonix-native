@@ -1,350 +1,633 @@
 #include <gtest/gtest.h>
-#include <cmath>
-#include <numbers>
+#include <map>
+#include <set>
+#include "gfx/reference.h"
+#include "presentation/backdrop.h"
+#include "presentation/ball_mesh.h"
+#include "presentation/effects.h"
+#include "presentation/field_mesh.h"
 #include "presentation/hud.h"
 #include "presentation/scene.h"
-#include "presentation/snake_mesh.h"
 #include "presentation/surfaces.h"
+#include "synthetic.h"
 
-using namespace airxonix;
+using namespace synthetic;
+using render::Level;
+using render::Surface;
 namespace {
-constexpr float kPi = std::numbers::pi_v<float>;
+constexpr double kAspects[] = {4.0 / 3, 16.0 / 10, 16.0 / 9, 21.0 / 9, 32.0 / 9};
 
-// Moves a snake by the original's rules (docs/snake-movement.md) and records its path in a ring of 2048 nodes.
-struct Walker {
-    struct Node { float x, y, z, angle, length; };
-    std::vector<Node> ring = std::vector<Node>(2048);
-    int cursor;
-    float x = 0.5f, z = 0.3f, heading = kPi / 2, travelled = 0, progress = 0, length = 0.04f, target = 0.04f;
-    explicit Walker(int start = 1) : cursor(start) {
-        ring[size_t(start - 1)] = {x, 0.005f, z, heading, 10};
-        ring[size_t(start)] = {x, 0.005f, z, heading, 1};
+Settings enhanced() {
+    Settings s;
+    s.graphics.enhanced = true;
+    s.trail = s.capture = Level::High;
+    return s;
+}
+std::vector<gfx::WorldVertex> vertices_of(const render::Scene& s, Surface surface) {
+    std::vector<gfx::WorldVertex> all;
+    for (const auto& m : s.meshes) if (m.surface == surface) all.insert(all.end(), m.vertices.begin(), m.vertices.end());
+    return all;
+}
+struct Bounds { float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f; float width() const { return right - left; } float height() const { return bottom - top; } };
+Bounds bounds(const gfx::Frame& f, size_t draw) {
+    Bounds b;
+    const auto& d = f.tl_draws[draw];
+    for (uint32_t i = 0; i < d.vertex_count; ++i) {
+        const auto& v = f.tl_vertices[d.first_vertex + i];
+        b = {std::min(b.left, v.x), std::max(b.right, v.x), std::min(b.top, v.y), std::max(b.bottom, v.y)};
     }
-    float direction() const { return heading + 0.14f * std::sin(travelled * 200); }
-    void forward(float step, float turn) {
-        heading += turn;
-        const float d = direction();
-        x += step * std::cos(d); z += step * std::sin(d);
-        if (progress >= 0.003f) { cursor = (cursor + 1) & 2047; progress = 0; }
-        progress += step; travelled += step;
-        ring[size_t(cursor)] = {x, 0.005f, z, heading, progress};
-        length = std::min(length + step / 2, target);
-        moved_direction = d;
-    }
-    void backward(float step) {
-        progress += step; travelled += step;
-        while (ring[size_t(cursor)].length < step) { step -= ring[size_t(cursor)].length; cursor = (cursor - 1) & 2047; }
-        Node& n = ring[size_t(cursor)];
-        const Node& o = ring[size_t((cursor - 1) & 2047)];
-        const float t = step / n.length;
-        n.x += (o.x - n.x) * t; n.z += (o.z - n.z) * t; n.angle += (o.angle - n.angle) * t; n.length -= step;
-        x = n.x; z = n.z; heading = n.angle;
-    }
-    std::shared_ptr<GameState> state(float speed = 0.03f) const {
-        auto s = std::make_shared<GameState>();
-        s->screen = Screen::Play; s->body = true; s->level = 1;
-        s->head = {x, 0.005f, z}; s->heading = heading; s->move_direction = moved_direction; s->speed = speed;
-        s->length = length; s->target_length = target; s->travelled = travelled;
-        s->bulges.fill(1);
-        s->path.newest = cursor;
-        float distance = 0;
-        for (int at = cursor; s->path.count < Path::kCapacity; at = (at - 1) & 2047) {
-            const Node& n = ring[size_t(at)];
-            const bool oldest = n.length >= 0.5f;
-            s->path.points[s->path.count++] = {{n.x, n.y, n.z}, n.angle, oldest ? 0 : n.length, distance};
-            if (oldest || distance > length + 0.1f) break;
-            distance += n.length;
-        }
-        return s;
-    }
-    float moved_direction = kPi / 2;
-};
-// A lively course: straight, both turning directions at the original's fastest rate, quick alternation.
-float turn_at(int i, float dt) {
-    const float rate = i % 400 < 100 ? 0 : i % 400 < 200 ? 2.4f : i % 400 < 300 ? -2.4f : (i / 12 % 2 ? 2.4f : -2.4f);
-    return rate * dt / 1000;
-}
-float distance_to_path(const Path& path, gfx::Vec3 p) {
-    float best = 1e9f;
-    for (uint32_t i = 0; i + 1 < path.count; ++i) {
-        const gfx::Vec3 a = path.points[i].position, b = path.points[i + 1].position;
-        const float dx = b.x - a.x, dz = b.z - a.z, l = dx * dx + dz * dz;
-        const float t = l > 0 ? std::clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / l, 0.f, 1.f) : 0;
-        best = std::min(best, std::hypot(p.x - a.x - dx * t, p.z - a.z - dz * t));
-    }
-    return best;
-}
-float apart(gfx::Vec3 a, gfx::Vec3 b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
-float dot(gfx::Vec3 a, gfx::Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
-TEST(Body, FollowsTheRecordedPathAtEveryMoment) {
-    for (const float dt : {5.f, 8.f, 16.f, 33.f}) {
-        // The true path bulges out of the straight line between two nodes by spacing^2 x curvature / 8; the smooth line may too.
-        const float spacing = 0.003f + 0.045f * dt / 1000, curvature = 2.4f / 0.045f + 0.14f * 200;
-        const float allowed = spacing * spacing * curvature / 8 + 1e-6f;
-        Walker w(2000);                                 // the ring wraps on the way
-        w.target = 0.5f;
-        auto before = w.state();
-        BodyBuilder b;
-        for (int i = 0; i < 1500; ++i) {
-            w.forward(0.045f * dt / 1000, turn_at(i, dt));
-            auto now = w.state();
-            if (i % 7 == 0) for (const float alpha : {0.f, 0.3f, 1.f}) {
-                ASSERT_TRUE(b.sections(before.get(), *now, alpha, body_shape(render::Level::High)));
-                for (size_t k = 1; k < b.result().size(); ++k) ASSERT_LT(distance_to_path(now->path, b.result()[k].centre), allowed) << "dt " << dt << " step " << i << " ring " << k;
-            }
-            before = now;
-        }
-    }
-}
-
-TEST(Body, RadiusAndTailMatchTheOriginalAtItsOwnSegments) {
-    Walker w; w.target = 0.2f;
-    for (int i = 0; i < 1200; ++i) w.forward(0.00036f, turn_at(i, 8));
-    auto s = w.state();
-    for (size_t i = 40; i < 72; ++i) s->bulges[i] = 1 + 0.4f * std::sin(float(i - 40) * kPi / 31);
-    BodyBuilder b;
-    ASSERT_TRUE(b.sections(nullptr, *s, 1, {0.0001f, 12, 0}));
-    for (uint32_t i = 0; i < s->path.count && s->path.points[i].distance < s->length; ++i) {
-        const float d = s->path.points[i].distance, remaining = s->length - d;
-        const int entry = int(d * 1900 + 32);
-        const float bulge = entry < 127 ? s->bulges[size_t(entry)] : 1, next = entry < 127 ? s->bulges[size_t(entry) + 1] : 1;
-        const float original = (remaining > 0.04f ? 0.005f : remaining * 0.125f);
-        const BodySection& mine = b.result()[size_t(d / 0.0001f + 0.5f) + 1];
-        EXPECT_NEAR(mine.radius, original * bulge, original * std::fabs(next - bulge) + 2e-5f) << d;
-    }
-    EXPECT_NEAR(b.result().back().distance, s->length, 1e-6f);
-    EXPECT_NEAR(b.result().back().radius, 0, 1e-6f);
-}
-
-TEST(Body, OneStepEndsWhereTheNextBegins) {
-    Walker w(2040); w.target = 0.3f;
-    BodyBuilder a, b;
-    auto s0 = w.state();
-    w.forward(0.0003f, 0);
-    auto s1 = w.state();
-    for (int i = 0; i < 900; ++i) {
-        const bool recoil = i % 300 > 280;
-        if (recoil) w.backward(0.0003f); else w.forward(0.00036f, turn_at(i, 8));
-        auto s2 = w.state(recoil ? -0.03f : 0.045f);
-        if (s0->path.count > 3) {
-            ASSERT_TRUE(a.sections(s0.get(), *s1, 1, body_shape(render::Level::Medium)));
-            ASSERT_TRUE(b.sections(s1.get(), *s2, 0, body_shape(render::Level::Medium)));
-            const size_t n = std::min(a.result().size(), b.result().size());
-            ASSERT_LE(std::max(a.result().size(), b.result().size()), n + 1);
-            for (size_t k = 1; k + 1 < n; ++k) ASSERT_LT(apart(a.result()[k].centre, b.result()[k].centre), 1.2e-4f) << i << " ring " << k;
-        }
-        s0 = s1; s1 = s2;
-    }
-}
-
-TEST(Body, HeadMovesEvenlyBetweenSteps) {
-    Walker w; w.target = 0.2f;
-    for (int i = 0; i < 300; ++i) w.forward(0.001f, 0.01f);
-    auto a = w.state();
-    w.forward(0.001f, 0.01f); w.forward(0.001f, 0.01f); w.forward(0.001f, 0.01f); w.forward(0.001f, 0.01f);
-    auto b = w.state();
-    BodyBuilder builder;
-    gfx::Vec3 last = a->head;
-    float shortest = 1, longest = 0;
-    for (int i = 1; i <= 10; ++i) {
-        ASSERT_TRUE(builder.sections(a.get(), *b, float(i) / 10, body_shape(render::Level::High)));
-        const float d = apart(last, builder.result()[1].centre);
-        shortest = std::min(shortest, d); longest = std::max(longest, d);
-        last = builder.result()[1].centre;
-    }
-    EXPECT_NEAR(shortest, 0.0004f, 4e-5f);
-    EXPECT_NEAR(longest, 0.0004f, 4e-5f);
-    EXPECT_LT(apart(last, b->head), 1e-6f);
-}
-
-TEST(Body, MeshIsClosedSmoothAndUntwisted) {
-    Walker w; w.target = 0.4f;
-    for (int i = 0; i < 1500; ++i) w.forward(0.00048f, turn_at(i, 8));
-    auto s = w.state();
-    for (const auto level : {render::Level::Off, render::Level::Low, render::Level::Medium, render::Level::High, render::Level::Ultra}) {
-        const BodyShape shape = body_shape(level);
-        BodyBuilder b;
-        ASSERT_TRUE(b.sections(nullptr, *s, 1, shape));
-        for (size_t k = 1; k + 1 < b.result().size(); ++k) {
-            ASSERT_GT(dot(b.result()[k].side, b.result()[k + 1].side), 0.8f) << k;
-            ASSERT_GT(b.result()[k].up.y, 0.5f);
-            ASSERT_LE(b.result()[k + 1].distance - b.result()[k].distance, shape.spacing * 1.01f);
-        }
-        render::Scene::Mesh m;
-        b.mesh(*s, {}, shape, m);
-        const uint32_t row = uint32_t(shape.segments) + 1;
-        ASSERT_EQ(m.vertices.size(), b.result().size() * row);
-        for (size_t i = 0; i < m.vertices.size(); ++i) {
-            ASSERT_NEAR(dot(m.vertices[i].normal, m.vertices[i].normal), 1, 1e-3f);
-            ASSERT_TRUE(std::isfinite(m.vertices[i].pos.x) && std::isfinite(m.vertices[i].light));
-        }
-        for (size_t r = 0; r < b.result().size(); ++r) {
-            const auto &first = m.vertices[r * row], &last = m.vertices[r * row + row - 1];
-            ASSERT_LT(apart(first.pos, last.pos), 1e-7f);
-            ASSERT_NEAR(last.v - first.v, 3, 1e-5f);   // whole repeats: the seam cannot be seen
-            ASSERT_NEAR(first.u, b.result()[r].distance * 55, 1e-3f);
-        }
-        for (const uint32_t i : m.indices) ASSERT_LT(i, m.vertices.size());
-    }
-}
-
-TEST(Body, OriginalVerticesAreAmongTheRebuiltOnes) {
-    Walker w; w.target = 0.1f;
-    for (int i = 0; i < 400; ++i) w.forward(0.0004f, 0);
-    auto s = w.state();
-    BodyBuilder b;
-    const BodyShape shape = body_shape(render::Level::High);
-    ASSERT_TRUE(b.sections(nullptr, *s, 1, shape));
-    render::Scene::Mesh m;
-    b.mesh(*s, {}, shape, m);
-    // First section of the original: 12 vertices, 30 degrees apart from -75, across the heading.
-    for (int k = 0; k < 12; ++k) {
-        const float a = float(-75 + 30 * k) * kPi / 180;
-        const gfx::Vec3 want{s->head.x + 0.005f * std::cos(a) * std::cos(s->heading + kPi / 2), s->head.y + 0.005f * std::sin(a), s->head.z + 0.005f * std::cos(a) * std::sin(s->heading + kPi / 2)};
-        const auto& got = m.vertices[size_t(shape.segments + 1) + size_t(k * shape.segments / 12)];
-        EXPECT_LT(apart(got.pos, want), 1e-5f) << k;
-        EXPECT_NEAR(got.v, 0.25f + 0.25f * float(k), 1e-5f);
-    }
-}
-
-TEST(Path, AdvanceAcrossTheWrapAndInRecoil) {
-    Walker w(2046);
-    for (int i = 0; i < 5; ++i) w.forward(0.001f, 0);
-    auto a = w.state();
-    for (int i = 0; i < 9; ++i) w.forward(0.001f, 0);
-    auto b = w.state();
-    EXPECT_NEAR(path_advance(*a, *b), 0.009f, 1e-6f);
-    EXPECT_NEAR(path_advance(*b, *a), -0.009f, 1e-6f);
-    for (int i = 0; i < 4; ++i) w.backward(0.001f);
-    auto c = w.state(-0.04f);
-    EXPECT_NEAR(path_advance(*b, *c), -0.004f, 1e-6f);
-    EXPECT_FALSE(is_cut(*b, *c));
-}
-
-TEST(Path, CutsWhereNothingConnects) {
-    Walker w;
-    for (int i = 0; i < 60; ++i) w.forward(0.001f, 0);
-    auto a = w.state();
-    w.forward(0.0005f, 0);
-    auto b = w.state();
-    EXPECT_FALSE(is_cut(*a, *b));
-    b->level = 2;
-    EXPECT_TRUE(is_cut(*a, *b));
-    auto fresh = Walker().state();                      // same level again after a lost life
-    fresh->screen = Screen::Intro;
-    auto dead = w.state(0.25f);
-    dead->screen = Screen::Death;
-    EXPECT_TRUE(is_cut(*dead, *fresh));
-    auto playing = w.state();
-    fresh->screen = Screen::Play;
-    EXPECT_TRUE(is_cut(*playing, *fresh));
-}
-
-TEST(Hud, KeepsItsDistanceToTheCorner) {
-    for (const double aspect : {16.0 / 9, 16.0 / 10, 21.0 / 9, 32.0 / 9}) {
-        const double tan_x = aspect * 0.75;
-        float heart[3] = {0.4887f, 0.0083f, 0.512f}, clock[3] = {0.5111f, 0.0081f, 0.512f};
-        ASSERT_TRUE(place_hud(aspect, 0x4104dd, heart));
-        ASSERT_TRUE(place_hud(aspect, 0x41050f, clock));
-        EXPECT_NEAR(tan_x + (heart[0] - 0.5) / 0.012, 1 - 0.0113 / 0.012, 1e-4);
-        EXPECT_NEAR(tan_x - (clock[0] - 0.5) / 0.012, 1 - 0.0111 / 0.012, 1e-4);
-        EXPECT_FLOAT_EQ(heart[1], 0.0083f);
-    }
-    float at[3] = {0.4887f, 0.0083f, 0.512f};
-    EXPECT_FALSE(place_hud(4.0 / 3, 0x4104dd, at));
-    EXPECT_FALSE(place_hud(16.0 / 9, 0x407f22, at));    // the snake's head is not interface
-    EXPECT_FLOAT_EQ(at[0], 0.4887f);
-}
-
-void add_quad(gfx::Frame& f, float x0, float x1, int32_t world = -1) {
-    f.tl_draws.push_back({uint32_t(f.tl_vertices.size()), 4, 0, 0, {}, world});
-    for (const auto& [x, y] : {std::pair{x0, 0.f}, {x1, 0.f}, {x1, 20.f}, {x0, 20.f}}) f.tl_vertices.push_back({x, y, 0, 1, 0, 0, 0, 0});
-}
-TEST(Hud, FlatPicturesGetTheirProportionsBack) {
-    gfx::Frame f; f.width = 1600; f.height = 900;       // the engine stretched everything by 4/3
-    add_quad(f, 0, 1600); add_quad(f, 80, 120); add_quad(f, 1500, 1540); add_quad(f, 700, 900); add_quad(f, 300, 340, 0);
-    f.world_draws.resize(1);
-    place_interface(f, Screen::Play);
-    const auto edges = [&](size_t q) { return std::pair{f.tl_vertices[q * 4].x, f.tl_vertices[q * 4 + 1].x}; };
-    EXPECT_EQ(edges(0), (std::pair{0.f, 1600.f}));
-    EXPECT_FLOAT_EQ(edges(1).first, 60); EXPECT_FLOAT_EQ(edges(1).second, 90);
-    EXPECT_FLOAT_EQ(edges(2).first, 1525); EXPECT_FLOAT_EQ(edges(2).second, 1555);
-    EXPECT_FLOAT_EQ(edges(3).first, 725); EXPECT_FLOAT_EQ(edges(3).second, 875);
-    EXPECT_EQ(edges(4), (std::pair{300.f, 340.f}));     // belongs to a world object
-    gfx::Frame g; g.width = 1600; g.height = 900;
-    add_quad(g, 80, 120);
-    place_interface(g, Screen::GameSelect);             // a page: everything moves towards the middle together
-    EXPECT_FLOAT_EQ(g.tl_vertices[0].x, 260);
-    gfx::Frame h; h.width = 1280; h.height = 960;
-    add_quad(h, 80, 120);
-    place_interface(h, Screen::Play);
-    EXPECT_FLOAT_EQ(h.tl_vertices[0].x, 80);
-}
-
-std::shared_ptr<gfx::Frame> frame_with(std::shared_ptr<const GameState> s, std::initializer_list<uint32_t> callers) {
-    auto f = std::make_shared<gfx::Frame>();
-    for (const uint32_t c : callers) { gfx::WorldDraw d; d.caller = c; f->world_draws.push_back(d); }
-    f->cameras.resize(3);
-    f->game = std::move(s);
-    return f;
-}
-TEST(Surfaces, ItemsFollowTheSnapshotAndInterfaceIsMarked) {
-    auto s = std::make_shared<GameState>();
-    s->screen = Screen::Play; s->item_count = 4;
-    s->items[0].kind = ItemKind::Stone; s->items[1].kind = ItemKind::Apple; s->items[2].kind = ItemKind::Life; s->items[3].kind = ItemKind::Key;
-    auto f = frame_with(s, {0x407c28, 0x407c38, 0x408066, 0x408066, 0x408066, 0x4080b2, 0x4104dd, 0x41955c, 0x41995e, 0x4156d2});
-    std::vector<render::SurfaceTag> t;
-    tag_surfaces(*f, s.get(), t);
-    using enum render::Surface;
-    const render::Surface want[] = {Foliage, Ground, Stone, Food, Metal, Metal, Metal, Skin, Shadow, Glow};
-    for (size_t i = 0; i < std::size(want); ++i) EXPECT_EQ(t[i].surface, want[i]) << i;
-    for (size_t i = 0; i < t.size(); ++i) EXPECT_EQ(t[i].interface, i == 6 || i == 9) << i;
-}
-
-TEST(Scene, ReplacesTheBodyAndReusesItsBuffers) {
-    Walker w; w.target = 0.3f;
-    for (int i = 0; i < 1200; ++i) w.forward(0.0004f, turn_at(i, 8));
-    auto a = frame_with(w.state(), {0x407c38, 0x41955c, 0x41974c, 0x407f22});
-    w.forward(0.0004f, 0);
-    auto b = frame_with(w.state(), {0x407c38, 0x41955c, 0x41974c, 0x407f22});
-    Settings settings;
-    settings.graphics.enhanced = true; settings.snake = SnakeStyle::Curved;
-    render::Scene scene;
-    build_scene(a, b, 0.25f, 0, settings, scene);
-    EXPECT_EQ(scene.hidden, (std::vector<uint32_t>{1, 2}));
-    ASSERT_EQ(scene.meshes.size(), 1u);
-    const auto* memory = scene.meshes[0].vertices.data();
-    for (int i = 1; i < 20; ++i) build_scene(a, b, float(i) / 20, i, settings, scene);
-    EXPECT_EQ(scene.meshes[0].vertices.data(), memory);
-    b->discontinuity = true;
-    build_scene(a, b, 0.25f, 0, settings, scene);
-    EXPECT_EQ(scene.previous, nullptr);
-    EXPECT_EQ(scene.alpha, 1);
-    settings.graphics.enhanced = false;
-    build_scene(a, b, 0.25f, 0, settings, scene);
-    EXPECT_TRUE(scene.meshes.empty() && scene.hidden.empty() && scene.lights.empty());
-}
-TEST(Scene, SkinScreenGetsOneBodyPerCamera) {
-    Walker w;
-    for (int i = 0; i < 200; ++i) w.forward(0.0004f, 0);
-    auto f = frame_with(w.state(), {0x41955c, 0x41974c, 0x41955c, 0x41974c, 0x41955c, 0x41974c});
-    for (uint32_t i = 0; i < 6; ++i) { f->world_draws[i].camera = i / 2; f->world_draws[i].state.texture = uint8_t(i / 2); }
-    Settings settings; settings.graphics.enhanced = true;
-    render::Scene scene;
-    build_scene(nullptr, f, 1, 0, settings, scene);
-    ASSERT_EQ(scene.meshes.size(), 3u);
-    EXPECT_EQ(scene.hidden.size(), 6u);
-    for (uint32_t i = 0; i < 3; ++i) { EXPECT_EQ(scene.meshes[i].camera, i); EXPECT_EQ(scene.meshes[i].texture, i); EXPECT_EQ(scene.meshes[i].vertices.size(), scene.meshes[0].vertices.size()); }
-}
-TEST(Scene, SurvivesFramesWithoutStateOrPath) {
-    render::Scene scene; Settings settings; settings.graphics.enhanced = true;
-    build_scene(nullptr, nullptr, 1, 0, settings, scene);
-    auto f = frame_with(nullptr, {0x41955c, 0x408066});
-    build_scene(nullptr, f, 1, 0, settings, scene);
-    EXPECT_TRUE(scene.hidden.empty());                  // nothing to replace it with, so the original stays
-    auto empty = std::make_shared<GameState>(); empty->body = true;
-    build_scene(f, frame_with(empty, {0x41955c}), 0.5f, 0, settings, scene);
-    EXPECT_TRUE(scene.hidden.empty());
+    return b;
 }
 } // namespace
+
+// ---------------------------------------------------------------------------------------------- tags
+
+TEST(Surfaces, KnowsWhatEachPartOfTheGameDraws) {
+    FrameBuilder b;
+    const std::pair<uint32_t, Surface> kExpected[] = {
+        {draw_site::kBorder, Surface::Block}, {0x41d459, Surface::Block}, {0x41d299, Surface::Block}, {0x41d9da, Surface::Block}, {0x41d642, Surface::Ground},
+        {0x41dd13, Surface::Shadow}, {0x41df5c, Surface::Shadow}, {draw_site::kObjectShadow, Surface::Shadow}, {draw_site::kBallShadow, Surface::Shadow},
+        {draw_site::kBackdrop, Surface::Backdrop}, {draw_site::kFrontPanel, Surface::Frame}, {0x4189ea, Surface::Ball}, {0x418949, Surface::Mine}, {0x41eb39, Surface::Vehicle},
+        {0x41883a, Surface::Bonus}, {0x413c9b, Surface::Vehicle}, {0x418a5e, Surface::Glow}, {0x41a224, Surface::Glow}, {0x123456, Surface::Generic},
+    };
+    for (const auto& [caller, surface] : kExpected) b.ball(caller, {});
+    std::vector<render::SurfaceTag> tags;
+    tag_surfaces(*b.frame, nullptr, tags);
+    ASSERT_EQ(tags.size(), std::size(kExpected));
+    for (size_t i = 0; i < tags.size(); ++i) {
+        EXPECT_EQ(tags[i].surface, kExpected[i].second) << std::hex << kExpected[i].first;
+        EXPECT_FALSE(tags[i].interface) << std::hex << kExpected[i].first;
+    }
+}
+TEST(Surfaces, SignsAndMenusBelongToTheInterface) {
+    FrameBuilder b;
+    for (const uint32_t caller : {0x41c0c2u, 0x41928eu, 0x41ac33u, 0x41c88du, 0x41c9f7u, 0x41bb65u, 0x411576u, 0x41242au, 0x412ecbu, 0x40fd99u}) b.ball(caller, {});
+    b.ball(draw_site::kMenuFloor, {});
+    std::vector<render::SurfaceTag> tags;
+    tag_surfaces(*b.frame, nullptr, tags);
+    for (size_t i = 0; i + 1 < tags.size(); ++i) EXPECT_TRUE(tags[i].interface) << i;
+    EXPECT_FALSE(tags.back().interface);
+    EXPECT_EQ(tags.back().surface, Surface::Backdrop);
+}
+
+// ---------------------------------------------------------------------------------------------- lights
+
+TEST(Lights, StayWithinTheLimitAndNameTheDangerFirst) {
+    auto s = playing_state();
+    s->chaser = {true, {0.5f, 0.03f, 0.5f}, 0, 0};
+    s->trail_count = 60;
+    for (uint32_t i = 0; i < 60; ++i) s->trail[i] = {10, 100, uint8_t(i + 1), uint8_t(i < 5)};
+    for (auto& b : s->bonuses) b = {true, 0, {20, 20}, cell_centre(20, 20)};
+    const auto f = play_frame(s, 1);
+    std::vector<render::PointLight> lights;
+    for (const size_t limit : {1u, 4u, 16u}) {
+        lights.clear();
+        collect_lights(*f, nullptr, s.get(), 1, 0, true, limit, lights);
+        EXPECT_EQ(lights.size(), limit);
+        EXPECT_GT(lights[0].color.x, lights[0].color.z * 5);   // the chaser's red
+    }
+}
+TEST(Lights, SteadyLightsDoNotChangeWithTime) {
+    auto s = playing_state();
+    s->chaser = {true, {0.5f, 0.03f, 0.5f}, 0, 0};
+    s->trail_count = 30;
+    for (uint32_t i = 0; i < 30; ++i) s->trail[i] = {10, 100, uint8_t(i + 1), uint8_t(i > 20)};
+    s->bonuses[0] = {true, 0, {20, 20}, cell_centre(20, 20)};
+    const auto f = play_frame(s, 1);
+    std::vector<render::PointLight> first, second, moving;
+    collect_lights(*f, nullptr, s.get(), 1, 0.0, true, 32, first);
+    collect_lights(*f, nullptr, s.get(), 1, 0.37, true, 32, second);
+    collect_lights(*f, nullptr, s.get(), 1, 0.37, false, 32, moving);
+    ASSERT_EQ(first.size(), second.size());
+    bool flickers = false;
+    for (size_t i = 0; i < first.size(); ++i) { EXPECT_EQ(first[i].color, second[i].color); flickers |= !(moving[i].color == first[i].color); }
+    EXPECT_TRUE(flickers);
+}
+TEST(Lights, FollowABonusSmoothlyButNotToItsNextPlace) {
+    auto a = playing_state(), b = playing_state();
+    a->bonuses[1] = {true, 0, {10, 10}, {0.45f, 0.02f, 0.45f}};
+    b->bonuses[1] = {true, 0, {10, 10}, {0.45f, 0.01f, 0.45f}};
+    const auto f = play_frame(b, 2);
+    std::vector<render::PointLight> lights;
+    const auto bonus_height = [&] { for (const auto& l : lights) if (std::fabs(l.position.z - b->bonuses[1].position.z) < 1e-6f) return l.position.y; return -1.f; };
+    collect_lights(*f, a.get(), b.get(), 0.5f, 0, true, 32, lights);
+    EXPECT_NEAR(bonus_height(), 0.021f, 1e-5f);
+    b->bonuses[1].position = {0.55f, 0.01f, 0.55f};
+    lights.clear();
+    collect_lights(*f, a.get(), b.get(), 0.5f, 0, true, 32, lights);
+    EXPECT_NEAR(bonus_height(), 0.016f, 1e-5f);
+}
+
+// ---------------------------------------------------------------------------------------------- wide pictures
+
+TEST(WidePicture, DigitsKeepTheirShapeAndTheirCorner) {
+    for (const double aspect : kAspects) {
+        FrameBuilder b(aspect);
+        const float w = float(b.frame->width), column = w / 40;
+        b.picture(column * 2, 8, column * 3, 48, 0.5f, 0, 0.5625f, 0.078f);          // upper left
+        b.picture(w - column * 2, 920, w, 960, 0.5f, 0, 0.5625f, 0.078f);            // lower right
+        b.picture(0, 0, w / 20, w / 20, 0.25f, 0.127f, 0.372f, 0.249f);              // the engine keeps this one square
+        place_interface(*b.frame, Screen::Play);
+        const Bounds left = bounds(*b.frame, 0), right = bounds(*b.frame, 1), heart = bounds(*b.frame, 2);
+        EXPECT_NEAR(left.width(), 32, 0.1f) << aspect; EXPECT_NEAR(left.left, 64, 0.1f) << aspect; EXPECT_NEAR(left.height(), 40, 0.1f);
+        EXPECT_NEAR(right.width(), 64, 0.2f) << aspect; EXPECT_NEAR(right.right, w, 0.1f) << aspect;
+        EXPECT_NEAR(heart.width(), 64, 0.2f) << aspect; EXPECT_NEAR(heart.height(), 64, 0.2f) << aspect; EXPECT_NEAR(heart.top, 0, 0.01f);
+    }
+}
+TEST(WidePicture, MenusStayOneCentredPageOnAFullBackground) {
+    for (const double aspect : kAspects) {
+        FrameBuilder b(aspect);
+        const float w = float(b.frame->width);
+        b.picture(0, 0, w, 960, 0, 0.3f, 4, 4.3f);
+        b.picture(w * 0.1f, 300, w * 0.2f, 340);
+        place_interface(*b.frame, Screen::GameSelect);
+        const Bounds page = bounds(*b.frame, 0), text = bounds(*b.frame, 1);
+        EXPECT_FLOAT_EQ(page.left, 0); EXPECT_FLOAT_EQ(page.right, w);
+        const auto& v = b.frame->tl_vertices;
+        EXPECT_NEAR((v[2].u - v[0].u) / w, 4.f / 1280, 1e-5f) << aspect;            // as many pixels per repetition as at 4:3
+        EXPECT_NEAR(w / 2 - text.left, 0.4f * 1280, 0.5f) << aspect;
+        EXPECT_NEAR(text.width(), 128, 0.2f) << aspect;
+    }
+}
+TEST(WidePicture, TheOriginalShapeIsLeftAlone) {
+    FrameBuilder b;
+    b.flat_square(draw_site::kBackdrop, 0, 1, -0.04f, 2);
+    b.picture(0, 0, 1280, 960, 0, 0, 4, 4);
+    b.picture(100, 20, 140, 60);
+    const auto vertices = b.frame->tl_vertices;
+    const size_t world = b.frame->world_vertices.size();
+    place_interface(*b.frame, Screen::Play);
+    ASSERT_EQ(vertices.size(), b.frame->tl_vertices.size());
+    for (size_t i = 0; i < vertices.size(); ++i) { EXPECT_EQ(vertices[i].x, b.frame->tl_vertices[i].x); EXPECT_EQ(vertices[i].u, b.frame->tl_vertices[i].u); }
+    EXPECT_EQ(world, b.frame->world_vertices.size());
+    EXPECT_FALSE(hud_placer(4.0 / 3));
+}
+TEST(WidePicture, TheAdvertisementKeepsItsDistanceToTheEdge) {
+    const auto distance = [](double aspect, float x, float z) { return aspect / (4.0 / 3) - double(x) / (double(z) + 0.3); }; // at distance 1
+    float original[3] = {0.0079f, -0.1365f, -0.29f};
+    EXPECT_FALSE(place_hud(4.0 / 3, draw_site::kAdvertisement, original));
+    for (const double aspect : {16.0 / 9, 21.0 / 9, 32.0 / 9}) {
+        float moved[3] = {0.0079f, -0.1365f, -0.29f}, other[3] = {0.0079f, -0.1365f, -0.29f};
+        EXPECT_TRUE(place_hud(aspect, draw_site::kAdvertisement, moved));
+        EXPECT_NEAR(distance(aspect, moved[0], moved[2]), distance(4.0 / 3, original[0], original[2]), 1e-4);
+        EXPECT_FALSE(place_hud(aspect, 0x41242a, other));     // buttons stay in the middle
+    }
+}
+TEST(WidePicture, TheSurroundingsReachBothEdges) {
+    for (const double aspect : {16.0 / 9, 21.0 / 9, 32.0 / 9}) {
+        FrameBuilder b(aspect, 240);
+        gfx::Frame& f = *b.frame;
+        f.textures[2] = plain_texture(3, 0xffffffffu);
+        std::vector<gfx::WorldVertex> v;
+        for (const auto& [x, z] : {std::pair{0.f, 0.f}, {0.f, 1.2f}, {1.f, 1.2f}, {1.f, 0.f}}) v.push_back({{x, kBackdropHeight, z}, 1, {0, 1, 0}, x * 8, z * 8 + 0.25f});
+        const uint32_t draw = b.object(draw_site::kBackdrop, {}, v, {0, 1, 2, 0, 2, 3}, 2);
+        f.world_draws[draw].state.z_func = 8;
+        f.tl_draws.push_back({0, 0, 0, 0, f.world_draws[draw].state, int32_t(draw)});
+        f.order = {{gfx::OrderItem::Clear, 0}, {gfx::OrderItem::Tl, 0}};
+        f.clears.push_back({});
+        place_interface(f, Screen::Play);
+        const auto image = gfx::rasterize(f, f.width, f.height);
+        for (const int y : {2, 120, 237}) for (const int x : {2, f.width / 2, f.width - 3}) EXPECT_NE(image.rgba[size_t(y * f.width + x)] & 0xffffff, 0u) << aspect << ' ' << x << ' ' << y;
+        for (uint32_t i = 0; i < f.world_draws[draw].vertex_count; ++i) { // the pattern goes on in the same density
+            const auto& w = f.world_vertices[f.world_draws[draw].first_vertex + i];
+            EXPECT_NEAR(w.u, w.pos.x * 8, 1e-3f); EXPECT_NEAR(w.v, w.pos.z * 8 + 0.25f, 1e-3f);
+        }
+    }
+}
+TEST(WidePicture, TheSurroundingsDriftWithoutAJumpWhenTheyStartAgain) {
+    const auto with_drift = [](float drift) {
+        FrameBuilder b;
+        b.object(draw_site::kBackdrop, {}, {{{0, kBackdropHeight, 0}, 1, {0, 1, 0}, 0, drift}, {{1, kBackdropHeight, 0}, 1, {0, 1, 0}, 8, drift}, {{0, kBackdropHeight, 1}, 1, {0, 1, 0}, 0, drift + 8}}, {0, 1, 2}, 2);
+        return b.frame;
+    };
+    const auto a = with_drift(0.999f), b = with_drift(0.001f);
+    EXPECT_NEAR(*backdrop_drift(a.get(), *b, 0.5f), 0.0f, 1e-4f);
+    EXPECT_NEAR(*backdrop_drift(nullptr, *b, 0.5f), 0.001f, 1e-4f);
+    EXPECT_FALSE(backdrop_drift(nullptr, *FrameBuilder().frame, 1));
+}
+
+// ---------------------------------------------------------------------------------------------- field
+
+namespace {
+// Every kind of corner: blocks, a line, cells that touch at a corner, holes and rising cells.
+std::shared_ptr<GameState> broken_field() {
+    auto s = playing_state();
+    fill(*s, 5, 5, 12, 12); fill(*s, 8, 8, 9, 9, uint8_t(FieldCell::Open));
+    fill(*s, 20, 1, 20, 30);
+    fill(*s, 30, 30, 30, 30); fill(*s, 31, 31, 31, 31); fill(*s, 32, 30, 32, 30);
+    VisualRandom random(5);
+    for (int z = 40; z < 60; ++z) for (int x = 3; x < 60; ++x) if (random() < 0.5f) fill(*s, x, z, x, z);
+    return s;
+}
+using Key = std::tuple<int, int, int>;
+Key key_of(Vec3 p) { return {int(std::lround(p.x * 2e6f)), int(std::lround(p.y * 2e6f)), int(std::lround(p.z * 2e6f))}; }
+bool filled_near(const GameState& s, float cell_x, float cell_z, float reach) { // within the frame or a filled cell, or at most `reach` cells away
+    for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+        const int x = int(std::floor(cell_x)) + dx, z = int(std::floor(cell_z)) + dz;
+        const float away_x = std::max({float(x) - cell_x, cell_x - float(x + 1), 0.f}), away_z = std::max({float(z) - cell_z, cell_z - float(z + 1), 0.f});
+        if (std::hypot(away_x, away_z) <= reach && s.is_filled(x, z)) return true;
+    }
+    return false;
+}
+} // namespace
+
+TEST(FieldMesh, TheShownBorderStaysWithinATenthOfACell) {
+    const auto s = broken_field();
+    for (const Level level : {Level::Off, Level::Low, Level::Medium, Level::High, Level::Ultra}) {
+        FieldMesh mesh;
+        mesh.update(nullptr, *s, 1, field_shape(level));
+        ASSERT_FALSE(mesh.indices().empty());
+        for (const auto& v : mesh.vertices()) {
+            const float x = (v.pos.x - kFieldMinimum) / kCellSize, z = (v.pos.z - kFieldMinimum) / kCellSize;
+            ASSERT_TRUE(filled_near(*s, x, z, 0.001f)) << x << ' ' << z;                // never over open floor
+            ASSERT_LE(v.pos.y, kFilledHeight + 1e-6f);
+            if (v.normal.y > 0.5f || x < 0 || z < 0 || x > kFieldCells || z > kFieldCells) continue;
+            bool near_border = false;                                                  // a wall: the real border is close by
+            for (int i = 0; i < 16 && !near_border; ++i) near_border = !filled_near(*s, x + 0.101f * std::cos(float(i) * kPi / 8), z + 0.101f * std::sin(float(i) * kPi / 8), 0);
+            ASSERT_TRUE(near_border) << x << ' ' << z;
+        }
+    }
+}
+TEST(FieldMesh, HasNoCracksAndNoWrongSides) {
+    const auto s = broken_field();
+    for (const Level level : {Level::Off, Level::Low, Level::Medium, Level::High, Level::Ultra}) {
+        FieldMesh mesh;
+        mesh.update(nullptr, *s, 1, field_shape(level));
+        std::map<std::pair<Key, Key>, int> edges;
+        const auto &v = mesh.vertices(); const auto& index = mesh.indices();
+        for (size_t t = 0; t < index.size(); t += 3) {
+            const Vec3 a = v[index[t]].pos, b = v[index[t + 1]].pos, c = v[index[t + 2]].pos;
+            if (key_of(a) == key_of(b) || key_of(b) == key_of(c) || key_of(c) == key_of(a)) continue;
+            const Vec3 n = cross(b - a, c - a);
+            ASSERT_GT(dot(n, v[index[t]].normal + v[index[t + 1]].normal + v[index[t + 2]].normal), 0);
+            for (const auto& [p, q] : {std::pair{a, b}, std::pair{b, c}, std::pair{c, a}}) { ++edges[{key_of(p), key_of(q)}]; --edges[{key_of(q), key_of(p)}]; }
+        }
+        const int floor = 0, bottom = int(std::lround(kBorderBottom * 2e6f));
+        for (const auto& [e, open] : edges) {
+            if (open <= 0) continue;                        // each open edge is there once from each side
+            const int y0 = std::get<1>(e.first), y1 = std::get<1>(e.second);
+            ASSERT_TRUE((y0 == floor && y1 == floor) || (y0 == bottom && y1 == bottom)) << y0 << ' ' << y1 << " at level " << int(level); // only where the walls stand
+        }
+    }
+}
+TEST(FieldMesh, CoversEveryFilledCellAndNoOther) {
+    const auto s = broken_field();
+    FieldMesh mesh;
+    mesh.update(nullptr, *s, 1, field_shape(Level::High));
+    std::set<std::pair<int, int>> covered;
+    for (size_t t = 0; t < mesh.indices().size(); t += 3) {
+        const auto& v = mesh.vertices();
+        const Vec3 a = v[mesh.indices()[t]].pos, b = v[mesh.indices()[t + 1]].pos, c = v[mesh.indices()[t + 2]].pos;
+        if (std::min({a.y, b.y, c.y}) < kFilledHeight - 1e-6f) continue;
+        for (int z = int((std::min({a.z, b.z, c.z}) - kFieldMinimum) / kCellSize) - 1; z <= int((std::max({a.z, b.z, c.z}) - kFieldMinimum) / kCellSize) + 1; ++z)
+            for (int x = int((std::min({a.x, b.x, c.x}) - kFieldMinimum) / kCellSize) - 1; x <= int((std::max({a.x, b.x, c.x}) - kFieldMinimum) / kCellSize) + 1; ++x) {
+                const Vec3 p = cell_centre(float(x), float(z)) + Vec3{1e-5f, 0, 2e-5f};
+                const auto side = [&](Vec3 from, Vec3 to) { return (to.x - from.x) * (p.z - from.z) - (to.z - from.z) * (p.x - from.x); };
+                if (side(a, b) <= 0 && side(b, c) <= 0 && side(c, a) <= 0) covered.insert({x, z});
+            }
+    }
+    for (int z = 0; z < kFieldCells; ++z) for (int x = 0; x < kFieldCells; ++x) ASSERT_EQ(covered.contains({x, z}), s->is_filled(x, z)) << x << ' ' << z;
+}
+TEST(FieldMesh, RisesSmoothlyAndIsOnlyRebuiltWhenItChanges) {
+    auto a = playing_state(), b = playing_state();
+    fill(*b, 10, 10, 20, 20, 3);
+    b->rising_heights[3] = 0.004f;
+    FieldMesh mesh;
+    const FieldShape shape = field_shape(Level::High);
+    mesh.update(a.get(), *b, 0.5f, shape);
+    EXPECT_NEAR(mesh.height(15, 15), 0.002f, 1e-6f);
+    mesh.update(a.get(), *b, 1, shape);
+    EXPECT_NEAR(mesh.height(15, 15), 0.004f, 1e-6f);
+    const uint64_t version = mesh.version();
+    mesh.update(b.get(), *b, 0.3f, shape);
+    EXPECT_EQ(mesh.version(), version);
+    mesh.update(b.get(), *b, 0.3f, field_shape(Level::Low));
+    EXPECT_NE(mesh.version(), version);
+}
+
+// ---------------------------------------------------------------------------------------------- balls
+
+TEST(Balls, TouchTheWallAtABounce) {
+    // 5 units in 8 ms at 1 per ms: 2 towards the wall at 12, 3 ... the turn lies after 5 ms.
+    const BallState a{BallKind::SoftFirst, {0.500f, 0.005f, 0.500f}, 0.001f, 0.0005f}, b{BallKind::SoftFirst, {0.502f, 0.005f, 0.504f}, -0.001f, 0.0005f};
+    EXPECT_NEAR(ball_position(a, b, 8, 5.f / 8).x, 0.505f, 1e-6f);
+    EXPECT_NEAR(ball_position(a, b, 8, 2.f / 8).x, 0.502f, 1e-6f);
+    EXPECT_NEAR(ball_position(a, b, 8, 5.f / 8).z, 0.5025f, 1e-6f);      // the other axis goes straight on
+    EXPECT_NEAR(ball_position(a, b, 8, 1).x, 0.502f, 1e-6f);
+    EXPECT_NEAR(ball_position(a, b, 8, 0).x, 0.500f, 1e-6f);
+}
+TEST(Balls, JumpWhenTheyCannotHaveComeThere) {
+    const BallState a{BallKind::SoftFirst, {0.45f, 0.005f, 0.45f}, 0.0001f, 0.0001f}, b{BallKind::SoftFirst, {0.55f, 0.005f, 0.45f}, 0.0001f, 0.0001f};
+    EXPECT_EQ(ball_position(a, b, 8, 0.5f), b.position);
+    BallState other = a;
+    other.kind = BallKind::HardFirst;
+    EXPECT_EQ(ball_position(a, other, 8, 0), other.position);
+}
+TEST(Balls, KeepRadiusTextureAndAttitude) {
+    FrameBuilder before, now;
+    before.ball(0x4189ea, {0.5f, 0.005f, 0.5f}, 0.2f);
+    now.ball(0x4189ea, {0.5f, 0.005f, 0.5f}, 0.4f);
+    BallMeshes balls;
+    render::Scene::Mesh coarse, m;
+    const Vec3 centre{0.51f, 0.005f, 0.52f};
+    ASSERT_TRUE(balls.build(*now.frame, now.frame->world_draws[0], nullptr, nullptr, 1, centre, 2, coarse));
+    ASSERT_TRUE(balls.build(*now.frame, now.frame->world_draws[0], before.frame.get(), &before.frame->world_draws[0], 0.5f, centre, 2, m));
+    EXPECT_EQ(m.indices.size(), 48u * 16);
+    for (const auto& v : m.vertices) {
+        EXPECT_NEAR(length(v.pos - centre), 0.005f, 1e-7f);
+        EXPECT_NEAR(length(v.normal), 1, 1e-5f);
+    }
+    for (uint32_t i = 0; i < 12; ++i) {                       // the original's own points, texture included
+        const auto& original = now.frame->world_vertices[i];
+        EXPECT_NEAR(length(coarse.vertices[i].pos - centre - original.pos), 0, 1e-7f);
+        EXPECT_EQ(coarse.vertices[i].u, original.u); EXPECT_EQ(coarse.vertices[i].v, original.v);
+    }
+    EXPECT_NEAR(m.vertices[1].normal.x, std::cos(0.3f), 1e-3f); // half way between the attitudes
+    EXPECT_NEAR(m.vertices[1].normal.y, std::sin(0.3f), 1e-3f);
+}
+TEST(Balls, OtherShapesAreRefused) {
+    FrameBuilder b;
+    b.flat_square(0x4189ea, 0, 1, 0, 0);
+    render::Scene::Mesh m;
+    EXPECT_FALSE(BallMeshes().build(*b.frame, b.frame->world_draws[0], nullptr, nullptr, 1, {}, 2, m));
+}
+
+// ---------------------------------------------------------------------------------------------- effects
+
+namespace {
+struct EffectRun {
+    Effects effects;
+    FieldMesh field;
+    render::Scene scene;
+    size_t meshes = 0;
+    gfx::FramePtr last;
+    uint64_t tick = 0;
+    void step(const std::shared_ptr<const GameState>& s, const Settings& settings, float alpha = 1) {
+        const auto f = play_frame(s, ++tick);
+        scene.previous = last; scene.current = f;
+        scene.lights.clear(); scene.hidden.clear(); scene.meshes.clear();
+        meshes = 0;
+        field.update(nullptr, *s, 1, field_shape(Level::High));
+        effects.observe(*f, s.get(), settings);
+        effects.draw(*f, *s, alpha, settings, field, 0, scene, meshes);
+        last = f;
+    }
+    float brightest() const { float l = 0; for (const auto& v : vertices_of(scene, Surface::Glow)) l = std::max(l, v.light); return l; }
+};
+std::shared_ptr<GameState> captured(const GameState& before) {
+    auto s = std::make_shared<GameState>(before);
+    fill(*s, 1, 1, 20, 62, 5);
+    s->rising_heights[5] = 0.001f;
+    s->filled_cells = 1240; s->trail_count = 0; s->player.drawing_trail = false;
+    return s;
+}
+std::shared_ptr<GameState> with_trail(uint32_t cells) {
+    auto s = playing_state();
+    s->player.drawing_trail = true; s->trail_count = cells;
+    for (uint32_t i = 0; i < cells; ++i) s->trail[i] = {21, 100, uint8_t(i + 1), 0};
+    s->player.position = cell_centre(21, float(cells + 1), 0.014f);
+    return s;
+}
+} // namespace
+
+TEST(Effects, NoticeWhatHappens) {
+    EffectRun run;
+    const Settings settings = enhanced();
+    auto a = playing_state();
+    a->ball_count = 1; a->balls[0] = {BallKind::SoftFirst, {0.5f, 0.005f, 0.5f}, 0.0001f, 0.0001f};
+    a->mine_count = 1; a->mines[0] = {{0.5f, 0.0004f, 0.604f}, 0, 0};
+    a->bonuses[2] = {true, 0, {32, 2}, cell_centre(32, 2)};
+    run.step(a, settings);
+    EXPECT_TRUE(run.effects.events().empty());
+    auto b = std::make_shared<GameState>(*a);
+    b->balls[0].velocity_x = -0.0001f;
+    b->mines[0].position.y = 0;
+    b->bonuses[2].visible = false;
+    fill(*b, 0, 30, 0, 30, uint8_t(FieldCell::Open));
+    run.step(b, settings);
+    std::set<Effects::Kind> kinds;
+    for (const auto& e : run.effects.events()) kinds.insert(e.kind);
+    EXPECT_EQ(kinds, (std::set{Effects::Kind::Bounce, Effects::Kind::Landing, Effects::Kind::Pickup, Effects::Kind::Crumble}));
+    EXPECT_FALSE(run.scene.lights.empty());
+    const size_t count = run.effects.events().size();
+    run.effects.observe(*run.last, b.get(), settings);         // the same step once more, as for every picture between two steps
+    EXPECT_EQ(run.effects.events().size(), count);
+    for (int i = 0; i < 200; ++i) run.step(b, settings);
+    EXPECT_TRUE(run.effects.events().empty());
+}
+TEST(Effects, NothingIsCarriedOverACut) {
+    EffectRun run;
+    const Settings settings = enhanced();
+    auto a = with_trail(10);
+    run.step(a, settings);
+    auto b = captured(*a);
+    b->level = 2;
+    run.step(b, settings);
+    EXPECT_TRUE(run.effects.captures().empty());
+    EXPECT_TRUE(run.effects.events().empty());
+}
+TEST(Effects, AreTheSameEveryTime) {
+    std::vector<gfx::WorldVertex> first;
+    for (int round = 0; round < 2; ++round) {
+        EffectRun run;
+        auto a = with_trail(40);
+        run.step(a, enhanced());
+        auto b = captured(*a);
+        b->died = true;
+        run.step(b, enhanced());
+        for (int i = 0; i < 12; ++i) { b = std::make_shared<GameState>(*b); b->died = false; run.step(b, enhanced(), 0.4f); }
+        const auto now = vertices_of(run.scene, Surface::Glow);
+        ASSERT_FALSE(now.empty());
+        if (!round) { first = now; continue; }
+        ASSERT_EQ(first.size(), now.size());
+        for (size_t i = 0; i < now.size(); ++i) { ASSERT_EQ(first[i].pos, now[i].pos); ASSERT_EQ(first[i].light, now[i].light); }
+    }
+}
+TEST(Effects, ACaptureLightsTheNewCellsAndOnlyThem) {
+    EffectRun run;
+    const Settings settings = enhanced();
+    const auto a = with_trail(61);
+    run.step(a, settings);
+    const auto b = captured(*a);
+    run.step(b, settings);
+    ASSERT_EQ(run.effects.captures().size(), 1u);
+    const auto& c = run.effects.captures()[0];
+    EXPECT_FALSE(c.level_end);
+    EXPECT_EQ(std::count(c.cells.begin(), c.cells.end(), 1), 20 * 62);
+    EXPECT_EQ(c.border.size(), 62u);                           // one long side; the others touch the filled edge
+    bool lit = false;
+    for (int i = 0; i < 100; ++i) {
+        run.step(b, settings);
+        for (const auto& m : run.scene.meshes) if (m.surface == Surface::Glow) for (const auto& v : m.vertices) {
+            if (v.light <= 0.01f) continue;
+            lit = true;
+            ASSERT_LE(v.pos.x, kFieldMinimum + 21 * kCellSize + 0.0003f);
+            ASSERT_LE(v.pos.y, 0.001f + 0.0003f);              // at the height of the rising area, below every ball's middle
+        }
+    }
+    EXPECT_TRUE(lit);
+    for (int i = 0; i < 100; ++i) run.step(b, settings);
+    EXPECT_TRUE(run.effects.captures().empty());
+}
+TEST(Effects, TheTrailShinesOnItsCellsAndKeepsLow) {
+    EffectRun run;
+    const auto s = with_trail(30);
+    for (int i = 0; i < 60; ++i) {
+        run.step(s, enhanced());
+        const auto glow = vertices_of(run.scene, Surface::Glow);
+        ASSERT_FALSE(glow.empty());
+        for (const auto& v : glow) {
+            ASSERT_LE(v.light, Effects::kMostGlow);
+            ASSERT_LT(v.pos.y, 0.001f);
+            if (v.light > 0.2f) ASSERT_NEAR(v.pos.x, cell_centre(21, 0).x, kCellSize);
+        }
+    }
+    Settings off = enhanced();
+    off.trail = Level::Off;
+    run.step(s, off);
+    EXPECT_TRUE(vertices_of(run.scene, Surface::Glow).empty());
+}
+TEST(Effects, ReducedFlashingLeavesNoFastChanges) {
+    Settings settings = enhanced();
+    settings.graphics.reduced_flashing = true;
+    EffectRun run;
+    const auto a = with_trail(61);
+    run.step(a, settings);
+    const float still = run.brightest();
+    for (int i = 0; i < 40; ++i) { run.step(a, settings); ASSERT_NEAR(run.brightest(), still, 1e-4f); }
+    auto b = captured(*a);
+    b->player.trail_hit = b->died = true;
+    run.step(b, settings);
+    float last = run.brightest();
+    for (int i = 0; i < 170; ++i) {
+        run.step(b, settings);
+        EXPECT_TRUE(run.scene.lights.empty());
+        float area = 0;
+        for (const auto& m : run.scene.meshes) if (m.texture != gfx::kNoTexture) for (const auto& v : m.vertices) area = std::max(area, v.light);
+        if (i) ASSERT_NEAR(area, last, 0.03f);
+        last = area;
+    }
+}
+TEST(Effects, ReducedEffectsLeaveNothingFlying) {
+    Settings settings = enhanced();
+    settings.graphics.reduced_effects = true;
+    EffectRun run;
+    const auto a = with_trail(20);
+    run.step(a, settings);
+    auto b = captured(*a);
+    b->died = b->player.trail_hit = true;
+    b->bonuses[0].visible = false;
+    run.step(b, settings);
+    EXPECT_TRUE(run.effects.events().empty());
+}
+TEST(Effects, HaveACeiling) {
+    EffectRun run;
+    const Settings settings = enhanced();
+    auto s = playing_state();
+    s->ball_count = kBallCapacity;
+    for (uint32_t i = 0; i < kBallCapacity; ++i) s->balls[i] = {BallKind::SoftFirst, cell_centre(float(3 * i + 2), 30, 0.005f), 0.0001f, 0.0001f};
+    for (int i = 0; i < 100; ++i) {                            // everything bounces in every step, more captures than one can see
+        run.step(s, settings);
+        ASSERT_LE(run.effects.events().size(), Effects::kMaxEvents);
+        ASSERT_LE(run.effects.captures().size(), Effects::kMaxCaptures);
+        s = std::make_shared<GameState>(*s);
+        for (uint32_t k = 0; k < kBallCapacity; ++k) s->balls[k].velocity_x *= -1;
+        fill(*s, 1 + i % 60, 40, 1 + i % 60, 60);
+    }
+    EXPECT_EQ(run.effects.events().size(), Effects::kMaxEvents);
+}
+TEST(Effects, CrumbsKeepTheirPlace) {
+    auto s = playing_state();
+    FrameBuilder b;
+    b.field();
+    b.particles(0x415de5, {{0.5f, 0.01f, 0.5f}, {0, -0.5f, 0}, {0.45f, 0.02f, 0.55f}}, 0.001f);
+    const auto f = b.with(s, 1);
+    render::Scene scene;
+    build_scene(nullptr, f, 1, 0, enhanced(), scene);
+    const auto pieces = vertices_of(scene, Surface::Generic);
+    ASSERT_EQ(pieces.size(), 12u);                             // two octahedrons; the free slot below the field is not shown
+    for (const auto& v : pieces) EXPECT_LT(std::min(length(v.pos - Vec3{0.5f, 0.01f, 0.5f}), length(v.pos - Vec3{0.45f, 0.02f, 0.55f})), 0.001f);
+    EXPECT_TRUE(std::ranges::find(scene.hidden, 2u) != scene.hidden.end());
+}
+
+// ---------------------------------------------------------------------------------------------- scene
+
+TEST(Scene, ClassicAddsAndHidesNothing) {
+    const auto s = with_trail(10);
+    s->ball_count = 1; s->balls[0].position = {0.5f, 0.005f, 0.5f};
+    const auto a = play_frame(s, 1), b = play_frame(s, 2);
+    render::Scene scene;
+    build_scene(a, b, 0.5f, 0, enhanced(), scene);
+    EXPECT_FALSE(scene.meshes.empty());
+    build_scene(a, b, 0.5f, 0, Settings{}, scene);
+    EXPECT_TRUE(scene.meshes.empty() && scene.hidden.empty() && scene.lights.empty() && scene.spheres.empty() && scene.mirrors.empty());
+    EXPECT_EQ(scene.surfaces.size(), b->world_draws.size());
+    EXPECT_FLOAT_EQ(scene.alpha, 0.5f);
+}
+TEST(Scene, BallsMoveBetweenTheStepsAndTheirSpheresWithThem) {
+    auto a = playing_state(), b = playing_state();
+    a->ball_count = b->ball_count = 2;
+    a->balls[0] = {BallKind::SoftFirst, {0.5f, 0.005f, 0.5f}, 0.0005f, 0}; b->balls[0] = {BallKind::SoftFirst, {0.504f, 0.005f, 0.5f}, 0.0005f, 0};
+    a->balls[1] = b->balls[1] = {BallKind::HardFirst, {0.55f, 0.005f, 0.55f}, 0, 0};
+    render::Scene scene;
+    build_scene(play_frame(a, 1), play_frame(b, 2), 0.25f, 0, enhanced(), scene);
+    ASSERT_EQ(scene.spheres.size(), 2u);
+    EXPECT_NEAR(scene.spheres[0].centre.x, 0.501f, 1e-6f);
+    EXPECT_NEAR(scene.spheres[1].centre.x, 0.55f, 1e-6f);
+    EXPECT_EQ(std::ranges::count(scene.meshes, Surface::Ball, &render::Scene::Mesh::surface), 2);
+}
+TEST(Scene, NothingGlidesAcrossACut) {
+    auto a = playing_state(), b = playing_state();
+    a->ball_count = b->ball_count = 1;
+    a->balls[0] = {BallKind::SoftFirst, {0.5f, 0.005f, 0.5f}, 0.0005f, 0}; b->balls[0] = {BallKind::SoftFirst, {0.504f, 0.005f, 0.5f}, 0.0005f, 0};
+    auto cut = std::const_pointer_cast<gfx::Frame>(play_frame(b, 2));
+    cut->discontinuity = true;
+    render::Scene scene;
+    build_scene(play_frame(a, 1), cut, 0.25f, 0, enhanced(), scene);
+    EXPECT_EQ(scene.previous, nullptr);
+    ASSERT_EQ(scene.spheres.size(), 1u);
+    EXPECT_FLOAT_EQ(scene.spheres[0].centre.x, 0.504f);
+}
+TEST(Scene, FlatShadowsStayOnlyWithoutRealOnes) {
+    const auto s = playing_state();
+    FrameBuilder b;
+    b.field();
+    const uint32_t shadow = b.flat_square(draw_site::kBallShadow, 0.5f, 0.502f, 0, 1);
+    const auto f = b.with(s, 1);
+    render::Scene scene;
+    Settings settings = enhanced();
+    build_scene(nullptr, f, 1, 0, settings, scene);
+    EXPECT_EQ(scene.surfaces[shadow].surface, Surface::Shadow);
+    const size_t meshes = scene.meshes.size();
+    settings.graphics.shadows = Level::Off;
+    build_scene(nullptr, f, 1, 0, settings, scene);
+    ASSERT_EQ(scene.meshes.size(), meshes + 1);
+    EXPECT_TRUE(std::ranges::find(scene.hidden, shadow) != scene.hidden.end());
+}
+TEST(Scene, AmbienceTakesTheColourOfTheSurroundings) {
+    const auto s = playing_state();
+    const auto with_surroundings = [&](uint32_t color, uint32_t id) {
+        FrameBuilder b;
+        b.field();
+        b.frame->textures[2] = plain_texture(id, color);
+        b.flat_square(draw_site::kBackdrop, 0, 1, kBackdropHeight, 2);
+        return b.with(s, 1);
+    };
+    const Ambience red = ambience(*with_surroundings(0xff2020c0u, 90), s.get()), blue = ambience(*with_surroundings(0xffc02020u, 91), s.get());
+    EXPECT_GT(red.sky.x, blue.sky.x);
+    EXPECT_GT(blue.sky.z, red.sky.z);
+}
+TEST(Scene, NoStateOrAnEmptyFrameIsFine) {
+    render::Scene scene;
+    build_scene(nullptr, nullptr, 1, 0, enhanced(), scene);
+    build_scene(nullptr, std::make_shared<gfx::Frame>(), 1, 0, enhanced(), scene);
+    FrameBuilder b;
+    b.field();
+    build_scene(nullptr, b.frame, 1, 0, enhanced(), scene);
+    EXPECT_TRUE(scene.meshes.empty());
+    auto title = playing_state();                              // "level n" on black: no field
+    title->screen = Screen::Intro;
+    FrameBuilder empty;
+    build_scene(nullptr, empty.with(title, 1), 1, 0, enhanced(), scene);
+    EXPECT_TRUE(scene.meshes.empty());
+}

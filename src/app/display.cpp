@@ -15,7 +15,7 @@ using namespace axy;
 namespace fs = std::filesystem;
 namespace airxonix {
 namespace {
-constexpr int kUp = 0x26, kDown = 0x28, kLeft = 0x25, kRight = 0x27, kEnter = 13, kEscape = 27, kPause = 0x13;
+constexpr int kUp = 0x26, kDown = 0x28, kLeft = 0x25, kRight = 0x27, kEnter = 13, kEscape = 27, kPause = 0x13, kControl = 0x11;
 } // namespace
 
 Display::Display(Settings s, fs::path config, fs::path screenshots) : settings_(std::move(s)), config_file_(std::move(config)), screenshots_(std::move(screenshots)) {}
@@ -90,64 +90,68 @@ void Display::press(uint64_t source, int vk, bool down, bool repeat, int scancod
     }
 }
 void Display::apply_window_mode() { render::set_window_mode(window_, fullscreen_, settings_.window_mode == WindowMode::Fullscreen, settings_.display); }
-bool Display::shortcut(const SDL_Event& e) {
-    const bool down = e.key.down && !e.key.repeat;
-    const SDL_Keymod mod = e.key.mod;
-    Timeline& time = session_->timeline();
-    const auto on = [&](bool when, auto&& act) { if (when) act(); return true; };
-    switch (e.key.scancode) {
-    case SDL_SCANCODE_F11: return on(down, [&] { fullscreen_ = !fullscreen_; apply_window_mode(); });
-    case SDL_SCANCODE_RETURN: if (!(mod & SDL_KMOD_ALT)) break; return on(down, [&] { fullscreen_ = !fullscreen_; apply_window_mode(); });
-    case SDL_SCANCODE_F4: if (!(mod & SDL_KMOD_ALT)) break; return on(down, [&] { quit_ = true; });
-    case SDL_SCANCODE_F12: return on(down, [&] { screenshot(); });
-    case SDL_SCANCODE_F10: return on(down, [&] { settings_.overlay = !settings_.overlay; });
-    case SDL_SCANCODE_F6: return on(down, [&] { // compare the original picture with the enhanced one
+void Display::toggle_fullscreen() { fullscreen_ = !fullscreen_; apply_window_mode(); }
+// What an assigned key or button does. `source` tells one key or button from another, see press().
+void Display::perform(Action a, bool down, uint64_t source) {
+    const ActionInfo& what = info(a);
+    if (what.game_key) {
+        if (session_->replaying()) { if (a == Action::Back && down) quit_ = true; return; } // the recorded player owns the game's keys
+        if (!what.with_control) { press(source, what.game_key, down); return; }
+        if (down) { send_key(kControl, true); tap(what.game_key); send_key(kControl, false); }
+        return;
+    }
+    if (!down) return;
+    switch (a) {
+    case Action::ToggleEnhanced: // compare the original picture with the enhanced one
         settings_.graphics.enhanced = !settings_.graphics.enhanced;
         renderer_->set_options(settings_.graphics);
         notice(settings_.graphics.enhanced ? "Enhanced graphics" : "Classic graphics");
-    });
-    case SDL_SCANCODE_F5: if (!session_->practice()) break; return on(down, [&] { session_->save_checkpoint(); });
-    case SDL_SCANCODE_F9: if (!session_->practice()) break; return on(down, [&] { session_->load_checkpoint(); });
+        break;
+    case Action::Screenshot: screenshot(); break;
+    case Action::Overlay: settings_.overlay = !settings_.overlay; break;
+    case Action::Fullscreen: toggle_fullscreen(); break;
+    case Action::SaveCheckpoint: if (session_->practice()) session_->save_checkpoint(); break;
+    case Action::LoadCheckpoint: if (session_->practice()) session_->load_checkpoint(); break;
     default: break;
     }
-    if (!session_->replaying()) return false;
-    switch (e.key.scancode) { // replay controls; the recorded player owns the game's keys
-    case SDL_SCANCODE_SPACE: return on(down, [&] { user_paused_ = !user_paused_; time.set_paused(user_paused_); });
-    case SDL_SCANCODE_PERIOD: return on(e.key.down, [&] { user_paused_ = true; time.set_paused(true); time.step_once(); });
-    case SDL_SCANCODE_UP: case SDL_SCANCODE_KP_PLUS: case SDL_SCANCODE_EQUALS: return on(down, [&] { replay_speed_ = std::min(replay_speed_ * 2, 16.0); time.set_speed(replay_speed_); });
-    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_KP_MINUS: case SDL_SCANCODE_MINUS: return on(down, [&] { replay_speed_ = std::max(replay_speed_ / 2, 0.125); time.set_speed(replay_speed_); });
-    case SDL_SCANCODE_ESCAPE: return on(down, [&] { quit_ = true; });
-    default: return true;
+}
+bool Display::window_shortcut(const SDL_Event& e) { // fixed, as everywhere on the desktop
+    if (!(e.key.mod & SDL_KMOD_ALT)) return false;
+    const bool down = e.key.down && !e.key.repeat;
+    if (e.key.scancode == SDL_SCANCODE_RETURN) { if (down) toggle_fullscreen(); return true; }
+    if (e.key.scancode == SDL_SCANCODE_F4) { if (down) quit_ = true; return true; }
+    return false;
+}
+bool Display::replay_control(const SDL_Event& e) {
+    Timeline& time = session_->timeline();
+    const bool down = e.key.down && !e.key.repeat;
+    switch (e.key.scancode) {
+    case SDL_SCANCODE_SPACE: if (down) { user_paused_ = !user_paused_; time.set_paused(user_paused_); } return true;
+    case SDL_SCANCODE_PERIOD: if (e.key.down) { user_paused_ = true; time.set_paused(true); time.step_once(); } return true;
+    case SDL_SCANCODE_UP: case SDL_SCANCODE_KP_PLUS: case SDL_SCANCODE_EQUALS: if (down) { replay_speed_ = std::min(replay_speed_ * 2, 16.0); time.set_speed(replay_speed_); } return true;
+    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_KP_MINUS: case SDL_SCANCODE_MINUS: if (down) { replay_speed_ = std::max(replay_speed_ / 2, 0.125); time.set_speed(replay_speed_); } return true;
+    default: return false;
     }
 }
 void Display::key(const SDL_Event& e) {
-    if (shortcut(e)) return;
+    if (window_shortcut(e) || (session_->replaying() && replay_control(e))) return;
     const auto k = from_scancode(e.key.scancode);
     if (!k) return;
-    int vk = int(k->vk);
+    const int vk = int(k->vk);
+    const uint64_t source = kKeyboard | uint64_t(e.key.scancode);
     if (!typing_) {
-        if (vk == settings_.key_up) vk = kUp; else if (vk == settings_.key_down) vk = kDown;
-        else if (vk == settings_.key_left) vk = kLeft; else if (vk == settings_.key_right) vk = kRight;
-        else if (settings_.wasd) vk = vk == 'W' ? kUp : vk == 'S' ? kDown : vk == 'A' ? kLeft : vk == 'D' ? kRight : vk;
+        auto action = settings_.bindings.by_key(vk);
+        if (!action && settings_.wasd) action = vk == 'W' ? std::optional(Action::Up) : vk == 'S' ? std::optional(Action::Down) : vk == 'A' ? std::optional(Action::Left) : vk == 'D' ? std::optional(Action::Right) : std::nullopt;
+        if (action) { if (!e.key.repeat) perform(*action, e.key.down, source); return; }
     }
-    if (vk == 0x12) return;                                               // Alt alone would open a window menu on Windows
-    press(kKeyboard | uint64_t(e.key.scancode), vk, e.key.down, e.key.repeat, int(k->scancode), k->extended);
+    if (vk == 0x12 || session_->replaying()) return;                      // Alt alone would open a window menu on Windows
+    press(source, vk, e.key.down, e.key.repeat, int(k->scancode), k->extended);
 }
 void Display::pad_button(int button, bool down) {
-    int vk = 0;
-    if (button == settings_.pad_accept) vk = kEnter;
-    else if (button == settings_.pad_back) vk = kEscape;
-    else if (button == settings_.pad_pause) vk = kPause;
-    else switch (button) {
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: vk = kUp; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: vk = kDown; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: vk = kLeft; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: vk = kRight; break;
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: if (down && session_->practice()) { session_->save_checkpoint(); } return;
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: if (down && session_->practice()) { session_->load_checkpoint(); } return;
-    default: return;
-    }
-    press(kPad | uint64_t(button), vk, down);
+    const uint64_t source = kPad | uint64_t(button);
+    const auto action = settings_.bindings.by_button(button);
+    if (action) perform(*action, down, source);
+    else if (!down) press(source, 0, false);
 }
 // The game knows four directions and lets only one of them count, so a stick gives exactly one key at a time.
 void Display::pad_steer() {
@@ -209,7 +213,7 @@ void Display::handle(const SDL_Event& e) {
             if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) { if (n) pad_ = SDL_OpenGamepad(ids[0]); SDL_free(ids); }
         }
         break;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: if (live && focused_ && pad_ && SDL_GetGamepadID(pad_) == e.gbutton.which) pad_button(e.gbutton.button, e.gbutton.down); break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: if (focused_ && pad_ && SDL_GetGamepadID(pad_) == e.gbutton.which) pad_button(e.gbutton.button, e.gbutton.down); break;
     default: break;
     }
 }

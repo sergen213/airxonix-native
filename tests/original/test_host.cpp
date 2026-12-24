@@ -1,7 +1,8 @@
-// The same checks on every game the shared runtime supports, with the user's own copies:
-//   AXY_GAME_DIR=<folder with AirXonix.exe>  AXY_AIRXONIX_DIR=<folder with program.exe of AirXonix 1.37>
-// The game program has a fixed address and its threads cannot be stopped, so every run is a forked child of its own.
+// Runs the user's own copy of every known build on the shared runtime: start, menu, first level, projection, input, snapshots,
+// sound, files. Which copies: builds_under_test.h. The program has a fixed address and its threads cannot be stopped, so every
+// run is a forked child of its own.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -16,35 +17,25 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
-#include "airxonix_adapter.h"
+#include "builds_under_test.h"
 #include "core/paths.h"
 #include "game/adapter.h"
+#include "game/flow_state.h"
+#include "game/state_hash.h"
 #include "gfx/reference.h"
 #include "guest/guest.h"
 #include "guest/snapshot.h"
 
 using namespace axy;
+using namespace airxonix;
 namespace fs = std::filesystem;
 namespace {
 struct Range { uint32_t begin, end; };
-struct Game {
-    const char* name;
-    const char* variable;
-    const char* program;
-    const char* app;                    // for Paths
-    std::vector<uint64_t> enter;        // steps at which Enter leads from the main menu into the first level
-    Range play;                         // code that draws a running level
-    uint64_t settle;                    // steps from there until the player is in control
-    Range data;                         // writable data of the program
-    std::vector<Range> unstable;        // parts of it that hold processor speed and wall-clock time
-    const char* engine;                 // module the following addresses are relative to; nullptr = absolute
-    uint32_t sound_mode, mix_position, mix_ring;
-    uint32_t setup_bytes;
-    uint32_t left_key;                  // offset in gameinf.bin of the additional key for "left"
-};
-const Game kAirXonix{"AirXonix", "AXY_GAME_DIR", "AirXonix.exe", "airxonix-native", {320, 520, 820}, {0x4071c0, 0x408850}, 600, {0x428000, 0x4df000}, {}, "proton", 0x10bac8, 0x10bacc, 0x5f67c, 896, 0x18};
-const Game kAirXonix{"AirXonix", "AXY_AIRXONIX_DIR", "program.exe", "airxonix-native", {300, 700}, {0x417b40, 0x418e30}, 40, {0x43c000, 0x5b3800},
-    {{0x516a78, 0x516ab4}, {0x5b2140, 0x5b2260}}, nullptr, 0x516a58, 0x516a5c, 0x46a60c, 920, 0x1c};
+// Addresses of the reference build; guest_address() leads to the running one.
+constexpr std::array<uint64_t, 2> kEnterSteps{120, 280};    // Enter leads from the main menu into the first level
+constexpr Range kPlay{0x417b40, 0x418e30};                  // play_level draws a running level
+constexpr uint64_t kSettle = 40;                            // steps from there until the player is moved in the test
+constexpr uint32_t kSoundMode = 0x516a58, kMixPosition = 0x516a5c, kMixRing = 0x46a60c;
 constexpr uint32_t kRingSamples = 0xac440 / 4, kRingRest = 0x80;
 constexpr uint32_t kEnter = 0x0d, kLeft = 0x25, kDown = 0x28;
 
@@ -90,7 +81,7 @@ template <class T> uint64_t hash_vector(uint64_t h, const std::vector<T>& v) { r
 
 class Player final : public win32::Host {
 public:
-    Player(const Game& g, const Script& s, Result& r) : game_(g), script_(s), r_(r) {}
+    Player(const Script& s, Result& r) : script_(s), r_(r) {}
     void present(std::shared_ptr<gfx::Frame> f) override {
         const uint64_t step = ++now_;
         r_.steps = std::max(r_.steps, step);
@@ -99,7 +90,7 @@ public:
         r_.textures = std::max(r_.textures, uint32_t(f->textures.size()));
         if (step < kMaxSteps) r_.picture[step] = hash_vector(hash_vector(hash_vector(1469598103934665603ull, f->tl_vertices), f->tl_indices), f->world_vertices);
         if (step % 25 == 0) { compare_projection(*f); compare_shading(*f); }
-        if (!r_.level_step && std::ranges::any_of(f->world_draws, [&](const auto& d) { return d.caller >= game_.play.begin && d.caller < game_.play.end; })) r_.level_step = step;
+        if (!r_.level_step && std::ranges::any_of(f->world_draws, [&](const auto& d) { return d.caller >= kPlay.begin && d.caller < kPlay.end; })) r_.level_step = step;
         input(step);
         if (script_.sound) { listen(); std::this_thread::sleep_for(std::chrono::milliseconds(8)); }
         const uint64_t stop = script_.stop_in_level ? r_.level_step ? r_.level_step + script_.stop_in_level : kMaxSteps - 1 : script_.stop;
@@ -115,21 +106,15 @@ public:
 private:
     void input(uint64_t step) {
         const auto key = [](uint32_t vk, bool down) { win32::post_key(vk, 0, vk >= 0x25 && vk <= 0x28, down, false); };
-        if (script_.enter_level) for (const uint64_t at : game_.enter) { if (step == at) key(kEnter, true); if (step == at + 4) key(kEnter, false); }
+        if (script_.enter_level) for (const uint64_t at : kEnterSteps) { if (step == at) key(kEnter, true); if (step == at + 4) key(kEnter, false); }
         for (const Key& k : script_.keys) if (k.step == step) key(k.vk, k.down);
         if (!r_.level_step) return;
         const uint64_t in = step - r_.level_step;
-        if (script_.stick_in_level) win32::set_joystick(0, {true, 0, in >= game_.settle ? -1.f : 0.f, 0});
+        if (script_.stick_in_level) win32::set_joystick(0, {true, 0, in >= kSettle ? -1.f : 0.f, 0});
         if (!script_.hold_in_level) return;
-        if (in == game_.settle) key(script_.hold_in_level, true);
-        if (script_.lose_focus_while_holding && in == game_.settle + 20) win32::post_focus(false);
-        if (script_.lose_focus_while_holding && in == game_.settle + 22) { r_.held_after_focus_loss = win32::key_down(script_.hold_in_level); win32::post_focus(true); }
-    }
-    uint64_t state_hash() const {
-        uint64_t h = 1469598103934665603ull;
-        uint32_t at = game_.data.begin;
-        for (const Range& skip : game_.unstable) { h = hash_bytes(h, guest::ptr(at), skip.begin - at); at = skip.end; }
-        return hash_bytes(h, guest::ptr(at), game_.data.end - at);
+        if (in == kSettle) key(script_.hold_in_level, true);
+        if (script_.lose_focus_while_holding && in == kSettle + 20) win32::post_focus(false);
+        if (script_.lose_focus_while_holding && in == kSettle + 22) { r_.held_after_focus_loss = win32::key_down(script_.hold_in_level); win32::post_focus(true); }
     }
     // The captured scene, projected with the captured camera, must land where the engine drew it. The engine keeps the
     // vertices in order when nothing of an object lies outside the picture, so only such objects are compared.
@@ -181,20 +166,17 @@ private:
         }
     }
     void listen() {
-        const guest::Module* m = game_.engine ? guest::find_module(game_.engine) : nullptr;
-        if (game_.engine && !m) return;
-        const uint32_t base = m ? m->base : 0;
-        r_.sound_mode = guest::ref<uint32_t>(base + game_.sound_mode);
-        const uint32_t position = guest::ref<uint32_t>(base + game_.mix_position);
+        r_.sound_mode = guest::ref<uint32_t>(guest_address(kSoundMode));
+        const uint32_t position = guest::ref<uint32_t>(guest_address(kMixPosition));
         r_.sound_moves += position != heard_position_;
         heard_position_ = position;
-        const auto* ring = guest::ptr<uint32_t>(base + game_.mix_ring);
+        const auto* ring = guest::ptr<uint32_t>(guest_address(kMixRing));
         r_.sound_samples = std::max(r_.sound_samples, uint32_t(kRingSamples - std::count(ring, ring + kRingSamples, kRingRest)));
     }
     // Snapshot 60 steps into the level, play on, go back, play the same steps again.
     void repeat() {
         std::string why;
-        if (!round_ && now_ == r_.level_step + game_.settle) {
+        if (!round_ && now_ == r_.level_step + kSettle) {
             bool resumed = false;
             auto s = guest::take_snapshot(resumed, why);
             if (!resumed) {
@@ -219,7 +201,6 @@ private:
         r_.repeated = step;
         if (step >= script_.snapshot_in_level) guest::request_exit(0);
     }
-    const Game& game_;
     const Script& script_;
     Result& r_;
     uint64_t now_ = 0, hashed_ = 0, taken_ = 0;
@@ -229,14 +210,12 @@ private:
     std::vector<uint64_t> first_;
 };
 
-bool start(const Game& g, const Script& s, const fs::path& game_dir, const fs::path& save_dir, win32::Host& host, std::string& error) {
-    const auto fill = [&](auto& o) {
-        o.game_dir = game_dir; o.save_dir = save_dir; o.registry_file = save_dir / "registry.ini";
-        o.aspect = s.aspect; o.sound = s.sound; o.joystick = s.stick_in_level; o.sleep_really = false;
-    };
+bool start(const Script& s, const fs::path& game_dir, const fs::path& save_dir, win32::Host& host, std::string& error) {
     if (s.stick_in_level) win32::set_joystick(0, {true, 0, 0, 0});    // the engine looks for sticks once, at its start
-    if (&g == &kAirXonix) { airxonix::StartOptions o; fill(o); return airxonix::start_game(o, host, error); }
-    airxonix::StartOptions o; fill(o); return airxonix::start_game(o, host, error);
+    StartOptions o;
+    o.game_dir = game_dir; o.save_dir = save_dir; o.registry_file = save_dir / "registry.ini";
+    o.aspect = s.aspect; o.sound = s.sound; o.joystick = s.stick_in_level; o.sleep_really = false;
+    return start_game(o, host, error);
 }
 
 std::map<std::string, std::pair<uintmax_t, fs::file_time_type>> listing(const fs::path& dir) {
@@ -245,19 +224,17 @@ std::map<std::string, std::pair<uintmax_t, fs::file_time_type>> listing(const fs
     return out;
 }
 
-class CrossGame : public testing::TestWithParam<const Game*> {
+class Original : public testing::TestWithParam<const char*> {
 protected:
     void SetUp() override {
-        const char* dir = std::getenv(game().variable);
-        if (!dir) GTEST_SKIP() << game().variable << " is not set";
-        game_dir_ = dir;
-        ASSERT_TRUE(resolve_nocase(game_dir_, game().program)) << game_dir_;
-        std::string t = (fs::temp_directory_path() / "axy-cross-XXXXXX").string();
+        const fs::path* dir = test::game_of(GetParam());
+        if (!dir) GTEST_SKIP() << "no copy of the build " << GetParam() << " (AIRXONIX_GAME_DIR, AIRXONIX_GAMES_DIR)";
+        game_dir_ = *dir;
+        std::string t = (fs::temp_directory_path() / "airxonix-original-XXXXXX").string();
         ASSERT_NE(::mkdtemp(t.data()), nullptr);
         dir_ = t;
     }
     void TearDown() override { std::error_code ec; if (!dir_.empty()) fs::remove_all(dir_, ec); }
-    const Game& game() const { return *GetParam(); }
 
     // Plays the script in a child. Without `clean`, the caller judges how it ended.
     std::unique_ptr<Result> play(const Script& s, const fs::path& save, const fs::path& game_dir, bool clean = true) {
@@ -266,9 +243,9 @@ protected:
         const pid_t child = ::fork();
         if (child == 0) {
             ::alarm(240);
-            static Player player(game(), s, *shared);
+            static Player player(s, *shared);
             std::string error;
-            if (!start(game(), s, game_dir, save, player, error)) { player.error(error); ::_exit(3); }
+            if (!start(s, game_dir, save, player, error)) { player.error(error); ::_exit(3); }
             shared->started = true;
             const auto begin = std::chrono::steady_clock::now();
             while (!guest::has_exited() && std::chrono::steady_clock::now() - begin < std::chrono::seconds(200)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -296,7 +273,7 @@ Script level(uint64_t steps) { Script s; s.enter_level = true; s.stop_in_level =
 uint64_t first_difference(const uint64_t* a, const uint64_t* b, uint64_t n) { for (uint64_t i = 1; i <= n; ++i) if (a[i] != b[i]) return i; return 0; }
 } // namespace
 
-TEST_P(CrossGame, StartsAndDrawsTheMenu) {
+TEST_P(Original, StartsAndDrawsTheMenu) {
     const auto r = play({});
     EXPECT_EQ(r->steps, 600u);
     EXPECT_EQ(r->width, 1280); EXPECT_EQ(r->height, 960);
@@ -305,25 +282,25 @@ TEST_P(CrossGame, StartsAndDrawsTheMenu) {
     EXPECT_GT(r->lit_pixels, 1280u * 960 / 4);
     EXPECT_EQ(r->level_step, 0u);
 }
-TEST_P(CrossGame, EntersTheFirstLevel) {
+TEST_P(Original, EntersTheFirstLevel) {
     const auto r = play(level(300));
     ASSERT_GT(r->level_step, 0u);
     EXPECT_EQ(r->steps, r->level_step + 300);
     EXPECT_GT(r->world_draws, 10u);
     EXPECT_GT(r->lit_pixels, 1280u * 960 / 4);
 }
-TEST_P(CrossGame, CapturedSceneProjectsToTheOriginalPicture) {
+TEST_P(Original, CapturedSceneProjectsToTheOriginalPicture) {
     const auto r = play(level(300));
     EXPECT_GT(r->projected, 10'000u);
     EXPECT_LT(r->projection_error, 0.1f);
 }
-TEST_P(CrossGame, CapturedNormalsGiveTheOriginalLight) {
-    const auto r = play(level(game().settle + 300));
+TEST_P(Original, CapturedNormalsGiveTheOriginalLight) {
+    const auto r = play(level(kSettle + 300));
     RecordProperty("objects", int(r->shaded)); RecordProperty("agree", int(r->shaded_right));
     EXPECT_GT(r->shaded, 100u);
     EXPECT_GT(r->shaded_right, r->shaded / 4) << r->shaded_right << " of " << r->shaded;
 }
-TEST_P(CrossGame, WideViewKeepsHeightAndProjection) {
+TEST_P(Original, WideViewKeepsHeightAndProjection) {
     Script s = level(300);
     s.aspect = 16.0 / 9.0;
     const auto r = play(s);
@@ -331,51 +308,51 @@ TEST_P(CrossGame, WideViewKeepsHeightAndProjection) {
     EXPECT_GT(r->projected, 10'000u);
     EXPECT_LT(r->projection_error, 0.1f);
 }
-TEST_P(CrossGame, TwoRunsAreIdentical) {
+TEST_P(Original, TwoRunsAreIdentical) {
     const auto a = play(level(600), "a"), b = play(level(600), "b");
     ASSERT_EQ(a->steps, b->steps);
     EXPECT_EQ(first_difference(a->picture, b->picture, a->steps), 0u);
     EXPECT_EQ(first_difference(a->state, b->state, a->steps - 1), 0u);
     EXPECT_NE(a->state[a->level_step], a->state[a->steps - 1]);
 }
-TEST_P(CrossGame, AHeldKeyChangesTheGame) {
-    Script s = level(game().settle + 160);
+TEST_P(Original, AHeldKeyChangesTheGame) {
+    Script s = level(kSettle + 160);
     const auto idle = play(s, "idle");
     s.hold_in_level = kLeft;
     const auto held = play(s, "held");
     ASSERT_GT(idle->level_step, 0u);
     ASSERT_EQ(idle->steps, held->steps);
-    const uint64_t at = first_difference(idle->picture, held->picture, idle->steps), pressed = idle->level_step + game().settle;
+    const uint64_t at = first_difference(idle->picture, held->picture, idle->steps), pressed = idle->level_step + kSettle;
     EXPECT_GT(at, pressed);
     EXPECT_LT(at, pressed + 20);
 }
-TEST_P(CrossGame, TheJoystickReachesTheGame) {
-    // The engine reports a stick as key codes above 0xff, 0x101 for left. The games use it once the player has assigned
+TEST_P(Original, TheJoystickReachesTheGame) {
+    // The engine reports a stick as key codes above 0xff, 0x101 for left. The game uses it once the player has assigned
     // that code to a direction, so the options file gets it as the additional key for "left".
     play({});
     const uint32_t stick_left = 0x101;
     std::string info = read("gameinf.bin");
-    ASSERT_GE(info.size(), game().left_key + 4);
-    std::memcpy(info.data() + game().left_key, &stick_left, 4);
+    ASSERT_GE(info.size(), sizeof(GameOptions));
+    std::memcpy(info.data() + offsetof(GameOptions, key_left), &stick_left, 4);
     for (const char* n : {"pushed", "idle"}) { fs::create_directories(dir_ / n); std::ofstream(dir_ / n / "gameinf.bin", std::ios::binary) << info; }
-    Script s = level(game().settle + 160);
+    Script s = level(kSettle + 160);
     const auto idle = play(s, "idle");
     s.stick_in_level = true;
     const auto pushed = play(s, "pushed");
     ASSERT_GT(idle->level_step, 0u);
     ASSERT_EQ(idle->level_step, pushed->level_step);
-    const uint64_t at = first_difference(idle->picture, pushed->picture, idle->steps), moved = idle->level_step + game().settle;
+    const uint64_t at = first_difference(idle->picture, pushed->picture, idle->steps), moved = idle->level_step + kSettle;
     EXPECT_GT(at, moved);
     EXPECT_LT(at, moved + 20);
 }
-TEST_P(CrossGame, LosingFocusReleasesKeysAndTheGameGoesOn) {
-    Script s = level(game().settle + 160);
+TEST_P(Original, LosingFocusReleasesKeysAndTheGameGoesOn) {
+    Script s = level(kSettle + 160);
     s.hold_in_level = kLeft; s.lose_focus_while_holding = true;
     const auto r = play(s);
-    EXPECT_EQ(r->steps, r->level_step + game().settle + 160);
+    EXPECT_EQ(r->steps, r->level_step + kSettle + 160);
     EXPECT_EQ(r->held_after_focus_loss, 0u);
 }
-TEST_P(CrossGame, SnapshotRestoresTheGameExactly) {
+TEST_P(Original, SnapshotRestoresTheGameExactly) {
     Script s = level(400);
     s.snapshot_in_level = 300;
     const auto r = play(s);
@@ -383,7 +360,7 @@ TEST_P(CrossGame, SnapshotRestoresTheGameExactly) {
     EXPECT_EQ(r->repeated, 300u);
     EXPECT_EQ(r->diverged, -1);
 }
-TEST_P(CrossGame, PlaysSound) {
+TEST_P(Original, PlaysSound) {
     if (!resolve_nocase(game_dir_, "music/29.mus") || !resolve_nocase(game_dir_, "music/00.mus")) GTEST_SKIP() << "this copy has no music folder";
     const char* driver = std::getenv("SDL_AUDIO_DRIVER");
     if (!driver || std::string_view(driver) != "dummy") GTEST_SKIP() << "only with SDL_AUDIO_DRIVER=dummy";
@@ -394,7 +371,7 @@ TEST_P(CrossGame, PlaysSound) {
     EXPECT_GT(r->sound_moves, 10u);         // its sound thread follows the device
     EXPECT_GT(r->sound_samples, 1000u);     // and mixes more than silence
 }
-TEST_P(CrossGame, WritesOnlyIntoItsOwnSaveDirectory) {
+TEST_P(Original, WritesOnlyIntoItsOwnSaveDirectory) {
     const auto before = listing(game_dir_);
     play(level(50));
     EXPECT_EQ(listing(game_dir_), before);
@@ -403,52 +380,47 @@ TEST_P(CrossGame, WritesOnlyIntoItsOwnSaveDirectory) {
     for (const auto& [name, info] : listing(dir_ / "saves")) saves.insert(name);
     EXPECT_EQ(top, std::set<std::string>{"saves"});
     for (const char* n : {"setup.bin", "gameinf.bin", "initlog.txt"}) EXPECT_TRUE(saves.contains(n)) << n;
-    EXPECT_EQ(fs::file_size(dir_ / "saves/setup.bin"), game().setup_bytes);
+    EXPECT_EQ(fs::file_size(dir_ / "saves/setup.bin"), sizeof(SetupFile));
 }
-TEST_P(CrossGame, KeepsItsProfileOverARestart) {
+TEST_P(Original, KeepsItsProfileOverARestart) {
     play({});
     std::string info = read("gameinf.bin");
-    ASSERT_GE(info.size(), 12u);
-    const float volume = 250;                // the third number is the music volume in both games
-    std::memcpy(info.data() + 8, &volume, 4);
+    ASSERT_EQ(info.size(), sizeof(GameOptions));
+    const float volume = 250;
+    std::memcpy(info.data() + offsetof(GameOptions, music_volume), &volume, 4);
     std::ofstream(dir_ / "saves/gameinf.bin", std::ios::binary) << info;
     play({});
     EXPECT_EQ(read("gameinf.bin"), info);
 }
-TEST_P(CrossGame, LeavingTheMenuEndsTheGame) {
+TEST_P(Original, LeavingTheMenuEndsTheGame) {
     Script s;
     s.stop = 0;
-    // Both menus have five lines; the last one is Exit.
+    // The menu has five lines; the last one is Exit.
     for (uint64_t at = 320; at < 440; at += 30) s.keys.insert(s.keys.end(), {{at, kDown, true}, {at + 4, kDown, false}});
-    // The first Enter chooses it, the later ones leave the closing screen that AirXonix shows until a key is pressed.
+    // The first Enter chooses it, the later ones leave the closing screen.
     for (uint64_t at = 460; at < 1800; at += 200) s.keys.insert(s.keys.end(), {{at, kEnter, true}, {at + 4, kEnter, false}});
     const auto r = play(s);
     EXPECT_GT(r->steps, 460u);
     EXPECT_LT(r->steps, 2000u);
 }
-TEST_P(CrossGame, AMissingProgramIsAnErrorNotACrash) {
+TEST_P(Original, AMissingProgramIsAnErrorNotACrash) {
     fs::create_directories(dir_ / "empty");
     const auto r = play({}, dir_ / "saves", dir_ / "empty", false);
     EXPECT_FALSE(r->started);
     EXPECT_NE(std::string(r->error).find("not found"), std::string::npos) << r->error;
 }
-// Addresses are valid for one build only: a program with other code at a hooked place must be refused before it runs.
-TEST_P(CrossGame, AnotherBuildIsRefused) {
-    if (&game() != &kAirXonix) GTEST_SKIP() << "only hooks inside the program depend on its code";
+// Addresses are valid for known builds only: any other program must be refused before it runs.
+TEST_P(Original, AnUnknownBuildIsRefused) {
     fs::create_directories(dir_ / "changed");
-    fs::copy_file(*resolve_nocase(game_dir_, game().program), dir_ / "changed/program.exe");
+    fs::copy_file(*resolve_nocase(game_dir_, "program.exe"), dir_ / "changed/program.exe");
+    fs::permissions(dir_ / "changed/program.exe", fs::perms::owner_write, fs::perm_options::add);
     std::fstream f(dir_ / "changed/program.exe", std::ios::in | std::ios::out | std::ios::binary);
-    f.seekp(0xbea0);                         // RenderObject; sections lie in the file as in memory
+    f.seekp(-1, std::ios::end);
     f.put(0x56);
     f.close();
     const auto r = play({}, dir_ / "saves", dir_ / "changed", false);
     EXPECT_FALSE(r->started);
-    EXPECT_NE(std::string(r->error).find("engine code differs"), std::string::npos) << r->error;
+    EXPECT_NE(std::string(r->error).find("not one of the known builds"), std::string::npos) << r->error;
 }
-INSTANTIATE_TEST_SUITE_P(Games, CrossGame, testing::Values(&kAirXonix, &kAirXonix), [](const auto& i) { return std::string(i.param->name); });
-
-TEST(CrossGamePaths, GamesShareNoDirectory) {
-    std::set<fs::path> all;
-    for (const Game* g : {&kAirXonix, &kAirXonix}) { const Paths p = Paths::from_environment(g->app); all.insert({p.data, p.config, p.cache, p.state}); }
-    EXPECT_EQ(all.size(), 8u);
-}
+INSTANTIATE_TEST_SUITE_P(Builds, Original, testing::Values("milka-en", "greenstreet-en", "milka-bs", "milka-hr", "milka-sr", "milka-sl"),
+                         [](const auto& i) { std::string n = i.param; std::ranges::replace(n, '-', '_'); return n; });

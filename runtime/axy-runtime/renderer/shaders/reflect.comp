@@ -14,7 +14,7 @@ void main() {
     ivec2 full = min(p * push.div, ivec2(g.size) - 1);
     float z = texelFetch(depth_tex, full, 0).x;
     vec4 nr = texelFetch(normal_tex, full, 0);
-    if (z > 900 || nr.a < 0.5) { imageStore(target, p, vec4(0)); return; }
+    if (z > 900 || !reflects(nr.a)) { imageStore(target, p, vec4(0)); return; }
     vec4 result = vec4(0);
     vec3 pos = world_at(vec2(full) + 0.5, z), n = decode_normal(nr.xy), v = normalize(g.position - pos);
     seed_random(uvec2(p), push.seed);
@@ -46,7 +46,7 @@ void main() {
             vec2 uv = view_to_screen(hit, g.last_view_proj).xy, border = smoothstep(vec2(0), vec2(0.08), uv) * smoothstep(vec2(0), vec2(0.08), 1 - uv);
             vec3 hn = decode_normal(texelFetch(normal_tex, ivec2(at.xy * g.size), 0).xy);
             float sure = border.x * border.y * (1 - smoothstep(0.7, 1.0, b)) * smoothstep(0.1, -0.1, dot(hn, r));
-            result = vec4(min(textureLod(SMOOTH(last_scene), uv, nr.z * 4).rgb, 4.0), sure);
+            result = vec4(min(textureLod(SMOOTH(last_scene), uv, nr.z * 4).rgb, 4.0), 1) * sure;
             break;
         }
         before = t;

@@ -46,7 +46,7 @@ std::string redacted(std::string s, const CommandLine* c = nullptr) {
     if (const char* user = std::getenv("USER"); user && std::strlen(user) > 1) s = std::regex_replace(s, std::regex("/" + std::regex_replace(std::string(user), std::regex("[^A-Za-z0-9_-]"), ".") + "(/|\\b)"), "/<user>$1");
     return s;
 }
-axy::installer::Installer installer(const CommandLine& c) { return {game_description(find_game_program()), c.paths}; }
+axy::installer::Installer installer(const CommandLine& c) { return {game_description(), c.paths}; }
 
 struct Run { int status = -1; std::map<std::string, std::string> values; std::string output; double ms = 0;
     double number(const std::string& k) const { const auto i = values.find(k); return i == values.end() ? 0 : std::atof(i->second.c_str()); }

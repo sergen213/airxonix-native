@@ -17,7 +17,7 @@ void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target);
     if (any(greaterThanEqual(p, size))) return;
     ivec2 full = min(p * push.div, ivec2(g.size) - 1);
-    if (push.masked != 0 && texelFetch(normal_tex, full, 0).a < 0.5) { imageStore(target, p, vec4(0)); imageStore(target_age, p, vec4(0)); return; }
+    if (push.masked != 0 && !reflects(texelFetch(normal_tex, full, 0).a)) { imageStore(target, p, vec4(0)); imageStore(target_age, p, vec4(0)); return; }
     vec4 now = texelFetch(signal, p, 0);
     int level = push.div - 1;                   // half size: the first mip holds exactly these pixels
     float z = texelFetch(depth_tex, p, level).x, age = 0;

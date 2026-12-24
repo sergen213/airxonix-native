@@ -17,8 +17,9 @@ struct PreparedDraw {
     gfx::State state;
     Surface surface = Surface::Generic;
     bool lit = true, interface = false;
-    bool backdrop = false;                      // drawn without depth test behind everything
-    bool leaves = false;                        // foliage mesh of the presentation: two-sided, cut out by alpha, moves with the wind
+    bool backdrop = false;                      // surroundings, or drawn without depth test behind everything
+    bool round = false;                         // one of Scene::spheres stands for it
+    float polish = 0, glow = 0;                 // as in SurfaceTag
     uint32_t camera = 0;
     uint64_t identity = 0;
     uint32_t first_particle = 0, particles = 0;
@@ -37,7 +38,14 @@ struct Prepared {
     bool has_scene = false;                     // at least one world draw that is not interface
     bool cut = true;                            // nothing on the previous picture may be reused
     Vec3 low, high;                             // bounds of the scene's objects, without backdrops
+    float object_size = 0;                      // usual diameter of a moving object; 0 = nothing to measure
 };
+// Whether the draw throws a shadow into the maps.
+inline bool casts(const PreparedDraw& d) {
+    return d.now.current && !d.interface && !d.state.blend && !d.backdrop && !d.round && d.surface != Surface::Ground && d.surface != Surface::Shadow && d.surface != Surface::Glow;
+}
+struct Bounds { Vec3 low, high; };
+Bounds bounds_of(const Pose&);                  // of the shape as shown
 
 struct PrepareOptions {
     bool enhanced = false, smooth = true;
@@ -68,6 +76,7 @@ private:
     };
     void process(FrameData&, const gfx::FramePtr&, int smoothing, std::span<const uint32_t> hidden);
     const Batch* match(const Batch&, float teleport) const;
+    void measure(const Scene&);
     FrameData now_, before_;
     MeshStore store_;
     Prepared out_;

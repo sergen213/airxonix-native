@@ -50,6 +50,7 @@ public:
     uint32_t messages() const override { return validation_messages(); }
 
     void set_vsync(bool on) override { if (swapchain_) swapchain_->set_vsync(on); }
+    void set_low_latency(bool on) override { if (swapchain_) swapchain_->set_low_latency(on); }
     void set_hdr(bool on, float peak) override { if (swapchain_) swapchain_->set_hdr(on, peak); }
     bool hdr() const override { return swapchain_ && swapchain_->hdr(); }
     render::Image* acquire() override {
@@ -141,6 +142,12 @@ public:
     void prepare(std::initializer_list<Source> images) override { for (const Source& s : images) if (Image* i = native(s.image)) gpu_.sample(*i); }
     void bind_images(std::initializer_list<Source> images) override { gpu_.bind_images(VK_PIPELINE_BIND_POINT_GRAPHICS, images); }
     bool bind(const PipelineKey& k) override { return gpu_.bind(k); }
+    void warm_up(std::span<const PipelineKey> keys, std::span<const Shader> compute) override {
+        for (const PipelineKey& k : keys) gpu_.ready(k);
+        for (const Shader s : compute) gpu_.ready(s);
+    }
+    uint32_t pipelines_made() const override { return uint32_t(gpu_.pipelines_made()); }
+    uint32_t structures_built() const override { return rays_ ? rays_->built() : 0; }
     void push(std::span<const std::byte> p) override { gpu_.push(p); }
     void picture(uint32_t, int) override {}     // shaders index the table themselves
     void viewport(float x, float y, float w, float h) override { gpu_.viewport(x, y, w, h); }

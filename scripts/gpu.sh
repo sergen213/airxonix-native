@@ -11,7 +11,9 @@ if [ -e "$stop" ]; then echo "GPU work is stopped: $(cat "$stop")" >&2; exit 75;
 begin=$(date '+%Y-%m-%d %H:%M:%S')
 timeout "${GPU_LIMIT:-120}" "$@" 9>&-
 status=$?
-if journalctl -b --since "$begin" 2>/dev/null | grep -qiE 'graphics reset|NVRM: Xid|quit KWin now'; then
+# Kernel messages, and those of the desktop's own KWin; the nested one of scripts/headless.sh may end as it likes.
+desktop=$(pgrep -o -x kwin_wayland || echo 0)
+if { journalctl -k -b --since "$begin"; journalctl -b --since "$begin" _PID="$desktop"; } 2>/dev/null | grep -qiE 'NVRM: Xid|graphics reset|quit KWin now|GPU hang'; then
     echo "the graphics card was reset during: $*" > "$stop"
     echo "The graphics card was reset. No further GPU work; tell the lead." >&2
     exit 75

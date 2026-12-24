@@ -5,7 +5,8 @@
 namespace airxonix {
 namespace {
 struct Range { uint32_t begin, end; };
-constexpr Range kNotSimulation[] = {
+constexpr Range kNotSimulation[] = { // ascending
+    {0x43cbc8, 0x43cc48},   // volumes, which the application scales, and flags and pointers of the sound mixer
     {0x44bf68, 0x516ab0},   // the engine's sound state, written by its mixer thread in real time; then the measured processor speed
     {0x5b2140, 0x5b2260},   // the C runtime's time zone and calendar
 };

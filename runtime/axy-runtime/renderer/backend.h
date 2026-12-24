@@ -20,6 +20,10 @@ std::unique_ptr<Renderer> make_renderer(MakeDevice, const BackendRequest&, const
 // For tests and tools. Errors and warnings of the Vulkan validation layer (AXY_VK_VALIDATION=1) or of an OpenGL debug
 // context (AXY_GL_DEBUG=1) since the start:
 uint32_t device_messages(Renderer&);
+// One frame as a window would get it, into an image that stays on the device: for sequences and measurements. `out` reads it back.
+bool draw_offscreen(Renderer&, const Scene&, int width, int height, std::string& error, gfx::Image* out = nullptr);
+uint32_t pipelines_made(Renderer&);             // since the device was opened
+uint32_t structures_built(Renderer&);           // acceleration structures of objects, in the last frame that traced rays
 void lose_device(Renderer&);                    // the next frame finds its device lost and has to start over
 bool capture_hdr(Renderer&, const Scene&, int width, int height, gfx::Image&, std::string& error); // PQ, BT.2020, 8 bits per channel
 } // namespace axy::render

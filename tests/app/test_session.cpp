@@ -1,12 +1,12 @@
-// Whole sessions of the user's own game, without window and sound. AXY_GAME_DIR=<folder with AirXonix.exe>
+// Whole sessions of the user's own game, without window and sound. AIRXONIX_GAME_DIR=<folder with program.exe>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
-#include <numbers>
 #include <gtest/gtest.h>
 #include <thread>
 #include "app/session.h"
+#include "game/state_hash.h"
 #include "guest/guest.h"
 
 using namespace airxonix;
@@ -16,8 +16,8 @@ namespace {
 class SessionTest : public testing::Test {
 protected:
     void SetUp() override {
-        const char* game = std::getenv("AXY_GAME_DIR");
-        if (!game) GTEST_SKIP() << "AXY_GAME_DIR is not set";
+        const char* game = std::getenv("AIRXONIX_GAME_DIR");
+        if (!game) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
         std::string t = (fs::temp_directory_path() / "axy-session-XXXXXX").string();
         ASSERT_NE(::mkdtemp(t.data()), nullptr);
         dir = t;
@@ -56,13 +56,13 @@ TEST_F(SessionTest, CheckpointRestoresTheGameExactly) {
         ++now;
         const GameState* g = state_of(f.get());
         if (phase == 0) {
-            if (g && g->screen == Screen::Play && g->level_clock_ms > 1500) { phase = 1; saved_at = now; s.input().push({InputEvent::Key, 0x25, 1, 0, {}}, s.now_ms()); s.save_checkpoint(); }
+            if (g && g->screen == Screen::Play && g->time_left_ms < 58'000) { phase = 1; saved_at = now; s.input().push({InputEvent::Key, 0x26, 1, 0, {}}, s.now_ms()); s.save_checkpoint(); }
             else if (now % 120 == 0) { deliver({InputEvent::Key, 13, 1, 0, {}}); }
             else if (now % 120 == 4) deliver({InputEvent::Key, 13, 0, 0, {}});
             return;
         }
         auto& hashes = phase == 1 ? first : second;
-        hashes.push_back(Session::state_hash());
+        hashes.push_back(state_hash());
         if (hashes.size() < 1500) return;
         if (phase == 1) { phase = 2; s.load_checkpoint(); }
         else guest::request_exit(0);
@@ -127,7 +127,7 @@ TEST_F(SessionTest, MissingGameFilesAreAnErrorNotACrash) {
     options.settings.game_dir = dir;
     std::string error;
     EXPECT_FALSE(begin().start(error));
-    EXPECT_NE(error.find("AirXonix.exe"), std::string::npos);
+    EXPECT_NE(error.find("program.exe"), std::string::npos);
 }
 
 TEST_F(SessionTest, AProfileIsUsedByOneGameAtATime) {
@@ -173,15 +173,14 @@ TEST_F(SessionTest, ClosingInTheOptionsScreenStillSavesThem) {
     Session& s = begin();
     s.timeline().set_speed(4);
     std::atomic<bool> there{false};
-    int key = 0, changes = 0, entry = 1, downs = 0;
-    s.on_step([&](const gfx::FramePtr& f, uint64_t step) { // tries one menu entry after the other
+    int key = 0, changes = 0;
+    s.on_step([&](const gfx::FramePtr& f, uint64_t step) {
         const GameState* g = state_of(f.get());
         if (!g || there) return;
         if (step % 60 == 0) {
             if (g->screen == Screen::Options) { key = 0x25; if (++changes == 6) there = true; }
-            else if (g->screen != Screen::MainMenu) { key = 27; if (downs) { downs = 0; ++entry; } }
-            else if (downs < entry) { key = 0x28; ++downs; }
-            else key = 13;
+            else if (g->screen != Screen::MainMenu) return;
+            else key = g->menu_line == int(MainMenuLine::Options) ? 13 : 0x28;
             deliver({InputEvent::Key, key, 1, 0, {}});
         } else if (step % 60 == 6 && key) deliver({InputEvent::Key, key, 0, 0, {}});
     });
@@ -196,20 +195,20 @@ TEST_F(SessionTest, ClosingInTheOptionsScreenStillSavesThem) {
     EXPECT_EQ(guest::live_threads(), 0);
     EXPECT_NE(content(), before);
 }
-TEST_F(SessionTest, WithoutInputTheSnakeGoesStraight) { // the pointer once began in a corner, which turned the first level's snake
+TEST_F(SessionTest, WithoutInputThePlayerStaysWhereItIs) {
     options.autopilot_mode.reset(); options.stop_after = 6000;
     Session& s = begin();
     int steps = 0;
-    float worst = 0;
+    std::vector<gfx::Vec3> places;
     s.on_step([&](const gfx::FramePtr& f, uint64_t step) {
         const GameState* g = state_of(f.get());
-        if (g && g->screen == Screen::Play) { ++steps; worst = std::max(worst, std::abs(g->heading - std::numbers::pi_v<float> / 2)); if (steps == 60) guest::request_exit(0); }
+        if (g && g->screen == Screen::Play) { places.push_back(g->player.position); if (++steps == 100) guest::request_exit(0); }
         else if (step % 120 == 0) deliver({InputEvent::Key, 13, 1, 0, {}});
         else if (step % 120 == 4) deliver({InputEvent::Key, 13, 0, 0, {}});
     });
     std::string error;
     ASSERT_TRUE(s.start(error)) << error;
     finish();
-    EXPECT_GE(steps, 60);
-    EXPECT_LT(worst, 1e-4f);
+    ASSERT_EQ(places.size(), 100u);
+    for (const gfx::Vec3& p : places) { EXPECT_EQ(p.x, places[0].x); EXPECT_EQ(p.z, places[0].z); }
 }

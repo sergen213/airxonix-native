@@ -23,8 +23,8 @@ struct Host final : win32::Host {
     std::shared_ptr<gfx::Frame> frame;
     void present(std::shared_ptr<gfx::Frame> f) override {
         const uint64_t t = ++now;
-        if (shots.contains(t)) {
-            if (shots[t].ends_with(".frame")) { gfx::save_frame(*f, shots[t]); if (t >= last) guest::request_exit(0); return; }
+        if (shots.contains(t) && shots[t].ends_with(".frame")) gfx::save_frame(*f, shots[t]);
+        else if (shots.contains(t)) {
             const auto img = gfx::rasterize(*f, f->width, f->height);
             std::ofstream out(shots[t], std::ios::binary);
             out << "P6\n" << img.width << " " << img.height << "\n255\n";

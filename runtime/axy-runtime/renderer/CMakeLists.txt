@@ -6,13 +6,13 @@ find_program(AXY_SPIRV_VAL NAMES spirv-val)
 
 # name|source|definitions separated by commas
 set(shaders
-    WorldClassic|world.vert|CLASSIC WorldLit|world.vert| WorldPrepass|world.vert|PREPASS WorldShadow|world.vert|SHADOW
-    TlVertex|tl.vert| ParticlesVertex|particles.vert| Fullscreen|fullscreen.vert| SpriteVertex|sprite.vert|
-    ClassicFragment|classic.frag| TlFragment|classic.frag|TL TlSceneFragment|classic.frag|TL,LINEAR ParticleClassicFragment|classic.frag|PARTICLE PrepassFragment|prepass.frag| PrepassCutout|prepass.frag|CUTOUT ShadowCutout|world.vert|SHADOW,CUTOUT CutoutFragment|cutout.frag| LitFragment|lit.frag| InterfaceFragment|lit.frag|INTERFACE
-    GlowFragment|glow.frag| ParticleFragment|glow.frag|PARTICLE PresentFragment|present.frag| SpriteFragment|sprite.frag|
+    WorldClassic|world.vert|CLASSIC WorldLit|world.vert| WorldPrepass|world.vert|PREPASS WorldShadow|world.vert|SHADOW WorldMirror|world.vert|MIRROR
+    TlVertex|tl.vert| ParticlesVertex|particles.vert| ParticlesMirror|particles.vert|MIRROR Fullscreen|fullscreen.vert| SpriteVertex|sprite.vert|
+    ClassicFragment|classic.frag| TlFragment|classic.frag|TL TlSceneFragment|classic.frag|TL,LINEAR ParticleClassicFragment|classic.frag|PARTICLE PrepassFragment|prepass.frag| LitFragment|lit.frag| InterfaceFragment|lit.frag|INTERFACE
+    GlowFragment|glow.frag| ParticleFragment|glow.frag|PARTICLE MirrorFragment|mirror.frag| MirrorGlow|glow.frag|MIRROR MirrorParticle|glow.frag|PARTICLE,MIRROR PresentFragment|present.frag| SpriteFragment|sprite.frag|
     SmaaEdgeVertex|smaa.vert|PASS=0 SmaaWeightVertex|smaa.vert|PASS=1 SmaaBlendVertex|smaa.vert|PASS=2
     SmaaEdge|smaa.frag|PASS=0 SmaaWeight|smaa.frag|PASS=1 SmaaBlend|smaa.frag|PASS=2
-    LinearDepth|linear_depth.comp| ShadowRange|shadow_range.comp| Sun|sun.comp| Ambient|ambient.comp| Reflect|reflect.comp| Temporal|temporal.comp| Spatial|spatial.comp|
+    LinearDepth|linear_depth.comp| ShadowRange|shadow_range.comp| Sun|sun.comp| Ambient|ambient.comp| Reflect|reflect.comp| Mirror|mirror.comp| Temporal|temporal.comp| Spatial|spatial.comp|
     Resolve|resolve.comp| Taa|taa.comp| Downsample|downsample.comp| Upsample|upsample.comp| Tonemap|tonemap.comp|
     Fxaa|fxaa.comp| Easu|easu.comp| Rcas|rcas.comp| Pose|pose.comp| TraceSun|trace.comp|SUN TraceAmbient|trace.comp|AMBIENT TraceReflect|trace.comp|REFLECT
     RaygenSun|trace.rgen|SUN RaygenAmbient|trace.rgen|AMBIENT RaygenReflect|trace.rgen|REFLECT RayHit|trace.rchit| RayMiss|trace.rmiss|)

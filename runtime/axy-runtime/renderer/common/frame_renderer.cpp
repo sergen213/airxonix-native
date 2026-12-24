@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include "common/dynamic_scale.h"
 #include "common/geometry.h"
+#include "common/loss_policy.h"
 #include "common/prepare.h"
 #include "common/scene_data.h"
 #include "common/textures.h"
@@ -21,24 +23,30 @@ constexpr uint8_t kAlways = 8, kEqual = 3, kNearer = 2, kNearerOrEqual = 4; // D
 
 float halton(uint32_t i, uint32_t base) { float f = 1, r = 0; for (; i; i /= base) { f /= float(base); r += f * float(i % base); } return r; }
 struct TlPush { float width, height, near_z; int32_t reversed; uint32_t texture; int32_t filtering, keep_alpha; };
-struct WorldPush { int32_t cascade, reversed; };
+struct WorldPush { int32_t index /* of the cascade or the mirror */, reversed; };
+struct ParticlePush { uint32_t camera, enhanced; int32_t mirror; };
 struct Extent { uint32_t w, h; };
 
 class FrameRenderer final : public Renderer {
 public:
-    FrameRenderer(MakeDevice make, const BackendRequest& r, const Options& o) : make_(make), request_(r), options_(o) {}
+    FrameRenderer(MakeDevice make, const BackendRequest& r, const Options& o) : make_(make), request_(r), wanted_(o), options_(o) {}
     ~FrameRenderer() override { destroy(); }
     bool create(std::string& error);
     void set_options(const Options& o) override {
-        if (o == options_) return;
-        options_ = o;
-        reset_ = drop_targets_ = true;
+        if (o == wanted_) return;
+        const bool same_picture = [&] { Options a = o, b = wanted_; b.low_latency = a.low_latency; return a == b; }();
+        wanted_ = o;
+        apply_options();
+        if (same_picture) return;
+        reset_ = drop_targets_ = cold_ = true;
+        dynamic_.reset();
         tell_missing_rays();
     }
     void set_vsync(bool on) override { request_.vsync = on; if (gpu_) gpu_->set_vsync(on); }
     bool draw(const Scene&, const UiLayer*, std::string& error) override;
     bool capture(const Scene& s, const UiLayer* ui, int width, int height, gfx::Image& out, std::string& error) override { return capture(s, ui, width, height, out, error, false); }
     bool capture(const Scene&, const UiLayer*, int width, int height, gfx::Image&, std::string& error, bool hdr);
+    bool draw_offscreen(const Scene&, int width, int height, std::string& error, gfx::Image* out);
     const Stats& stats() const override { return stats_; }
     Device& device() { return *gpu_; }
 
@@ -46,7 +54,7 @@ private:
     // A noisy screen-space result on its way through the denoiser.
     struct Signal { Image raw, blurred, history[2], age[2]; bool valid = false; };
     struct Targets {
-        Image depth, normal, motion, distance[2], hdr, hdr_ms, depth_ms, sun, sun_blurred, last_scene, taa[2], bloom, bloom_up, shadow, shadow_blocks, shadow_range;
+        Image depth, normal, motion, distance[2], hdr, hdr_ms, depth_ms, sun, sun_blurred, last_scene, mirror_view[2], mirror_height[2], mirror_depth, mirrored, taa[2], bloom, bloom_up, shadow, shadow_blocks, shadow_range;
         Image display[2], upscaled[2], edges, weights, classic, layer, layer_ms, layer_depth;
         Signal ambient, mirror, traced_sun;
     };
@@ -55,8 +63,15 @@ private:
         if (gpu_ && !gpu_->info().can_trace && o.enhanced && (o.rt_shadows || o.rt_reflections || o.rt_ambient_occlusion || o.rt_indirect))
             log::warn(Cat::Renderer, "{} cannot trace rays; the chosen ray tracing options use the rasterised versions", stats_.device);
     }
+    void apply_options() {
+        options_ = wanted_;
+        if (losses_.classic_only()) options_.enhanced = false;
+    }
     void destroy();
     bool recover(std::string& error);
+    void warm_up(Format target);
+    // Brightness of the display where the user leaves it open.
+    void light_levels(float& white, float& peak) const;
     bool ensure(Image& i, const ImageInfo& w) { return gpu_->ensure(i, w); }
     bool fixed(Image&, const void* data, uint32_t width, uint32_t height, Format, uint32_t texel, uint32_t levels);
     template <class F> void each_target(F&&);
@@ -71,6 +86,13 @@ private:
     void draw_classic_items(const Scene&, const Prepared*, std::span<const Item>, PipelineKey, bool reversed, bool interface_lighting);
     void clear_op(const gfx::ClearOp&, bool reversed, bool to_layer, Extent);
     bool enhanced_scene(const Scene&, const Prepared&, Extent);
+    void fit_shadow_maps(const Prepared&, const FittedLight&);
+    void choose_mirrors(const Scene&, const Prepared&);
+    bool draw_mirror_views(const Prepared&, Extent);
+    uint32_t shadow_side() const { return options_.shadows >= Level::Ultra ? 3072 : options_.shadows >= Level::High ? 2048 : options_.shadows >= Level::Medium ? 1536 : 1024; }
+    bool rays_wanted() const { const Options& o = options_; return o.enhanced && gpu_->info().can_trace && (o.rt_shadows || o.rt_ambient_occlusion || o.rt_indirect || o.rt_reflections); }
+    // Screen-space rays: for everything, or from High on for what no mirror plane covers.
+    bool screen_reflections() const { return !options_.rt_reflections || !rays_wanted() ? options_.reflections >= Level::High || (options_.reflections == Level::Medium && !globals_.mirror_count) : false; }
     Image* denoise(const char* name, Signal&, int div, float longest, int passes, float clamp_width, float sharpness, bool masked);
     Image* post(Image* scene, Extent scene_size, Extent output, bool hdr_output);
     Image* anti_alias(Image* scene, Extent, int& next);
@@ -81,13 +103,14 @@ private:
 
     MakeDevice make_;
     BackendRequest request_;
-    Options options_;
+    Options wanted_, options_;                  // as asked for; in use (Classic after repeated losses)
     Stats stats_;
     std::unique_ptr<Device> gpu_;
     std::unique_ptr<Geometry> geometry_;
     std::unique_ptr<Textures> textures_;
     Preparer preparer_;
     Targets t_;
+    Image offscreen_;                           // target of draw_offscreen()
     Image noise_, smaa_area_, smaa_search_, atlas_, black_;
     uint64_t atlas_version_ = 0;
     const void* atlas_source_ = nullptr;
@@ -96,14 +119,19 @@ private:
     std::vector<gfx::TlVertex> lines_;
     std::vector<CameraData> cameras_;
     std::vector<Particle> particles_;
-    std::vector<Item> tl_items_;
+    std::vector<Item> tl_items_, top_items_;
     uint32_t line_first_ = 0;
     uint32_t parity_ = 0, frame_ = 0, samples_ = 1;
     float object_size_ = 0, calm_level_ = -1;
+    float shadow_radius_ = 0;                   // half the width of the fitted shadow map
     double calm_seconds_ = 0;
     float half_pixel_[2]{};                     // Direct3D 7's pixel centres lie at whole coordinates; in clip space
     bool reset_ = true, drop_targets_ = false, have_last_ = false, tracing_ = false, copied_scene_ = false;
-    int lost_in_a_row_ = 0;
+    bool cold_ = true;                          // the pipelines of the current options have not been made yet
+    bool live_ = false;                         // the picture goes to the window: dynamic resolution may act
+    Extent last_scene_size_{};
+    LossPolicy losses_;
+    DynamicScale dynamic_;
 };
 
 // ------------------------------------------------------------------------------------------------ life
@@ -153,7 +181,7 @@ bool FrameRenderer::create(std::string& error) {
     stats_.driver = info.driver;
     stats_.ray_query = info.can_trace;
     stats_.discrete = info.discrete;
-    reset_ = true;
+    reset_ = cold_ = true;
     have_last_ = false;
     log::info(Cat::Renderer, "{} on {} ({}){}{}", info.backend == "vulkan" ? "Vulkan" : "OpenGL", info.name, info.driver, info.can_trace ? ", " : "", info.tracing);
     tell_missing_rays();
@@ -177,7 +205,7 @@ bool FrameRenderer::fixed(Image& i, const void* data, uint32_t w, uint32_t h, Fo
 }
 
 template <class F> void FrameRenderer::each_target(F&& f) {
-    for (Image* i : {&t_.depth, &t_.normal, &t_.motion, &t_.distance[0], &t_.distance[1], &t_.hdr, &t_.hdr_ms, &t_.depth_ms, &t_.sun, &t_.sun_blurred, &t_.last_scene, &t_.taa[0], &t_.taa[1], &t_.bloom, &t_.bloom_up,
+    for (Image* i : {&t_.depth, &t_.normal, &t_.motion, &t_.distance[0], &t_.distance[1], &t_.hdr, &t_.hdr_ms, &t_.depth_ms, &t_.sun, &t_.sun_blurred, &t_.last_scene, &t_.mirror_view[0], &t_.mirror_view[1], &t_.mirror_height[0], &t_.mirror_height[1], &t_.mirror_depth, &t_.mirrored, &t_.taa[0], &t_.taa[1], &t_.bloom, &t_.bloom_up,
                      &t_.shadow, &t_.shadow_blocks, &t_.shadow_range, &t_.display[0], &t_.display[1], &t_.upscaled[0], &t_.upscaled[1], &t_.edges, &t_.weights, &t_.classic, &t_.layer, &t_.layer_ms, &t_.layer_depth}) f(*i);
     for (Signal* s : {&t_.ambient, &t_.mirror, &t_.traced_sun}) for (Image* i : {&s->raw, &s->blurred, &s->history[0], &s->history[1], &s->age[0], &s->age[1]}) f(*i);
 }
@@ -185,18 +213,103 @@ void FrameRenderer::destroy() {
     if (!gpu_) return;
     gpu_->wait_idle();
     each_target([&](Image& i) { gpu_->release(i); });
-    for (Image* i : {&noise_, &smaa_area_, &smaa_search_, &atlas_, &black_}) gpu_->release(*i);
+    for (Image* i : {&offscreen_, &noise_, &smaa_area_, &smaa_search_, &atlas_, &black_}) gpu_->release(*i);
     textures_.reset(); geometry_.reset(); gpu_.reset();
     t_ = {};
     atlas_source_ = nullptr;
     preparer_.meshes().forget_uploads();
 }
 bool FrameRenderer::recover(std::string& error) {
-    if (++lost_in_a_row_ > 3) { error = "the graphics device was lost repeatedly"; return false; }
-    log::warn(Cat::Renderer, "the graphics device was lost; starting it again");
+    const AfterLoss next = losses_.lost(double(SDL_GetTicks()) / 1000);
+    if (next == AfterLoss::GiveUp) { error = "the graphics device was lost repeatedly"; return false; }
+    if (next == AfterLoss::Restart) log::warn(Cat::Renderer, "the graphics device was lost; starting it again");
+    else log::warn(Cat::Renderer, "the graphics device was lost again; going on with the Classic picture");
     destroy();
-    return create(error);
+    apply_options();
+    if (!create(error)) return false;
+    stats_.classic_only = losses_.classic_only();
+    return true;
 }
+void FrameRenderer::light_levels(float& white, float& peak) const {
+    white = options_.reference_white; peak = options_.peak_white;
+    if (white > 0 && peak > 0) { white = std::max(white, 80.f); return; }
+    const SDL_PropertiesID p = request_.window ? SDL_GetWindowProperties(request_.window) : 0;
+    // SDL counts in units of 80 nits where the system tells the white level, and says 1 where it does not.
+    const float level = p ? SDL_GetFloatProperty(p, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1) : 1, headroom = p ? SDL_GetFloatProperty(p, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1) : 1;
+    if (white <= 0) white = level > 1 ? level * 80 : 203;
+    white = std::max(white, 80.f);
+    if (peak <= 0) peak = headroom > 1 ? white * headroom : 1000;
+}
+
+// Makes every pipeline the options can ask for before the first picture that uses them, so that the first glow or the first
+// polished floor in the middle of a game does not stall.
+void FrameRenderer::warm_up(Format target) {
+    cold_ = false;
+    const Options& o = options_;
+    const bool post_aa = o.aa == AntiAliasing::Fxaa || o.aa == AntiAliasing::Smaa || o.aa == AntiAliasing::Taa;
+    uint32_t samples = o.aa == AntiAliasing::Msaa8 ? 8 : o.aa == AntiAliasing::Msaa4 ? 4 : o.aa == AntiAliasing::Msaa2 ? 2 : 1;
+    while (samples > 1 && !(gpu_->info().sample_counts & samples)) samples /= 2;
+    std::vector<PipelineKey> keys;
+    std::vector<Shader> compute;
+    const auto add = [&](Shader vertex, Shader fragment, std::initializer_list<Format> colors, uint32_t count, uint8_t blend = 0, uint8_t alpha_keep = 0) {
+        PipelineKey k{.vertex = vertex, .fragment = fragment};
+        for (const Format f : colors) k.color[k.color_count++] = f;
+        k.depth = kDepth; k.samples = uint8_t(count); k.blend = blend; k.src = 2; k.dst = blend ? 2 : 1; k.alpha_keep = alpha_keep;
+        keys.push_back(k);
+    };
+    const auto flat = [&](Shader vertex, Shader fragment, Format color, bool over = false) {
+        PipelineKey k{.vertex = vertex, .fragment = fragment};
+        k.color_count = 1; k.color[0] = color;
+        if (over) { k.blend = 1; k.src = 5; k.dst = 6; }
+        keys.push_back(k);
+    };
+    flat(Shader::Fullscreen, Shader::PresentFragment, target);
+    flat(Shader::SpriteVertex, Shader::SpriteFragment, target, true);
+    if (o.aa == AntiAliasing::Smaa || (o.aa == AntiAliasing::Taa && !o.enhanced)) {
+        flat(Shader::SmaaEdgeVertex, Shader::SmaaEdge, Format::Rg8);
+        flat(Shader::SmaaWeightVertex, Shader::SmaaWeight, kLayer);
+        flat(Shader::SmaaBlendVertex, Shader::SmaaBlend, target == Format::Window && gpu_->hdr() ? kHdr : kNormal);
+    }
+    const uint32_t layers[2] = {1, o.enhanced ? gpu_->info().sample_counts & 4 ? 4u : 1u : samples}; // the interface alone, with 3D objects
+    for (int i = 0; i < (layers[0] == layers[1] ? 1 : 2); ++i) for (const uint8_t blend : {0, 1}) {
+        add(Shader::TlVertex, Shader::TlFragment, {kLayer}, layers[i], blend, o.enhanced && blend ? 2 : 1);
+        add(Shader::WorldClassic, Shader::ClassicFragment, {kLayer}, layers[i], blend, 1);
+    }
+    if (o.enhanced) {
+        const uint8_t n = uint8_t(samples);
+        add(Shader::WorldLit, Shader::InterfaceFragment, {kLayer}, layers[1], 0, 1);
+        PipelineKey shadow{.vertex = Shader::WorldShadow, .fragment = Shader::Count};
+        shadow.depth = kDepth; shadow.depth_bias = 1;
+        if (o.shadows != Level::Off) { keys.push_back(shadow); compute.push_back(Shader::ShadowRange); }
+        add(Shader::WorldPrepass, Shader::PrepassFragment, {kNormal, kMotion}, 1);
+        if (n > 1) { add(Shader::WorldLit, Shader::Count, {}, n); compute.push_back(Shader::Resolve); }
+        add(Shader::WorldLit, Shader::LitFragment, {kHdr}, n);
+        for (const uint8_t blend : {0, 1}) add(Shader::TlVertex, Shader::TlSceneFragment, {kHdr}, n, blend);
+        add(Shader::WorldLit, Shader::GlowFragment, {kHdr}, n, 1);
+        for (const uint8_t blend : {0, 1}) add(Shader::ParticlesVertex, Shader::ParticleFragment, {kHdr}, n, blend);
+        const bool rays = rays_wanted();
+        const auto traced = [&](bool wanted, Shader query, Shader raygen) { if (rays && wanted) compute.push_back(gpu_->info().tracing == "ray query" ? query : raygen); };
+        traced(o.rt_shadows, Shader::TraceSun, Shader::RaygenSun);
+        traced(o.rt_ambient_occlusion || o.rt_indirect, Shader::TraceAmbient, Shader::RaygenAmbient);
+        traced(o.rt_reflections, Shader::TraceReflect, Shader::RaygenReflect);
+        if (rays) compute.push_back(Shader::Pose);
+        if (o.reflections >= Level::Medium && !(rays && o.rt_reflections)) {
+            const auto mirrored = {kHdr, Format::R16f};
+            add(Shader::WorldMirror, Shader::MirrorFragment, mirrored, 1);
+            add(Shader::WorldMirror, Shader::MirrorGlow, mirrored, 1, 1);
+            add(Shader::ParticlesMirror, Shader::MirrorParticle, mirrored, 1, 1);
+            compute.insert(compute.end(), {Shader::Mirror, Shader::Reflect});
+        }
+        compute.insert(compute.end(), {Shader::LinearDepth, Shader::Sun, Shader::Ambient, Shader::Temporal, Shader::Spatial, Shader::Downsample, Shader::Tonemap});
+        if (o.bloom > 0) compute.push_back(Shader::Upsample);
+        if (o.aa == AntiAliasing::Taa) compute.push_back(Shader::Taa);
+    } else if (post_aa || o.render_scale != 1) for (const uint8_t blend : {0, 1}) add(Shader::WorldClassic, Shader::ClassicFragment, {kLayer}, 1, blend, 1);
+    if (o.aa == AntiAliasing::Fxaa) compute.push_back(Shader::Fxaa);
+    if (o.upscaler == Upscaler::Fsr1 && (o.render_scale < 1 || (o.enhanced && o.dynamic_resolution))) compute.insert(compute.end(), {Shader::Easu, Shader::Rcas});
+    else if (o.sharpening > 0) compute.push_back(Shader::Rcas);
+    gpu_->warm_up(keys, compute);
+}
+
 // ------------------------------------------------------------------------------------------------ data of one frame
 
 void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent size, bool taa) {
@@ -213,7 +326,6 @@ void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent s
     g.clean_view_projection = view_projection(c, half_pixel_[0], half_pixel_[1]);
     g.last_view_projection = view_projection(p.last_cameras.size() == p.cameras.size() ? p.last_cameras[p.scene_camera] : c, half_pixel_[0], half_pixel_[1]);
     g.right = c.right; g.tan_x = c.tan_x; g.down = c.down; g.tan_y = c.tan_y; g.forward = c.forward; g.near_z = c.near_z; g.position = c.position;
-    g.last_seconds = have_last_ && !reset_ ? g.seconds : float(std::fmod(scene.seconds, 3600.0));
     g.seconds = float(std::fmod(scene.seconds, 3600.0));
     g.frame = frame_;
     g.toward_sun = l.toward_light;
@@ -233,17 +345,8 @@ void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent s
     g.horizon = horizon; g.bounce = ground;
 
     // The usual size of an object sets the scale of occlusion, shadows and grain; it changes in steps so nothing swims.
-    std::array<float, 256> sizes;
-    size_t n = 0;
-    for (const PreparedDraw& d : p.draws) {
-        if (d.interface || d.backdrop || !d.now.current || !d.lit || n == sizes.size()) continue;
-        const Vec3 s = d.now.current->high - d.now.current->low;
-        const float middle = std::max(std::min(s.x, s.y), std::min(std::max(s.x, s.y), s.z));
-        if (s.x > 0 && s.y > 0 && s.z > 0) sizes[n++] = middle;
-    }
-    float typical = object_size_ > 0 ? object_size_ : 0.01f;
-    if (n) { std::nth_element(sizes.begin(), sizes.begin() + n * 3 / 4, sizes.begin() + n); typical = std::max(sizes[n * 3 / 4], 1e-6f); }
-    if (p.cut || object_size_ <= 0 || typical > object_size_ * 1.6f || typical < object_size_ / 1.6f) object_size_ = typical;
+    const float typical = p.object_size > 0 ? p.object_size : object_size_ > 0 ? object_size_ : 0.01f;
+    if (p.cut || scene.object_size > 0 || object_size_ <= 0 || typical > object_size_ * 1.6f || typical < object_size_ / 1.6f) object_size_ = typical;
     g.object_size = object_size_;
 
     const Level s = o.shadows;
@@ -255,10 +358,15 @@ void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent s
     g.exposure = o.exposure;
     g.texture_sampler = o.textures == Level::Off && !o.enhanced ? 0 : 2;
     g.mip_bias = std::min(std::log2(o.render_scale), 0.f) - (taa ? 0.5f : 0.f);
-    g.wind = o.vegetation != Level::Off;
     g.multisampled = samples_ > 1;
     std::ranges::copy(kMaterials, g.materials);
-    if (o.vegetation < Level::Medium) g.materials[size_t(Surface::Foliage)].translucency = 0;
+
+    const bool traced = rays_wanted();
+    g.sphere_count = o.enhanced ? uint32_t(std::min(scene.spheres.size(), kMaxSpheres)) : 0;
+    std::copy_n(scene.spheres.begin(), g.sphere_count, g.spheres);
+    g.sphere_shadows = s != Level::Off || (traced && o.rt_shadows);
+    g.sphere_occlusion = o.ambient_occlusion != Level::Off || (traced && o.rt_ambient_occlusion);
+    choose_mirrors(scene, p);
 
     g.light_count = 0;
     const uint32_t limit = o.lighting == Level::Off || !o.enhanced ? 0 : uint32_t(std::clamp(o.max_lights, 0, 32));
@@ -278,27 +386,73 @@ void FrameRenderer::fill_globals(const Scene& scene, const Prepared& p, Extent s
         g.lights[g.light_count++] = {x.position, x.radius, x.color * o.emissive};
     }
 
-    // Two shadow cascades: around the objects next to the camera, and the rest of the playing field. Centres move in
-    // whole texels, so edges stand still while the camera moves.
-    const uint32_t side = s >= Level::Ultra ? 3072 : s >= Level::High ? 2048 : s >= Level::Medium ? 1536 : 1024;
+    fit_shadow_maps(p, l);
+}
+
+// A compact scene gets one map that fits its casters. A wide one gets two cascades: around the objects next to the camera,
+// and the rest. Centres move in whole texels, so edges stand still while the camera or an object moves.
+void FrameRenderer::fit_shadow_maps(const Prepared& p, const FittedLight& l) {
+    Globals& g = globals_;
+    const gfx::Camera& c = p.cameras[p.scene_camera];
     const Vec3 z = l.toward_light, x = normalize(cross(std::fabs(z.y) > 0.9f ? Vec3{0, 0, 1} : Vec3{0, 1, 0}, z)), y = cross(z, x);
     float low = 1e9f, high = -1e9f;
     for (int i = 0; i < 8; ++i) { const float v = dot(Vec3{i & 1 ? p.high.x : p.low.x, i & 2 ? p.high.y : p.low.y, i & 4 ? p.high.z : p.low.z}, z); low = std::min(low, v); high = std::max(high, v); }
     const float step = object_size_ * 8;
     low = (std::floor(low / step) - 2) * step; high = (std::ceil(high / step) + 1) * step;
-    const float radius[2] = {object_size_ * 7, object_size_ * 26};
-    for (int i = 0; i < 2; ++i) {
-        const float texel = 2 * radius[i] / float(side);
-        const Vec3 center = c.position + normalize(Vec3{c.forward.x, 0, c.forward.z}, c.forward) * (radius[i] * 0.7f);
-        const float cx = std::floor(dot(center, x) / texel) * texel, cy = std::floor(dot(center, y) / texel) * texel;
+
+    float left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f;
+    const auto extent = [](Vec3 half, Vec3 axis) { return std::fabs(half.x * axis.x) + std::fabs(half.y * axis.y) + std::fabs(half.z * axis.z); };
+    for (const PreparedDraw& d : p.draws) {
+        if (!casts(d)) continue;
+        const Bounds b = bounds_of(d.now);
+        const Vec3 centre = (b.low + b.high) * 0.5f, half = (b.high - b.low) * 0.5f;
+        const float u = dot(centre, x), v = dot(centre, y), du = extent(half, x), dv = extent(half, y);
+        left = std::min(left, u - du); right = std::max(right, u + du); bottom = std::min(bottom, v - dv); top = std::max(top, v + dv);
+    }
+    const float needed = std::max({right - left, top - bottom, object_size_ * 4}) * 0.515f; // and room for the filter
+    const bool compact = needed < object_size_ * 40;
+    // The size follows in steps: a constant texel size keeps the edges still.
+    if (needed > shadow_radius_ || needed < shadow_radius_ * 0.75f) shadow_radius_ = needed * 1.05f;
+    g.cascade_count = compact ? 1 : 2;
+    const float side = float(shadow_side() * (compact ? 3 : 2) / 2); // one larger map costs as much as two
+    const float radius[2] = {compact ? shadow_radius_ : object_size_ * 7, object_size_ * 26};
+    const float share = 1 / float(g.cascade_count);
+    for (uint32_t i = 0; i < g.cascade_count; ++i) {
+        const float texel = 2 * radius[i] / side;
+        const Vec3 ahead = c.position + normalize(Vec3{c.forward.x, 0, c.forward.z}, c.forward) * (radius[i] * 0.7f);
+        const float cx = std::floor((compact ? left + right : 2 * dot(ahead, x)) * 0.5f / texel) * texel, cy = std::floor((compact ? bottom + top : 2 * dot(ahead, y)) * 0.5f / texel) * texel;
         Mat4 m;
         const auto row = [&](int r, Vec3 axis, float scale, float plus) { m.m[r] = axis.x * scale; m.m[4 + r] = axis.y * scale; m.m[8 + r] = axis.z * scale; m.m[12 + r] = plus; };
-        row(0, x, 0.25f / radius[i], 0.25f + 0.5f * float(i) - cx * 0.25f / radius[i]);
+        const float across = 0.5f * share / radius[i];
+        row(0, x, across, (0.5f + float(i)) * share - cx * across);
         row(1, y, 0.5f / radius[i], 0.5f - cy * 0.5f / radius[i]);
         row(2, z, 1 / (high - low), -low / (high - low));
         m.m[15] = 1;
         g.cascade[i] = m;
         g.cascade_info[i][0] = texel; g.cascade_info[i][1] = high - low;
+    }
+}
+
+// A plane is worth its view only while something glossy lies on it and the camera is above it.
+void FrameRenderer::choose_mirrors(const Scene& scene, const Prepared& p) {
+    Globals& g = globals_;
+    g.mirror_count = 0;
+    g.mirror_reach = object_size_ * 4;
+    g.mirrors_traced = rays_wanted() && options_.rt_reflections;
+    if (!options_.enhanced || (options_.reflections < Level::Medium && !g.mirrors_traced) || options_.materials == Level::Off) return;
+    const float near = object_size_ * 0.06f;
+    for (size_t i = 0; i < std::min(scene.mirrors.size(), kMaxMirrors); ++i) {
+        const Scene::Mirror& m = scene.mirrors[i];
+        if (p.cameras[p.scene_camera].position.y <= m.height + near) continue;
+        const bool used = std::ranges::any_of(p.draws, [&](const PreparedDraw& d) {
+            if (!d.now.current || d.interface || d.state.blend || !d.lit || d.round || !mirrors(polished(kMaterials[size_t(d.surface)], d.polish))) return false;
+            const Bounds b = bounds_of(d.now);
+            return b.low.y < m.height + near && b.high.y > m.height - near && b.low.x < m.high_x && b.high.x > m.low_x && b.low.z < m.high_z && b.high.z > m.low_z;
+        });
+        if (!used) continue;
+        const float area[4] = {m.low_x, m.low_z, m.high_x, m.high_z};
+        std::ranges::copy(area, g.mirror_area[g.mirror_count]);
+        g.mirror_height[g.mirror_count++] = m.height;
     }
 }
 
@@ -353,9 +507,8 @@ bool FrameRenderer::upload_frame(const Scene& scene, const Prepared* p, const Ui
             if (d.backdrop) x.flags |= kBackdrop;
             if (d.interface) x.flags |= kInterface;
             if (d.state.blend) x.flags |= kKeepAlpha;
-            if (d.backdrop && (d.surface == Surface::Foliage || d.surface == Surface::Sky)) x.flags |= kSkyKey;
-            if (d.leaves) x.flags |= kLeaves;
-            x.base = d.now.current ? d.now.current->low.y + d.now.origin.y : 0;
+            if (d.round) x.flags |= kRound;
+            x.polish = std::clamp(d.polish, -1.f, 1.f); x.glow = d.glow;
             draw_data_.push_back(x);
         }
         for (size_t i = 0; i < p->cameras.size(); ++i) {
@@ -436,8 +589,7 @@ void FrameRenderer::draw_classic_items(const Scene& scene, const Prepared* p, st
             if (!gpu_->bind(k)) continue;
             gpu_->cull(false);
             set_depth_state(d.state, reversed);
-            const struct { uint32_t camera, enhanced; } push{d.camera, 0};
-            gpu_->push(Device::bytes(push));
+            gpu_->push(Device::bytes(ParticlePush{d.camera, 0, 0}));
             gpu_->picture(textures_->slot(d.state.texture), globals_.texture_sampler);
             gpu_->draw(6, d.particles, 0, d.first_particle);
             ++stats_.draw_calls; stats_.triangles += d.particles * 2;
@@ -482,6 +634,58 @@ Image* FrameRenderer::denoise(const char* name, Signal& s, int div, float longes
     return from;
 }
 
+// The scene as each mirror plane sees it: what stands above the plane, turned over, with simple lighting.
+bool FrameRenderer::draw_mirror_views(const Prepared& p, Extent size) {
+    Device& gpu = *gpu_;
+    constexpr uint32_t kLevels = 5;
+    if (!ensure(t_.mirror_depth, {size.w, size.h, kDepth, kTarget})) return false;
+    PipelineKey solid{.vertex = Shader::WorldMirror, .fragment = Shader::MirrorFragment};
+    solid.color_count = 2; solid.color[0] = kHdr; solid.color[1] = Format::R16f; solid.depth = kDepth;
+    PipelineKey glow = solid, dots = solid;
+    glow.fragment = Shader::MirrorGlow; glow.blend = 1; glow.src = glow.dst = 2;
+    dots.vertex = Shader::ParticlesMirror; dots.fragment = Shader::MirrorParticle; dots.blend = 1; dots.src = dots.dst = 2;
+    for (int m = 0; m < int(globals_.mirror_count); ++m) {
+        Image &view = t_.mirror_view[m], &heights = t_.mirror_height[m];
+        if (!ensure(view, {size.w, size.h, kHdr, kColor | kCompute, kLevels, 1, true}) || !ensure(heights, {size.w, size.h, Format::R16f, kColor})) return false;
+        gpu.begin_rendering({{&view, true}, {&heights, true}}, {&t_.mirror_depth, true, 0, true}, size.w, size.h);
+        gpu.bind_images({});
+        const float above = globals_.mirror_height[m] + object_size_ * 0.02f;
+        const auto seen = [&](const PreparedDraw& d) { return d.now.current && !d.interface && !d.backdrop && bounds_of(d.now).high.y > above; };
+        const WorldPush push{m, 1};
+        if (gpu.bind(solid)) {
+            gpu.cull(true);
+            gpu.depth_state(true, true, kNearerOrEqual, true);
+            gpu.push(Device::bytes(push));
+            for (uint32_t i = 0; i < p.draws.size(); ++i) {
+                const PreparedDraw& d = p.draws[i];
+                if (!d.state.blend && d.surface != Surface::Ground && seen(d) && drawn(d)) draw_world(d, i);
+            }
+        }
+        for (uint32_t i = 0; i < p.draws.size(); ++i) {
+            const PreparedDraw& d = p.draws[i];
+            if (!d.state.blend || d.state.src_blend != 2 || d.state.dst_blend != 2 || d.interface || !(d.particles || seen(d)) || !gpu.bind(d.particles ? dots : glow)) continue;
+            gpu.cull(!d.particles);
+            gpu.depth_state(true, false, kNearerOrEqual, true);
+            if (d.particles) {
+                gpu.push(Device::bytes(ParticlePush{d.camera, 1, m}));
+                gpu.picture(textures_->slot(d.state.texture), globals_.texture_sampler);
+                gpu.draw(6, d.particles, 0, d.first_particle);
+                ++stats_.draw_calls; stats_.triangles += d.particles * 2;
+            } else {
+                gpu.push(Device::bytes(push));
+                draw_world(d, i);
+            }
+        }
+        gpu.end_rendering();
+        for (int level = 1; level < int(kLevels); ++level) {
+            const struct { float threshold; int32_t simple; } half{0, 1};
+            gpu.compute(nullptr, Shader::Downsample, {{&view, level - 1}}, {{&view, level}}, std::max(size.w >> level, 1u), std::max(size.h >> level, 1u), Device::bytes(half));
+        }
+    }
+    gpu.timestamp("mirror views");
+    return true;
+}
+
 bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent size) {
     Device& gpu = *gpu_;
     const Options& o = options_;
@@ -499,52 +703,45 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
 
     const auto solid = [&](const PreparedDraw& d) { return d.now.current && !d.interface && !d.state.blend && drawn(d); };
 
-    // All solid objects in the original's order with its depth functions; leaves are two-sided and cut out.
-    const auto solid_objects = [&](const PipelineKey& normal, const PipelineKey& leaves) {
-        if (!gpu.bind(normal)) return;
+    // All solid objects in the original's order with its depth functions.
+    const auto solid_objects = [&](const PipelineKey& key) {
+        if (!gpu.bind(key)) return;
         gpu.cull(true);
         gpu.push(Device::bytes(WorldPush{0, 1}));
         for (const Item& item : p.order) {
             if (item.type != Item::World || !solid(p.draws[item.index])) continue;
             const PreparedDraw& d = p.draws[item.index];
             set_depth_state(d.state, true);
-            if (d.leaves) { gpu.bind(leaves); gpu.cull(false); }
             draw_world(d, item.index);
-            if (d.leaves) { gpu.bind(normal); gpu.cull(true); }
         }
     };
 
     // Shadow maps
     if (shadow_maps) {
-        const uint32_t side = o.shadows >= Level::Ultra ? 3072 : o.shadows >= Level::High ? 2048 : o.shadows >= Level::Medium ? 1536 : 1024;
-        if (!ensure(t_.shadow, {side * 2, side, kDepth, kColor})) return false;
-        gpu.begin_rendering({}, {&t_.shadow, true, 0, false}, side * 2, side);
+        const uint32_t cascades = globals_.cascade_count, side = shadow_side() * (cascades > 1 ? 2 : 3) / 2, across = side * cascades;
+        if (!ensure(t_.shadow, {across, side, kDepth, kColor})) return false;
+        gpu.begin_rendering({}, {&t_.shadow, true, 0, false}, across, side);
         PipelineKey k{.vertex = Shader::WorldShadow, .fragment = Shader::Count};
         k.depth = kDepth; k.depth_bias = 1; k.src = 2; k.dst = 1;
-        PipelineKey leaves = k;
-        leaves.vertex = Shader::ShadowCutout; leaves.fragment = Shader::CutoutFragment;
         gpu.bind_images({});
         if (gpu.bind(k)) {
             gpu.cull(false);
             gpu.depth_state(true, true, kNearer, true);
             gpu.depth_bias(-1.6f);
-            for (int c = 0; c < 2; ++c) {
+            for (int c = 0; c < int(cascades); ++c) {
                 gpu.viewport(float(side) * float(c), 0, float(side), float(side));
                 gpu.push(Device::bytes(WorldPush{c, 1}));
                 for (uint32_t i = 0; i < p.draws.size(); ++i) {
                     const PreparedDraw& d = p.draws[i];
-                    if (!solid(d) || d.backdrop || d.surface == Surface::Ground || d.surface == Surface::Shadow || d.surface == Surface::Sky) continue;
-                    if (d.leaves) gpu.bind(leaves);
-                    draw_world(d, i);
-                    if (d.leaves) gpu.bind(k);
+                    if (casts(d)) draw_world(d, i);
                 }
             }
         }
         gpu.end_rendering();
         constexpr uint32_t kBlock = 16;
-        for (Image* i : {&t_.shadow_blocks, &t_.shadow_range}) if (!ensure(*i, {side * 2 / kBlock, side / kBlock, Format::Rg32f, kCompute})) return false;
-        gpu.compute("shadow maps", Shader::ShadowRange, {{&t_.shadow}}, {{&t_.shadow_blocks}}, side * 2 / kBlock, side / kBlock, Device::bytes(int32_t(0)));
-        gpu.compute("shadow maps", Shader::ShadowRange, {{&t_.shadow_blocks}}, {{&t_.shadow_range}}, side * 2 / kBlock, side / kBlock, Device::bytes(int32_t(48 / kBlock + 1)));
+        for (Image* i : {&t_.shadow_blocks, &t_.shadow_range}) if (!ensure(*i, {across / kBlock, side / kBlock, Format::Rg32f, kCompute})) return false;
+        gpu.compute("shadow maps", Shader::ShadowRange, {{&t_.shadow}}, {{&t_.shadow_blocks}}, across / kBlock, side / kBlock, Device::bytes(int32_t(0)));
+        gpu.compute("shadow maps", Shader::ShadowRange, {{&t_.shadow_blocks}}, {{&t_.shadow_range}}, across / kBlock, side / kBlock, Device::bytes(int32_t(48 / kBlock + 1)));
     }
 
     // Front surfaces: depth, normal, motion
@@ -553,9 +750,7 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
         gpu.bind_images({});
         PipelineKey k{.vertex = Shader::WorldPrepass, .fragment = Shader::PrepassFragment};
         k.color_count = 2; k.color[0] = kNormal; k.color[1] = kMotion; k.depth = kDepth; k.src = 2; k.dst = 1;
-        PipelineKey leaves = k;
-        leaves.fragment = Shader::PrepassCutout;
-        solid_objects(k, leaves);
+        solid_objects(k);
         gpu.end_rendering();
         for (int level = 0; level < 5; ++level) {
             const struct { int32_t first; } push{level == 0};
@@ -578,7 +773,7 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
     }
     Image* sun = &t_.sun;
     if (has_sun) {
-        for (Image* i : {&t_.sun, &t_.sun_blurred}) if (!ensure(*i, {w, h, Format::R8, kCompute})) return false;
+        for (Image* i : {&t_.sun, &t_.sun_blurred}) if (!ensure(*i, {w, h, Format::Rg8, kCompute})) return false;
         const struct { int32_t taps, contact_steps, mode; float contact_length; uint32_t seed; } push{globals_.shadow_taps, o.contact_shadows ? (o.shadows >= Level::High ? 12 : 8) : 0, rt_sun ? 2 : shadow_maps ? 1 : 0, object_size_ * 0.45f, 0};
         gpu.compute("sun visibility", Shader::Sun, {{&distance()}, {&t_.normal}, {shadow_maps ? &t_.shadow : &black_, -1, Sampling::Compare}, {traced_sun}, {shadow_maps ? &t_.shadow_range : &black_}}, {{&t_.sun}}, w, h, Device::bytes(push));
         if (globals_.shadow_taps || o.contact_shadows) {
@@ -608,9 +803,10 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
         } else ambient = denoise("ambient occlusion", t_.ambient, div, raster_bounce ? 10 : 0, 1, 1.2f, 0, false);
     }
     Image* mirror = &black_;
-    if (has_mirror) {
-        const int div = rt_mirror ? coarse : o.reflections >= Level::Ultra ? 1 : 2;
-        const uint32_t mw = (w + uint32_t(div) - 1) / uint32_t(div), mh = (h + uint32_t(div) - 1) / uint32_t(div);
+    const int mirror_div = rt_mirror ? coarse : o.reflections >= Level::Ultra ? 1 : 2;
+    const uint32_t mw = (w + uint32_t(mirror_div) - 1) / uint32_t(mirror_div), mh = (h + uint32_t(mirror_div) - 1) / uint32_t(mirror_div);
+    if (has_mirror && (rt_mirror || (screen_reflections() && last && t_.last_scene))) {
+        const int div = mirror_div;
         if (!ensure(t_.mirror.raw, {mw, mh, kHdr, kCompute})) return false;
         if (rt_mirror) gpu.trace("ray-traced reflections", Shader::TraceReflect, Shader::RaygenReflect, {{&distance()}, {&t_.normal}}, {{&t_.mirror.raw}}, mw, mh, Device::bytes(TracePush{rays, div, 0, 0, 0, object_size_ * 60, seed, o.rt_quality >= Level::High}));
         else {
@@ -618,6 +814,12 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
             gpu.compute("reflections", Shader::Reflect, {{&distance()}, {&t_.normal}, {&t_.last_scene}}, {{&t_.mirror.raw}}, mw, mh, Device::bytes(push));
         }
         mirror = denoise(rt_mirror ? "denoising" : "reflections", t_.mirror, div, rt_mirror ? longest : 10, rt_mirror && !o.denoise ? 0 : 1, 1.3f, 0.6f, true);
+    }
+    if (const uint32_t planes = rt_mirror ? 0 : globals_.mirror_count) {
+        if (!draw_mirror_views(p, {mw, mh}) || !ensure(t_.mirrored, {mw, mh, kHdr, kCompute})) return false;
+        const struct { int32_t div, has_screen; } push{mirror_div, mirror != &black_};
+        gpu.compute("mirror planes", Shader::Mirror, {{&distance()}, {&t_.normal}, {&t_.mirror_view[0]}, {planes > 1 ? &t_.mirror_view[1] : &black_}, {&t_.mirror_height[0]}, {planes > 1 ? &t_.mirror_height[1] : &black_}, {mirror}}, {{&t_.mirrored}}, mw, mh, Device::bytes(push));
+        mirror = &t_.mirrored;
     }
 
     // Shading
@@ -630,9 +832,7 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
         pass_images();
         PipelineKey k{.vertex = Shader::WorldLit, .fragment = Shader::Count};
         k.samples = uint8_t(samples); k.depth = kDepth; k.src = 2; k.dst = 1;
-        PipelineKey leaves = k;
-        leaves.fragment = Shader::CutoutFragment;
-        solid_objects(k, leaves);
+        solid_objects(k);
         gpu.end_rendering();
     }
     gpu.begin_rendering({{&color, true}}, {&depth, false}, w, h);
@@ -664,10 +864,7 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
             gpu.push(Device::bytes(WorldPush{0, 1}));
             for (const Item& item : p.order) {
                 if (item.type != Item::World || !solid(p.draws[item.index])) continue;
-                const bool leaves = p.draws[item.index].leaves;
-                if (leaves) gpu.cull(false);
                 draw_world(p.draws[item.index], item.index);
-                if (leaves) gpu.cull(true);
             }
         }
         gpu.timestamp("shading");
@@ -686,8 +883,9 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
             gpu.depth_state(true, !d.state.blend, kNearerOrEqual, true);
             if (d.particles) {
                 gpu.cull(false);
-                const struct { uint32_t camera, enhanced; } push{d.camera, !d.state.blend || o.particles == Level::Off ? 1u : o.particles >= Level::High && !o.reduced_effects ? 3u : 2u};
+                const ParticlePush push{d.camera, !d.state.blend || o.particles == Level::Off ? 1u : o.particles >= Level::High && !o.reduced_effects ? 3u : 2u, 0};
                 gpu.push(Device::bytes(push));
+                gpu.picture(textures_->slot(d.state.texture), globals_.texture_sampler);
                 gpu.draw(6, d.particles, 0, d.first_particle);
                 ++stats_.draw_calls; stats_.triangles += d.particles * 2;
             } else {
@@ -704,7 +902,7 @@ bool FrameRenderer::enhanced_scene(const Scene& scene, const Prepared& p, Extent
         gpu.compute("resolve", Shader::Resolve, {{&t_.hdr_ms}}, {{&t_.hdr}}, w, h, Device::bytes(push));
     }
     // The next frame's reflections and indirect light read this one.
-    copied_scene_ = (raster_bounce && has_ambient) || (o.reflections >= Level::Medium && !rt_mirror);
+    copied_scene_ = (raster_bounce && has_ambient) || screen_reflections();
     if (copied_scene_) {
         if (!ensure(t_.last_scene, {hw, hh, kHdr, kCompute, 5, 1, true})) return false;
         for (int level = 0; level < 5; ++level) {
@@ -781,8 +979,9 @@ Image* FrameRenderer::post(Image* scene, Extent size, Extent output, bool hdr_ou
                 gpu.compute("bloom", Shader::Upsample, {{&t_.bloom, i}, {i == int(levels) - 2 ? &t_.bloom : &t_.bloom_up, i + 1}}, {{&t_.bloom_up, i}}, std::max(bw >> i, 1u), std::max(bh >> i, 1u), Device::bytes(push));
             }
         }
-        const float white = std::max(o.reference_white, 80.f);
-        const struct { float exposure, contrast, saturation, bloom, peak, white_nits; int32_t hdr; } push{o.exposure, o.contrast, o.saturation, bloom > 0 ? bloom * 0.8f : 0, hdr_output ? std::max(o.peak_white / white, 1.f) : 1.f, white, hdr_output};
+        float white, peak;
+        light_levels(white, peak);
+        const struct { float exposure, contrast, saturation, bloom, peak, white_nits; int32_t hdr; } push{o.exposure, o.contrast, o.saturation, bloom > 0 ? bloom * 0.8f : 0, hdr_output ? std::max(peak / white, 1.f) : 1.f, white, hdr_output};
         gpu.compute("tone mapping", Shader::Tonemap, {{scene}, {bloom > 0 ? &t_.bloom_up : &black_}}, {{&t_.display[next]}}, size.w, size.h, Device::bytes(push));
         scene = &t_.display[next];
         next ^= 1;
@@ -819,8 +1018,13 @@ bool FrameRenderer::render(const Scene& scene, const UiLayer* ui, Image& target,
     tracing_ = false;
 
     const bool post_aa = o.aa == AntiAliasing::Fxaa || o.aa == AntiAliasing::Smaa || o.aa == AntiAliasing::Taa;
-    const float scale = std::clamp(o.render_scale, 0.5f, 2.f);
+    if (cold_) warm_up(target.format);
+    float scale = std::clamp(o.render_scale, 0.5f, 2.f);
+    if (live_ && o.dynamic_resolution && o.enhanced) scale = std::max(scale * dynamic_.update(gpu.gpu_ms(), o.target_frame_ms, o.lowest_scale), 0.25f);
+    stats_.scale = scale;
     const Extent scene_size = scale == 1 ? output : Extent{std::max(uint32_t(std::lround(float(output.w) * scale)), 8u), std::max(uint32_t(std::lround(float(output.h) * scale)), 8u)};
+    if (scene_size.w != last_scene_size_.w || scene_size.h != last_scene_size_.h) reset_ = true; // nothing of the last picture fits
+    last_scene_size_ = scene_size;
     // The original's own triangles unless something needs the geometry behind them.
     const bool original = !o.enhanced && !o.smooth && !post_aa && scale == 1 && scene.meshes.empty() && scene.hidden.empty();
     const Prepared* p = nullptr;
@@ -839,12 +1043,12 @@ bool FrameRenderer::render(const Scene& scene, const UiLayer* ui, Image& target,
     if (p) {
         if (!p->cameras.empty()) fill_globals(scene, *p, scene_size, enhanced && o.aa == AntiAliasing::Taa);
         geometry_->upload(preparer_.meshes());
-        const bool rt = enhanced && gpu.info().can_trace && (o.rt_shadows || o.rt_ambient_occlusion || o.rt_indirect || o.rt_reflections);
+        const bool rt = enhanced && rays_wanted();
         tracing_ = rt;
         const bool last = have_last_ && !reset_;
-        globals_.has_sun = o.shadows != Level::Off || (rt && o.rt_shadows) || o.contact_shadows;
+        globals_.has_sun = o.shadows != Level::Off || (rt && o.rt_shadows) || o.contact_shadows || (globals_.sphere_count && globals_.sphere_occlusion);
         globals_.has_ambient = o.ambient_occlusion != Level::Off || o.indirect >= Level::Medium || (rt && (o.rt_ambient_occlusion || o.rt_indirect));
-        globals_.has_reflection = (rt && o.rt_reflections) || (o.reflections >= Level::Medium && last && t_.last_scene);
+        globals_.has_reflection = (rt && o.rt_reflections) || globals_.mirror_count || (screen_reflections() && last && t_.last_scene);
     }
     if (!upload_frame(scene, p, ui)) return false;
     gpu.timestamp("uploads");
@@ -907,7 +1111,17 @@ bool FrameRenderer::render(const Scene& scene, const UiLayer* ui, Image& target,
     reset_ = false;
 
     // Interface layer
-    const std::span<const Item> top = split ? items.subspan(scene_end) : items;
+    std::span<const Item> top = split ? items.subspan(scene_end) : items;
+    if (enhanced) {                             // a game may draw its counters and signs in the middle of the scene
+        top_items_.clear();
+        bool begun = false;                     // pictures before the first 3D object lie behind the scene
+        for (size_t i = 0; i < items.size(); ++i) {
+            const bool world = items[i].type == Item::World;
+            begun |= world;
+            if (i >= scene_end || (world ? p->draws[items[i].index].interface : begun && items[i].type == Item::Tl)) top_items_.push_back(items[i]);
+        }
+        top = top_items_;
+    }
     uint32_t top_samples = samples_;
     if (enhanced) {                             // only 3D objects have edges worth smoothing; pictures are drawn on whole pixels
         const bool objects = std::ranges::any_of(top, [&](const Item& i) { return i.type == Item::World; });
@@ -925,7 +1139,8 @@ bool FrameRenderer::render(const Scene& scene, const UiLayer* ui, Image& target,
     k.color_count = 1; k.color[0] = target.format; k.src = 2; k.dst = 1;
     gpu.cull(false);
     gpu.depth_state(false, false, kAlways, true);
-    const float white = std::max(o.reference_white, 80.f);
+    float white, peak;
+    light_levels(white, peak);
     // Transformed pictures begin half a guest pixel inside, and what the engine clipped ends one pixel earlier still. The
     // outermost covered pixels are repeated there, or a dark line would show at high resolutions.
     const bool covered = p && p->has_scene;
@@ -960,7 +1175,10 @@ bool FrameRenderer::render(const Scene& scene, const UiLayer* ui, Image& target,
 bool FrameRenderer::draw(const Scene& scene, const UiLayer* ui, std::string& error) {
     if (!request_.window || !scene.current) return false;
     if (gpu_->lost() && !recover(error)) return false;
-    gpu_->set_hdr(options_.hdr, options_.peak_white);
+    float white, peak;
+    light_levels(white, peak);
+    gpu_->set_hdr(options_.hdr, peak);
+    gpu_->set_low_latency(options_.low_latency);
     const auto failed = [&] { if (gpu_->lost()) recover(error); return false; };
     if (!gpu_->begin()) return failed();
     Image* target = gpu_->acquire();
@@ -968,10 +1186,27 @@ bool FrameRenderer::draw(const Scene& scene, const UiLayer* ui, std::string& err
         gpu_->submit();
         return false;
     }
-    if (!render(scene, ui, *target, gpu_->hdr())) log::debug(Cat::Renderer, "a frame could not be drawn");
+    live_ = true;
+    const bool drawn = render(scene, ui, *target, gpu_->hdr());
+    live_ = false;
+    if (!drawn) log::debug(Cat::Renderer, "a frame could not be drawn");
     if (!gpu_->present()) return failed();
-    lost_in_a_row_ = 0;
     return true;
+}
+
+bool FrameRenderer::draw_offscreen(const Scene& scene, int width, int height, std::string& error, gfx::Image* out) {
+    if (!scene.current || width <= 0 || height <= 0) { error = "nothing to draw"; return false; }
+    if (gpu_->lost() && !recover(error)) return false;
+    bool ok = gpu_->begin() && gpu_->ensure(offscreen_, {uint32_t(width), uint32_t(height), kLayer, kTarget | kReadBack}) && render(scene, nullptr, offscreen_, false);
+    if (ok && out) gpu_->copy_back(offscreen_);
+    ok = ok && gpu_->submit();
+    if (ok && out) {
+        out->width = width; out->height = height;
+        out->rgba.resize(size_t(width) * size_t(height));
+        ok = gpu_->finish() && gpu_->take_copy(out->rgba.data());
+    }
+    if (!ok) error = "the frame could not be drawn";
+    return ok;
 }
 
 bool FrameRenderer::capture(const Scene& scene, const UiLayer* ui, int width, int height, gfx::Image& out, std::string& error, bool hdr) {
@@ -1006,6 +1241,9 @@ bool FrameRenderer::capture(const Scene& scene, const UiLayer* ui, int width, in
 
 uint32_t device_messages(Renderer& r) { return static_cast<FrameRenderer&>(r).device().messages(); }
 void lose_device(Renderer& r) { static_cast<FrameRenderer&>(r).device().lose(); }
+bool draw_offscreen(Renderer& r, const Scene& s, int width, int height, std::string& error, gfx::Image* out) { return static_cast<FrameRenderer&>(r).draw_offscreen(s, width, height, error, out); }
+uint32_t pipelines_made(Renderer& r) { return static_cast<FrameRenderer&>(r).device().pipelines_made(); }
+uint32_t structures_built(Renderer& r) { return static_cast<FrameRenderer&>(r).device().structures_built(); }
 bool capture_hdr(Renderer& r, const Scene& s, int width, int height, gfx::Image& out, std::string& error) {
     return static_cast<FrameRenderer&>(r).capture(s, nullptr, width, height, out, error, true);
 }

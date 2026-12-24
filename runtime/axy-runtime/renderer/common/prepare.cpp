@@ -1,4 +1,5 @@
 #include "common/prepare.h"
+#include <array>
 
 namespace axy::render {
 namespace {
@@ -91,7 +92,7 @@ void classify(const Frame& f, std::vector<SurfaceTag>& tags) {
         if (d.camera == f.world_draws[0].camera && d.kind != Kind::Particles && d.vertex_count > 2 && !d.state.blend && d.state.z_func == kAlways) {
             const Shape s = shape_of(vertices_of(f, d));
             const float size = std::max(s.high.x - s.low.x, s.high.z - s.low.z);
-            if (!flat(vertices_of(f, d))) { tags[i].surface = Surface::Sky; continue; }
+            if (!flat(vertices_of(f, d))) { tags[i].surface = Surface::Backdrop; continue; }
             if (size > ground_size) { ground = int(i); ground_size = size; }
         }
     }
@@ -139,6 +140,12 @@ Camera interpolate(const Camera& a, const Camera& b, float t) {
     c.forward = {2 * (r.x * r.z + r.y * r.w), 2 * (r.y * r.z - r.x * r.w), 1 - 2 * (r.x * r.x + r.y * r.y)};
     if (mirrored) c.forward = c.forward * -1.f;
     return c;
+}
+
+Bounds bounds_of(const Pose& p) {
+    Bounds b{p.current->low, p.current->high};
+    if (p.previous && p.previous != p.current) b = {lerp(p.previous->low, b.low, p.mix), lerp(p.previous->high, b.high, p.mix)};
+    return {b.low + p.origin, b.high + p.origin};
 }
 
 void Preparer::process(FrameData& data, const gfx::FramePtr& frame, int smoothing, std::span<const uint32_t> hidden) {
@@ -270,8 +277,9 @@ const Prepared& Preparer::prepare(const Scene& scene, const PrepareOptions& o) {
         const WorldDraw& w = f.world_draws[b.draw];
         PreparedDraw d;
         d.rgb = w.rgb; d.state = w.state; d.lit = w.lit; d.camera = w.camera; d.identity = identity_of(w);
-        d.surface = tags_[b.draw].surface; d.interface = tags_[b.draw].interface;
-        d.backdrop = !d.interface && w.state.z_func == kAlways && !w.state.blend;
+        const SurfaceTag& tag = tags_[b.draw];
+        d.surface = tag.surface; d.interface = tag.interface; d.polish = tag.polish; d.glow = tag.glow;
+        d.backdrop = !d.interface && !w.state.blend && (d.surface == Surface::Backdrop || (w.state.z_func == kAlways && (d.surface == Surface::Generic || d.surface == Surface::Ground || d.surface == Surface::Shadow)));
         d.now = {b.mesh, b.mesh, 1, w.origin};
         const Batch* from = blend ? match(b, teleport) : nullptr;
         if (from) {
@@ -305,7 +313,8 @@ const Prepared& Preparer::prepare(const Scene& scene, const PrepareOptions& o) {
             if (!mesh) continue;
             PreparedDraw d;
             d.now = {mesh, mesh, 1, {}};
-            d.rgb = m.rgb; d.surface = m.surface; d.camera = m.camera; d.state.texture = m.texture; d.leaves = m.surface == Surface::Foliage;
+            d.rgb = m.rgb; d.surface = m.surface; d.camera = m.camera; d.state.texture = m.texture; d.polish = m.polish; d.glow = m.glow;
+            d.backdrop = m.surface == Surface::Backdrop;
             if (m.surface == Surface::Glow) { d.state.blend = true; d.state.src_blend = d.state.dst_blend = 2; d.state.z_write = false; } // light adds up over what is behind it
             d.identity = 0xfff00000ull << 32 | i;
             place(d);
@@ -352,16 +361,33 @@ const Prepared& Preparer::prepare(const Scene& scene, const PrepareOptions& o) {
     } else cut = true;
     if (cut || out_.last_cameras.size() != out_.cameras.size()) out_.last_cameras = out_.cameras;
 
-    bool first = true;
-    for (const PreparedDraw& d : out_.draws) {
-        if (d.interface || d.backdrop || !d.now.current) continue;
-        const Vec3 low = d.now.current->low + d.now.origin, high = d.now.current->high + d.now.origin;
-        out_.low = first ? low : min(out_.low, low);
-        out_.high = first ? high : max(out_.high, high);
-        first = false;
-    }
-    if (first) { out_.low = {}; out_.high = {}; }
+    measure(scene);
     out_.cut = cut;
     return out_;
+}
+
+// Bounds, the size of things, and which draws the given spheres stand for.
+void Preparer::measure(const Scene& scene) {
+    std::array<float, 256> sizes;
+    size_t n = 0;
+    bool first = true;
+    const std::span spheres(scene.spheres.data(), std::min(scene.spheres.size(), kMaxSpheres));
+    for (PreparedDraw& d : out_.draws) {
+        if (d.interface || d.backdrop || !d.now.current) continue;
+        const Bounds b = bounds_of(d.now);
+        out_.low = first ? b.low : min(out_.low, b.low);
+        out_.high = first ? b.high : max(out_.high, b.high);
+        first = false;
+        if (d.state.blend) continue;
+        const Vec3 s = b.high - b.low, centre = (b.low + b.high) * 0.5f;
+        const float smallest = std::min({s.x, s.y, s.z}), largest = std::max({s.x, s.y, s.z});
+        d.round = std::ranges::any_of(spheres, [&](const Scene::Sphere& x) { return x.radius > 0 && length(centre - x.centre) < x.radius * 0.35f && smallest > x.radius * 1.4f && largest < x.radius * 2.6f; });
+        if (d.lit && smallest > 0 && n < sizes.size()) sizes[n++] = s.x + s.y + s.z - smallest - largest;
+    }
+    if (first) { out_.low = {}; out_.high = {}; }
+    out_.object_size = scene.object_size;
+    if (scene.object_size > 0 || !n) return;
+    std::nth_element(sizes.begin(), sizes.begin() + ptrdiff_t(n * 3 / 4), sizes.begin() + ptrdiff_t(n));
+    out_.object_size = std::max(sizes[n * 3 / 4], 1e-6f);
 }
 } // namespace axy::render

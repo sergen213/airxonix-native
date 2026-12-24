@@ -79,6 +79,7 @@ public:
 
     // The window. acquire() returns the image to draw into, or null while nothing can be shown.
     virtual void set_vsync(bool) = 0;
+    virtual void set_low_latency(bool) = 0;     // present() waits until the picture is shown
     virtual void set_hdr(bool wanted, float peak_nits) = 0;
     virtual bool hdr() const = 0;
     virtual Image* acquire() = 0;
@@ -110,6 +111,10 @@ public:
     virtual void prepare(std::initializer_list<Source>) = 0; // before begin_rendering: images that bind_images will use
     virtual void bind_images(std::initializer_list<Source>) = 0;
     virtual bool bind(const PipelineKey&) = 0;
+    // Makes pipelines ahead of their first use, so that nothing stalls when an effect appears for the first time.
+    virtual void warm_up(std::span<const PipelineKey>, std::span<const Shader> compute) = 0;
+    virtual uint32_t pipelines_made() const = 0;
+    virtual uint32_t structures_built() const { return 0; } // acceleration structures of objects, in the last build_world()
     virtual void push(std::span<const std::byte>) = 0; // after bind()
     virtual void picture(uint32_t slot, int sampler) = 0; // the picture of the next draws; sampler as in shaders/common.glsl
     virtual void viewport(float x, float y, float w, float h) = 0;

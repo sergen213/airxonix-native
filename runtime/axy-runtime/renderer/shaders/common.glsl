@@ -3,8 +3,8 @@
 
 const float kPi = 3.14159265;
 const uint kNoTexture = 0xff;
-const uint kLit = 1, kBackdrop = 2, kInterface = 4, kKeepAlpha = 8, kSkyKey = 16, kLeaves = 32;
-const uint kGeneric = 0, kGround = 1, kSkin = 2, kEye = 3, kStone = 4, kFoliage = 5, kWood = 6, kFood = 7, kMetal = 8, kGlow = 9, kCreature = 10, kSky = 11, kWater = 12, kShadow = 13;
+const uint kLit = 1, kBackdrop = 2, kInterface = 4, kKeepAlpha = 8, kRound = 16;
+const uint kGround = 1, kGlow = 8;             // of enum class Surface
 
 struct Vertex { vec3 pos; uint normal; vec2 uv; uint light; uint reserved; };
 struct Draw {
@@ -13,10 +13,10 @@ struct Draw {
     uint now, before, last_now, last_before;    // first vertices of the poses
     vec3 rgb; uint texture_id;                  // rgb as the engine multiplies it: display values
     uint surface, flags, camera, first_index;
-    float base, pad0, pad1, pad2;
+    float polish, glow, pad0, pad1;
 };
 struct CameraData { mat4 view_proj; vec3 position; float pad0; vec3 toward_light; float strength; vec3 right; float tan_x; vec3 down; float tan_y; vec3 forward; float ambient; };
-struct Material { float roughness, metal, specular, clearcoat, relief, grain, translucency, wrap, emission, wind, reflect_scale, unused; };
+struct Material { float roughness, metal, specular, clearcoat, relief, grain, wrap, emission, reflect_scale, unused0, unused1, unused2; };
 struct Light { vec3 position; float radius; vec3 color; float pad; };
 struct ParticleData { vec3 position; float size; vec4 uv; vec3 rgb; uint texture_id; };
 struct TlVertex { float x, y, z, rhw; uint color, specular; float u, v; };
@@ -36,11 +36,15 @@ UNIFORMS(0) Globals {
     vec3 bounce; float exposure;
     vec2 size, inv_size;                        // of the scene in pixels
     vec2 jitter; uint frame, light_count;
-    float sun_size; int shadow_taps; float reflect_level; float last_seconds;
+    float sun_size; int shadow_taps; float reflect_level; float mirror_reach; // height above a mirror at which reflections have faded
     uint has_sun, has_ambient, has_reflection, material_level;
-    int texture_sampler; float mip_bias; uint wind_on; uint multisampled;
+    int texture_sampler; float mip_bias; uint cascade_count; uint multisampled;
     Material materials[14];
     Light lights[32];
+    vec4 spheres[32];                           // centre, radius
+    vec4 mirror_area[2];                        // low x, low z, high x, high z
+    vec2 mirror_height; uint mirror_count, sphere_count;
+    uint sphere_shadows, sphere_occlusion, mirrors_traced; float pad;
 } g;
 BUFFER(1) Vertices { Vertex vertices[]; };
 BUFFER(2) Indices { uint indices[]; };
@@ -86,12 +90,38 @@ void seed_random(uvec2 p, uint frame) { random_state = hash(p.x + hash(p.y + has
 float random() { random_state = random_state * 747796405u + 2891336453u; uint w = ((random_state >> ((random_state >> 28) + 4)) ^ random_state) * 277803737u; return float((w >> 22) ^ w) / 4294967296.0; }
 vec2 random2() { return vec2(random(), random()); }
 
-// Wind on foliage meshes: the root stands still. Purely cosmetic, in presentation time.
-vec3 sway(vec3 pos, float base, float seconds) {
-    float h = max(pos.y - base, 0.0), phase = pos.x * 37 + pos.z * 29;
-    float gust = 0.65 + 0.35 * sin(seconds * 0.5 + phase * 0.15);
-    return pos + vec3(sin(seconds * 1.5 + phase) + 0.35 * sin(seconds * 3.7 + phase * 2.3), 0, cos(seconds * 1.2 + phase * 1.3)) * (h * 0.09 * gust);
+// The same arithmetic as polished() and mirrors() in common/materials.h.
+Material material_of(Draw d) {
+    Material m = g.materials[d.surface];
+    float p = d.polish;
+    if (p > 0) {
+        m.roughness = mix(m.roughness, min(m.roughness, 0.10), p);
+        m.specular = mix(m.specular, max(m.specular, 0.13), p);
+        m.reflect_scale = mix(m.reflect_scale, 1.0, p);
+        m.relief *= 1 - 0.6 * p; m.grain *= 1 - p;
+    } else {
+        m.roughness = mix(m.roughness, 1.0, -p);
+        m.clearcoat *= 1 + p; m.reflect_scale *= 1 + p;
+    }
+    m.emission += d.glow;
+    return m;
 }
+// An even shine over a whole floor would only wash out its colour, so a mirror plane shows less of the surroundings.
+const float kPlaneSurroundings = 0.4;
+bool mirrors(Material m) { return m.reflect_scale * (m.clearcoat > 0.3 ? 1.0 : 1 - m.roughness) > 0.2; }
+// Index of the mirror plane that a point with normal n lies on, or -1.
+int mirror_at(vec3 pos, vec3 n) {
+    for (uint i = 0; i < g.mirror_count; ++i) {
+        vec4 area = g.mirror_area[i];
+        if (n.y > 0.8 && abs(pos.y - g.mirror_height[i]) < g.object_size * 0.06 && all(greaterThan(pos.xz, area.xy)) && all(lessThan(pos.xz, area.zw))) return int(i);
+    }
+    return -1;
+}
+// The normal target's alpha says what a pixel needs: 0 = nothing, 1/3 = lies on a mirror plane, 2/3 = round object, 1 = anything else that reflects.
+const float kPlain = 0, kOnMirror = 1.0 / 3, kRoundPixel = 2.0 / 3, kReflective = 1;
+bool reflects(float code) { return code > 0.5; }
+bool is_round(float code) { return code > 0.5 && code < 0.8; }
+bool on_mirror(float code) { return code > 0.2 && code < 0.5; }
 
 mat3 basis(vec3 n) {
     float s = n.z >= 0 ? 1 : -1, a = -1 / (s + n.z), b = n.x * n.y * a;

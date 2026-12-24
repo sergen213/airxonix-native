@@ -94,12 +94,6 @@ TEST(Input, OrderIsKeptAndNoTapIsLostWithinOneStep) {
     ASSERT_EQ(all.size(), 3u);
     EXPECT_EQ(all[0], key(0x25, 1)); EXPECT_EQ(all[1], key(0x25, 0)); EXPECT_EQ(all[2], key(0x27, 1));
 }
-TEST(Input, PointerMovementAccumulatesAndKeepsFractions) {
-    InputQueue q; double age = 0;
-    int sum = 0;
-    for (int i = 0; i < 10; ++i) { q.mouse(0.25, 0); for (const auto& e : q.take(i * 8, 0, age)) if (e.type == InputEvent::Mouse) sum += e.a; }
-    EXPECT_EQ(sum, 2);
-}
 TEST(Input, ReleaseAllLetsGoOfHeldKeysOnly) {
     InputQueue q; double age = 0;
     q.push(key(0x26, 1), 0); q.push(key(0x25, 1), 0); q.push(key(0x25, 0), 1);
@@ -111,13 +105,42 @@ TEST(Input, ReleaseAllLetsGoOfHeldKeysOnly) {
     EXPECT_EQ(up[0], key(0x26, 0));
 }
 
+// ---- controller and assignments
+TEST(Stick, GivesOneDirectionAtATimeAndDoesNotFlickerOnTheDiagonal) {
+    EXPECT_EQ(stick_direction(0.1, 0.1, 0.25, 0.2, 0), 0);
+    EXPECT_EQ(stick_direction(0.9, 0.2, 0.25, 0.2, 0), kStickRight);
+    EXPECT_EQ(stick_direction(-0.9, 0.2, 0.25, 0.2, 0), kStickLeft);
+    EXPECT_EQ(stick_direction(0.1, -1, 0.25, 0.2, 0), kStickUp);
+    EXPECT_EQ(stick_direction(0.1, 1, 0.25, 0.2, 0), kStickDown);
+    for (const int held : {int(kStickRight), int(kStickDown)}) // around 45 degrees the held one stays
+        for (const double wobble : {-0.05, 0.05}) EXPECT_EQ(stick_direction(0.7 + wobble, 0.7 - wobble, 0.25, 0.2, held), held);
+    EXPECT_EQ(stick_direction(0.3, 0.9, 0.25, 0.2, kStickRight), kStickDown) << "a clear change must come through";
+}
+TEST(Bindings, AKeyBelongsToOneActionOnly) {
+    Bindings b;
+    EXPECT_EQ(b.by_key(0x26), Action::Up);
+    EXPECT_EQ(b.assign_key(Action::Up, 'W'), std::nullopt);
+    EXPECT_EQ(b.by_key(0x26), std::nullopt);
+    EXPECT_EQ(b.assign_key(Action::Down, 'W'), Action::Up);
+    EXPECT_EQ(b[Action::Up].key, 0);
+    EXPECT_EQ(b.assign_button(Action::Screenshot, 0), Action::Accept);
+    EXPECT_EQ(b.by_button(0), Action::Screenshot);
+    EXPECT_EQ(b.by_key(0), std::nullopt) << "nothing is assigned to the missing key";
+}
+TEST(Bindings, DefaultsDoNotCollide) {
+    for (const ActionInfo& a : all_actions()) {
+        if (a.default_key) { EXPECT_EQ(Bindings().by_key(a.default_key), a.action) << a.id; }
+        if (a.default_button >= 0) { EXPECT_EQ(Bindings().by_button(a.default_button), a.action) << a.id; }
+    }
+}
+
 // ---- replay files
 TEST(ReplayFile, RoundTrip) {
     Dir d; std::string error;
     Replay r;
     r.edition = "0123"; r.application = "9.9"; r.step_ms = 10; r.aspect = 16.0 / 9; r.clock_start = 4'000'000'000u; r.steps = 1'000'000; r.mode = 3; r.level = 12; r.score = -75;
     r.profile = "J\u00f6rg \"x\""; r.files["hscore.bin"] = std::string("\0\x01\xff\n\r", 5);
-    r.events = {{7, key(0x25, 1)}, {7, key(0x25, 0)}, {900'000, {InputEvent::Text, 0, 0, 0, "\u011f \\n"}}, {900'001, {InputEvent::Mouse, -12, 5, 0, {}}}};
+    r.events = {{7, key(0x25, 1)}, {7, key(0x25, 0)}, {900'000, {InputEvent::Text, 0, 0, 0, "\u011f \\n"}}};
     r.marks = {{100, "death", 2}}; r.hashes = {{250, 0xffffffffffffffffull}, {500, 1}};
     ASSERT_TRUE(r.save(d.path / "a.axyreplay", error)) << error;
     Replay b;
@@ -157,6 +180,16 @@ TEST(Settings, RoundTripKeepsUnknownKeysAndPresetThenChange) {
     EXPECT_EQ(b.graphics.shadows, s.graphics.shadows); EXPECT_EQ(b.fps_limit, 144); EXPECT_EQ(b.graphics.lighting, s.graphics.lighting);
     std::ifstream in(file);
     EXPECT_NE(std::string(std::istreambuf_iterator<char>(in), {}).find("[future]"), std::string::npos);
+}
+TEST(Settings, AssignmentsAndTheStepSurviveTheFile) {
+    Dir d; const fs::path file = d.path / "config.ini";
+    Settings s;
+    s.bindings.assign_key(Action::Pause, 'K'); s.bindings.assign_button(Action::Pause, -1);
+    ASSERT_TRUE(s.set("game.step_ms", "9"));
+    ASSERT_TRUE(s.save(file));
+    const Settings b = Settings::load(file);
+    EXPECT_EQ(b.bindings, s.bindings);
+    EXPECT_EQ(b.step_ms, 8) << "an odd step makes balls faster than the rest of the game";
 }
 TEST(Settings, NonsenseIsRefusedAndDefaultsStay) {
     Settings s; const int before = s.step_ms;
@@ -211,7 +244,7 @@ TEST(OverlayText, AtlasHoldsGlyphsAndASolidCell) {
     EXPECT_GT(inside, 8); EXPECT_LT(inside, 50);
     EXPECT_EQ(alpha(l.sprites[2].u0, l.sprites[2].v0), 255u);
 }
-TEST(ReplayFile, HostileRecordsAreRefused) { // a button index once wrote outside an array
+TEST(ReplayFile, HostileRecordsAreRefused) {
     Dir d; std::string error;
     Replay r; r.steps = 5000; r.edition = "e";
     r.events = {{10, key(0x25, 1)}};
@@ -220,24 +253,15 @@ TEST(ReplayFile, HostileRecordsAreRefused) { // a button index once wrote outsid
     const std::string good{std::istreambuf_iterator<char>(in), {}}, record = "10 K 37 1 0\n";
     ASSERT_NE(good.find(record), std::string::npos);
     Replay b;
-    for (const char* bad : {"10 B 100000 1\n", "10 B -1 1\n", "10 K 0 1 0\n", "10 K 256 1 0\n", "10 K 37 9 0\n", "10 M 99999999 0\n"}) {
+    for (const char* bad : {"10 B 1 1\n", "10 K 0 1 0\n", "10 K 256 1 0\n", "10 K 37 9 0\n"}) {
         std::string text = good;
         text.replace(text.find(record), record.size(), bad);
         std::ofstream(d.path / "b", std::ios::binary) << text;
         EXPECT_FALSE(Replay::load(d.path / "b", b, error)) << bad;
     }
-    for (const char* name : {"bmppack.bin", "../x", "setup.bin"}) {
+    for (const char* name : {"program.exe", "../x", "setup.bin"}) {
         r.files = {{name, "x"}};
         ASSERT_TRUE(r.save(d.path / "c", error));
         EXPECT_FALSE(Replay::load(d.path / "c", b, error)) << name;
     }
-}
-TEST(Input, ButtonsAreReleasedWithTheFocus) {
-    InputQueue q; double age = 0;
-    q.push({InputEvent::Button, 0, 1, 0, {}}, 1);
-    ASSERT_EQ(q.take(8, 0, age).size(), 1u);
-    q.release_all();
-    const auto up = q.take(16, 0, age);
-    ASSERT_EQ(up.size(), 1u);
-    EXPECT_EQ(up[0], (InputEvent{InputEvent::Button, 0, 0, 0, {}}));
 }

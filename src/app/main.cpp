@@ -13,7 +13,6 @@
 #include "app/session.h"
 #include "core/log.h"
 #include "guest/guest.h"
-#include "proton/proton.h"
 #include "launcher/media.h"
 #include "launcher/profiles.h"
 #include "version.h"
@@ -65,49 +64,12 @@ SessionOptions session_options(const CommandLine& c) {
     }
     return o;
 }
-// The registration counts for the person, not for one profile: every profile gets the setup.bin that holds it.
-void share_registration(const Profiles& profiles, const fs::path& from) {
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(profiles.root(), ec))
-        if (e.is_directory(ec) && !fs::equivalent(e.path(), from, ec)) fs::copy_file(from / "setup.bin", e.path() / "setup.bin", fs::copy_options::overwrite_existing, ec);
-}
-void adopt_registration(const Profiles& profiles, const fs::path& to) { // a new profile starts like the others
-    std::error_code ec;
-    if (fs::exists(to / "setup.bin", ec)) return;
-    for (const auto& e : fs::directory_iterator(profiles.root(), ec)) if (fs::exists(e.path() / "setup.bin", ec)) {
-        fs::create_directories(to, ec);
-        fs::copy_file(e.path() / "setup.bin", to / "setup.bin", ec);
-        return;
-    }
-}
 // The guest's threads and memory cannot be unwound; everything of ours is flushed before this.
 std::unique_ptr<Session> g_session;
 [[noreturn]] void leave(int code) {
     if (g_session) g_session->discard_scratch();
     std::fflush(stdout); std::fflush(stderr);
     ::_exit(code);
-}
-
-int register_game(const CommandLine& c) {
-    std::string name, code, error;
-    std::getline(std::cin, name);
-    std::getline(std::cin, code);
-    if (name.empty() || code.empty()) { std::cerr << "Expected the name and the code on two lines of standard input.\n"; return 2; }
-    axy::proton::request_registration(std::move(name), std::move(code));
-    CommandLine quiet = c;
-    quiet.no_sound = true;
-    SessionOptions o = session_options(quiet);
-    o.unlimited = true; o.record_to.clear(); o.custom_level.clear(); o.ghost_dir.clear();
-    auto& session = g_session;
-    session = std::make_unique<Session>(std::move(o));
-    if (!session->start(error)) { std::cerr << error << '\n'; leave(1); }
-    for (int i = 0; i < 1500 && !axy::guest::has_exited() && axy::proton::registration_result() == axy::proton::RegistrationResult::NotAsked; ++i) SDL_Delay(10);
-    const bool accepted = axy::proton::registration_result() == axy::proton::RegistrationResult::Accepted;
-    for (int i = 0; i < 300 && !axy::guest::has_exited(); ++i) SDL_Delay(10); // it stores the result while leaving its dialog
-    session->stop();
-    if (accepted && c.settings.save_dir.empty()) share_registration(Profiles(c.paths.data), session_options(quiet).save_dir);
-    std::cout << (accepted ? "The game accepted the registration.\n" : "The game did not accept the registration.\n");
-    leave(accepted ? 0 : 1);
 }
 
 int play(CommandLine& c) {
@@ -118,7 +80,6 @@ int play(CommandLine& c) {
         if (!Replay::load(c.replay, r, error)) { std::cerr << error << '\n'; return 1; }
         o.replay = std::move(r); o.fast_forward_to = c.seek; o.record_to.clear();
     }
-    if (c.settings.save_dir.empty()) adopt_registration(Profiles(c.paths.data), o.save_dir);
     // Before any graphics driver can take addresses the game needs.
     if (!axy::guest::init_memory()) { std::cerr << "The memory below 4 GiB that the game needs is not available.\n"; return 1; }
     static Display display(c.settings, c.paths.config_file(), c.paths.data / "screenshots");
@@ -171,7 +132,7 @@ int main(int argc, char** argv) {
     if (!axy::log::set_level(c.settings.log_level)) { std::cerr << "unknown log level " << c.settings.log_level << "\n"; return 2; }
     if (!Profiles::valid_name(c.settings.profile)) { std::cerr << "This is not a usable profile name: " << c.settings.profile << "\n"; return 2; }
     if (c.settings.game_dir.empty()) {
-        const auto found = axy::installer::Installer(game_description(find_game_program()), c.paths).list();
+        const auto found = axy::installer::Installer(game_description(), c.paths).list();
         if (!found.empty()) c.settings.game_dir = found.front().game_dir;
     }
     if (c.action == A::RuntimeInfo) { std::fputs(runtime_info(c).c_str(), stdout); return 0; }
@@ -184,8 +145,7 @@ int main(int argc, char** argv) {
         return 3;
     }
     // Nobody listens to a run without a window.
-    if (c.headless || c.action == A::BenchmarkSimulation || c.action == A::Register) ::setenv("SDL_AUDIO_DRIVER", "dummy", 0);
-    if (c.action == A::Register) return register_game(c);
+    if (c.headless || c.action == A::BenchmarkSimulation) ::setenv("SDL_AUDIO_DRIVER", "dummy", 0);
     if (c.action == A::BenchmarkSimulation || (c.headless && c.action == A::Play)) leave(run_headless(c, session_options(c), g_session));
     axy::log::open_file(c.paths.log_file());
     if (c.action == A::Benchmark) leave(run_benchmark(c, session_options(c), g_session));

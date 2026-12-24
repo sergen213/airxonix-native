@@ -33,6 +33,37 @@ struct Picture {
     Rgb& ref(int x, int y) { return p[size_t(y) * size_t(w) + size_t(x)]; }
 };
 
+// Pictures that went through 16 bits per pixel have steps of 8 (red, blue) and 4 (green) in 255, which enlarging would turn
+// into visible terraces. True when every value is one that such a pixel can have.
+bool has_steps(const std::vector<uint32_t>& rgba) {
+    const auto five = [](uint32_t v) { return v == ((v >> 3) << 3 | v >> 5) || !(v & 7); };
+    const auto six = [](uint32_t v) { return v == ((v >> 2) << 2 | v >> 6) || !(v & 3); };
+    return std::ranges::all_of(rgba, [&](uint32_t c) { return five(c & 255) && six(c >> 8 & 255) && five(c >> 16 & 255); });
+}
+// Mean of the neighbours that differ by no more than one step. A channel moves by at most the half step that was lost, and
+// the brightness by much less: fine lines are often one step darker than what surrounds them.
+void smooth_steps(Picture& s) {
+    constexpr float kStep = 8.25f / 255, kReach = kStep * 1.1f, kShade = kStep * 0.15f, kTint = kStep * 0.5f;
+    constexpr int kRadius = 3;
+    const Picture from = s;
+    for (int y = 0; y < s.h; ++y) for (int x = 0; x < s.w; ++x) {
+        const Rgb c = from.at(x, y);
+        Rgb sum{};
+        float n = 0;
+        for (int v = -kRadius; v <= kRadius; ++v) for (int u = -kRadius; u <= kRadius; ++u) {
+            if (u * u + v * v > kRadius * kRadius + 1) continue;
+            const Rgb o = from.at(x + u, y + v), d = o - c;
+            if (std::fabs(d.r) > kReach || std::fabs(d.g) > kReach || std::fabs(d.b) > kReach || std::fabs(d.a) > kReach) continue;
+            sum = sum + d;
+            ++n;
+        }
+        const Rgb d = sum * (1 / n);            // the pixel itself always counts
+        const float shade = luma(d), kept = std::clamp(shade, -kShade, kShade);
+        const auto moved = [&](float value, float delta) { return value + std::clamp(delta - shade + kept, -kTint, kTint); };
+        s.ref(x, y) = {moved(c.r, d.r), moved(c.g, d.g), moved(c.b, d.b), c.a};
+    }
+}
+
 // One new sample between four samples around it, blended between two crossing cubic interpolations by which direction
 // changes less, and kept inside the range of its neighbours: edges stay smooth lines and nothing rings.
 Rgb between(const Rgb (&a)[4], const Rgb (&b)[4]) {
@@ -150,6 +181,8 @@ Pixels enlarge(const std::vector<uint32_t>& rgba, int width, int height, int fac
     Picture s{width, height, {}};
     s.p.reserve(rgba.size());
     for (uint32_t c : rgba) s.p.push_back(Rgb{float(c & 255), float(c >> 8 & 255), float(c >> 16 & 255), float(c >> 24)} * (1 / 255.f));
+    if (has_steps(rgba)) smooth_steps(s);
+    if (stop && *stop) return nullptr;
     const Picture original = s;
     for (int k = factor; k > 1; k /= 2) {
         s = twice(s, stop);

@@ -1,7 +1,7 @@
 add_executable(test_app test_app.cpp)
 target_link_libraries(test_app PRIVATE airxonix_app GTest::gtest_main)
 gtest_discover_tests(test_app TEST_PREFIX app. PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy" DISCOVERY_TIMEOUT 30)
-# Loads the user's own game: one process per test. Skipped without AXY_GAME_DIR.
+# Loads the user's own game: one process per test. Skipped without AIRXONIX_GAME_DIR.
 add_executable(test_session test_session.cpp)
 target_link_libraries(test_session PRIVATE airxonix_app GTest::gtest_main)
 gtest_discover_tests(test_session TEST_PREFIX session. PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy" LABELS game TIMEOUT 300 DISCOVERY_TIMEOUT 30)

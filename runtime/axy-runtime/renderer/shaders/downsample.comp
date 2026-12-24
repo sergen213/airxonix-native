@@ -13,7 +13,7 @@ void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target);
     if (any(greaterThanEqual(p, size))) return;
     vec2 uv = (vec2(p) + 0.5) / vec2(size), t = 1 / vec2(textureSize(source, 0));
-    if (push.simple != 0) { imageStore(target, p, vec4(at(uv), 1)); return; }
+    if (push.simple != 0) { imageStore(target, p, min(max(textureLod(SMOOTH(source), uv, 0), 0.0), 40.0)); return; }
     vec3 a = at(uv + t * vec2(-2, -2)), b = at(uv + t * vec2(0, -2)), c = at(uv + t * vec2(2, -2)), d = at(uv + t * vec2(-2, 0)), e = at(uv), f = at(uv + t * vec2(2, 0)),
          h = at(uv + t * vec2(-2, 2)), i = at(uv + t * vec2(0, 2)), j = at(uv + t * vec2(2, 2)), k = at(uv + t * vec2(-1, -1)), l = at(uv + t * vec2(1, -1)), m = at(uv + t * vec2(-1, 1)), n = at(uv + t);
     vec3 g0 = (k + l + m + n) * 0.25, g1 = (a + b + d + e) * 0.25, g2 = (b + c + e + f) * 0.25, g3 = (d + e + h + i) * 0.25, g4 = (e + f + i + j) * 0.25;

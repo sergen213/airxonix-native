@@ -12,11 +12,13 @@ General
   --help, --version
   --launcher, --skip-launcher          show the launcher, or never show it
   --editor [arguments]                 open the editor
-  --inspect-resources, --inspect-levels, --inspect-animation   open one page of the editor
+  --inspect-resources, --inspect-levels, --inspect-simulation  open one page of the editor
 
 Installation
   --import-media FILE                  import from an installer, archive, disc image or directory
-  --import-installer, --import-archive, --import-iso FILE, --import-dir DIR
+  --import-installer, --import-archive, --import-iso, --import-cue FILE, --import-dir DIR
+      --edition ID                     which one, when the medium holds several; without it they are listed
+      --with-saves                     also copy saved games and scores found beside the game into a new profile
   --list-installations, --verify-installation [DIR], --repair-installation MEDIA, --validate-assets
   --game-dir DIR                       play this installation; it is only read
   --data-dir, --config-dir, --save-dir DIR
@@ -39,7 +41,6 @@ Playing
   --profile NAME, --list-profiles      --practice          --controller (kept for scripts; pads are always detected)
   --record-replay [FILE]               --play-replay FILE [--seek STEP]
   --custom-level FILE                  play a level made with the editor
-  --register                           reads name and code from standard input and hands them to the game's own dialog
 
 Diagnostics
   --runtime-info                       --diagnostics, --export-diagnostics FILE
@@ -53,7 +54,8 @@ Diagnostics
   --autopilot MODE                     the program plays mode 0 to 4 itself
   --language en|de|tr                  launcher language, with --launcher; it is remembered
 
-Keys: F11 or Alt+Enter full screen, F12 screenshot, F10 developer overlay, F6 classic/enhanced picture,
+Keys, unless changed in the launcher: arrows steer, P pause, Backspace restart the level, F2/F3 save/load, Esc game menu,
+      F11 or Alt+Enter full screen, F12 screenshot, F10 developer overlay, F6 classic/enhanced picture,
       F5/F9 save/load a checkpoint in practice mode. Replays: Space pause, Up/Down speed, '.' single step, Esc leave.
 )";
 
@@ -95,7 +97,7 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
         else if (a == "--editor") { c.action = A::Editor; c.editor_args.assign(args.begin() + long(i) + 1, args.end()); break; }
         else if (a == "--inspect-resources") { c.action = A::Editor; c.editor_args = {"--page", "resources"}; }
         else if (a == "--inspect-levels") { c.action = A::Editor; c.editor_args = {"--page", "levels"}; }
-        else if (a == "--inspect-animation") { c.action = A::Editor; c.editor_args = {"--page", "animation"}; }
+        else if (a == "--inspect-simulation") { c.action = A::Editor; c.editor_args = {"--page", "simulation"}; }
         else if (a == "--data-dir" || a == "--config-dir") value(v);
         else if (a == "--game-dir") { if (value(v)) s.game_dir = std::filesystem::absolute(v); }
         else if (a == "--save-dir") { if (value(v)) { s.save_dir = std::filesystem::absolute(v); c.save_dir_given = true; } }
@@ -120,7 +122,6 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
         else if (a == "--play-replay") { if (value(v)) c.replay = std::filesystem::absolute(v); }
         else if (a == "--seek") number(c.seek);
         else if (a == "--custom-level") { if (value(v)) c.custom_level = std::filesystem::absolute(v); }
-        else if (a == "--register") c.action = A::Register;
         else if (a == "--runtime-info") c.action = A::RuntimeInfo;
         else if (a == "--diagnostics") c.action = A::Diagnostics;
         else if (a == "--export-diagnostics") { c.action = A::Diagnostics; if (value(v)) c.export_to = v; }

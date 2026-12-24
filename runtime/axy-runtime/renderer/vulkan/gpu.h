@@ -107,6 +107,9 @@ public:
     void end_rendering() { vkCmdEndRendering(cmd()); }
     void viewport(float x, float y, float w, float h);
     bool bind(const PipelineKey&);              // graphics
+    bool ready(const PipelineKey& k) { return pipeline(k) != VK_NULL_HANDLE; }
+    bool ready(Shader compute);
+    size_t pipelines_made() const { return made_pipelines_; }
     void timestamp(const char* name);           // the time since the previous one belongs to `name`
 
     VkDescriptorSet frame_set() const { return slots_[slot_].set; }
@@ -125,6 +128,7 @@ public:
     bool can_trace() const { return ray_query || ray_pipeline; }
     VkPipelineStageFlags2 ray_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     VkAccelerationStructureKHR world = VK_NULL_HANDLE; // bound with every pass set while it is not null
+    bool present_wait = false;                  // VK_KHR_present_wait and VK_KHR_present_id are on
     uint32_t scratch_alignment = 256;
     VkSampleCountFlags sample_counts = 1;
     VkFormat window_format = VK_FORMAT_UNDEFINED; // what Format::Window stands for
@@ -159,6 +163,8 @@ private:
     void destroy(Buffer&);
     VkShaderModule module(Shader);
     struct Pipeline { VkPipeline pipeline = VK_NULL_HANDLE; Buffer table; };
+    VkPipeline pipeline(const PipelineKey&);
+    bool make(Pipeline&, Shader, bool rays);
     bool start(VkPipelineBindPoint, Shader, std::initializer_list<Source> sampled, std::initializer_list<Source> storage);
     void launch(Shader raygen, uint32_t width, uint32_t height);
     bool make_ray_pipeline(Pipeline&, Shader raygen);

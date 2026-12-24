@@ -3,7 +3,7 @@
 
 namespace axy::render::vulkan {
 namespace {
-constexpr uint32_t kCasters = 1, kFloor = 2, kSurroundings = 4; // instance masks, as in shaders/trace.comp
+constexpr uint32_t kCasters = 1, kFloor = 2, kSurroundings = 4, kSpheres = 8; // instance masks, as in shaders/trace.glsl
 constexpr VkBufferUsageFlags kStorage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 VkDeviceSize align(VkDeviceSize v, VkDeviceSize a) { return (v + a - 1) / a * a; }
 }
@@ -105,7 +105,7 @@ bool RayTracing::build(const Prepared& p, std::span<const DrawData> data, uint64
         const Vec3 o = d.now.origin;
         n.transform = {{{1, 0, 0, o.x}, {0, 1, 0, o.y}, {0, 0, 1, o.z}}};
         n.instanceCustomIndex = uint32_t(i) & 0xffffff;
-        n.mask = d.surface == Surface::Ground ? kFloor : d.backdrop || d.surface == Surface::Sky ? kSurroundings : kCasters;
+        n.mask = d.surface == Surface::Ground ? kFloor : d.backdrop ? kSurroundings : d.round ? kSpheres : kCasters;
         n.instanceShaderBindingTableRecordOffset = 0;
         n.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         n.accelerationStructureReference = s.address;

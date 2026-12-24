@@ -84,6 +84,7 @@ bool Swapchain::create(int w, int h) {
     destroy();
     if (!gpu_.check(r, "vkCreateSwapchainKHR")) return false;
     swapchain_ = made;
+    shown_ = 0;
     format_ = gpu_.window_format = format.format;
     vkGetSwapchainImagesKHR(gpu_.device, swapchain_, &count, nullptr);
     std::vector<VkImage> handles(count);
@@ -148,7 +149,15 @@ bool Swapchain::present() {
     info.swapchainCount = 1;
     info.pSwapchains = &swapchain_;
     info.pImageIndices = &index_;
+    ++shown_;
+    const VkPresentIdKHR id{.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR, .pNext = nullptr, .swapchainCount = 1, .pPresentIds = &shown_};
+    if (gpu_.present_wait) info.pNext = &id;
     const VkResult r = vkQueuePresentKHR(gpu_.queue, &info);
+    if (low_latency_ && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
+        if (!gpu_.present_wait) gpu_.wait_idle_slot();
+        // A hidden window may never show its picture; the result is only a hint about time.
+        else if (vkWaitForPresentKHR(gpu_.device, swapchain_, shown_, 50'000'000) == VK_ERROR_OUT_OF_DATE_KHR) stale_ = true;
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) stale_ = true;
     else if (r == VK_SUBOPTIMAL_KHR) { stale_ |= !suboptimal_seen_; suboptimal_seen_ = true; } // some drivers report it forever: rebuild once per size
     else return gpu_.check(r, "vkQueuePresentKHR");

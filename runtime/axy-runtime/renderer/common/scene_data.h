@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 // Buffer layouts shared with shaders/common.glsl. Valid as scalar, std430 and std140 (Globals) layouts at once.
 #include "common/materials.h"
 #include "common/math.h"
@@ -6,22 +7,22 @@
 #include "common/prepare.h"
 
 namespace axy::render {
-enum DrawFlag : uint32_t { kLit = 1, kBackdrop = 2, kInterface = 4, kKeepAlpha = 8, kSkyKey = 16, kLeaves = 32 };
+enum DrawFlag : uint32_t { kLit = 1, kBackdrop = 2, kInterface = 4, kKeepAlpha = 8, kRound = 16 /* one of Scene::spheres stands for it */ };
 struct DrawData {
     Vec3 origin; float mix_now;
     Vec3 last_origin; float mix_last;
     uint32_t now, before, last_now, last_before;
     Vec3 rgb; uint32_t texture;
     uint32_t surface, flags, camera, first_index;
-    float base;                                 // lowest point; leaves sway more the higher they are above it
-    float pad[3]{};
+    float polish, glow;                         // as in SurfaceTag
+    float pad[2]{};
 };
 static_assert(sizeof(DrawData) == 96);
 struct CameraData { Mat4 view_projection; Vec3 position; float pad = 0; Vec3 toward_light; float strength; Vec3 right; float tan_x; Vec3 down; float tan_y; Vec3 forward; float ambient; };
 struct LightData { Vec3 position; float radius; Vec3 color; float pad = 0; };
 struct Globals {
     Mat4 view_projection, clean_view_projection, last_view_projection, cascade[2];
-    float cascade_info[2][4];
+    float cascade_info[2][4];                   // texel size in world units, depth range
     Vec3 right; float tan_x;
     Vec3 down; float tan_y;
     Vec3 forward; float near_z;
@@ -33,11 +34,16 @@ struct Globals {
     Vec3 bounce; float exposure;
     float size[2], inv_size[2];
     float jitter[2]; uint32_t frame, light_count;
-    float sun_size; int32_t shadow_taps; float reflect_level, last_seconds;
+    float sun_size; int32_t shadow_taps; float reflect_level, mirror_reach;
     uint32_t has_sun, has_ambient, has_reflection, material_level;
-    int32_t texture_sampler; float mip_bias; uint32_t wind, multisampled;
+    int32_t texture_sampler; float mip_bias; uint32_t cascade_count, multisampled;
     Material materials[14];
     LightData lights[32];
+    Scene::Sphere spheres[32];
+    float mirror_area[2][4];                    // low x, low z, high x, high z
+    float mirror_height[2]; uint32_t mirror_count, sphere_count;
+    uint32_t sphere_shadows, sphere_occlusion, mirrors_traced /* by rays, so there are no views */; float pad;
 };
-static_assert(size_t(Surface::Count) == 14);
+static_assert(size_t(Surface::Count) == 14 && kMaxSpheres == 32 && kMaxMirrors == 2);
+static_assert(offsetof(Globals, spheres) % 16 == 0 && offsetof(Globals, mirror_area) % 16 == 0 && sizeof(Globals) % 16 == 0);
 } // namespace axy::render

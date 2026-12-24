@@ -114,7 +114,11 @@ bool Gpu::create_device(std::string& error) {
     VkPhysicalDeviceRayTracingPipelineFeaturesKHR rp{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR};
     if (rt_extensions) f13.pNext = &as;
     else if (pipeline_extensions) { f13.pNext = &as; as.pNext = &rp; }
+    VkPhysicalDevicePresentIdFeaturesKHR present_id{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+    VkPhysicalDevicePresentWaitFeaturesKHR present{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR, .pNext = &present_id};
+    if (surface && has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME)) { present_id.pNext = have.pNext; have.pNext = &present; }
     vkGetPhysicalDeviceFeatures2(physical, &have);
+    present_wait = present.presentWait && present_id.presentId && vkWaitForPresentKHR;
     ray_query = rt_extensions && rq.rayQuery && as.accelerationStructure && f12.bufferDeviceAddress && vkCmdBuildAccelerationStructuresKHR;
     ray_pipeline = !ray_query && pipeline_extensions && rp.rayTracingPipeline && as.accelerationStructure && f12.bufferDeviceAddress && vkCmdTraceRaysKHR;
     if (ray_pipeline) ray_stage = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
@@ -126,6 +130,7 @@ bool Gpu::create_device(std::string& error) {
     if (surface) {
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         if (has(VK_EXT_HDR_METADATA_EXTENSION_NAME)) extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+        if (present_wait) extensions.insert(extensions.end(), {VK_KHR_PRESENT_ID_EXTENSION_NAME, VK_KHR_PRESENT_WAIT_EXTENSION_NAME});
     }
     VkPhysicalDeviceRayQueryFeaturesKHR use_rq{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, .rayQuery = VK_TRUE};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR use_as{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, .pNext = &use_rq};
@@ -161,6 +166,9 @@ bool Gpu::create_device(std::string& error) {
             handle_stride_ = (handle_size_ + a - 1) / a * a;
         }
     }
+    VkPhysicalDevicePresentIdFeaturesKHR use_id{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, .pNext = nullptr, .presentId = VK_TRUE};
+    VkPhysicalDevicePresentWaitFeaturesKHR use_wait{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR, .pNext = &use_id, .presentWait = VK_TRUE};
+    if (present_wait) { use_id.pNext = features.pNext; features.pNext = &use_wait; }
     const float priority = 1;
     VkDeviceQueueCreateInfo q{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     q.queueFamilyIndex = family;
@@ -664,16 +672,22 @@ void Gpu::launch(Shader raygen, uint32_t width, uint32_t height) {
     vkCmdTraceRaysKHR(cmd(), &gen, &miss, &hit, &none, width, height, 1);
 }
 
+bool Gpu::make(Pipeline& p, Shader s, bool rays) {
+    VkComputePipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    info.layout = layout_;
+    if (!rays) info.stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .pNext = nullptr, .flags = 0, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module(s), .pName = "main", .pSpecializationInfo = nullptr};
+    if (rays ? !make_ray_pipeline(p, s) : !check(vkCreateComputePipelines(device, cache_, 1, &info, nullptr, &p.pipeline), "vkCreateComputePipelines")) return false;
+    ++made_pipelines_;
+    return true;
+}
+bool Gpu::ready(Shader s) {
+    Pipeline& p = compute_[size_t(s)];
+    return p.pipeline || make(p, s, s == Shader::RaygenSun || s == Shader::RaygenAmbient || s == Shader::RaygenReflect);
+}
 bool Gpu::start(VkPipelineBindPoint point, Shader s, std::initializer_list<Source> sampled, std::initializer_list<Source> storage) {
     Pipeline& p = compute_[size_t(s)];
     const bool rays = point == VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR;
-    if (!p.pipeline) {
-        VkComputePipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        info.layout = layout_;
-        if (!rays) info.stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .pNext = nullptr, .flags = 0, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module(s), .pName = "main", .pSpecializationInfo = nullptr};
-        if (rays ? !make_ray_pipeline(p, s) : !check(vkCreateComputePipelines(device, cache_, 1, &info, nullptr, &p.pipeline), "vkCreateComputePipelines")) return false;
-        ++made_pipelines_;
-    }
+    if (!p.pipeline && !make(p, s, rays)) return false;
     const VkPipelineStageFlags2 stage = rays ? VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     for (const Source& x : sampled) if (x.image && *x.image) {
         bool also_written = false;              // one mip level read while another one is written
@@ -695,7 +709,7 @@ void Gpu::begin_rendering(std::initializer_list<ColorTarget> targets, const Dept
         use(*native(t.image), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, t.clear);
         VkRenderingAttachmentInfo& a = colors[n++];
         a = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        a.imageView = native(t.image)->view;
+        a.imageView = native(t.image)->levels > 1 ? native(t.image)->level[0] : native(t.image)->view;
         a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         a.loadOp = t.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         a.storeOp = t.discard ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
@@ -734,8 +748,13 @@ void Gpu::viewport(float x, float y, float w, float h) {
 }
 
 bool Gpu::bind(const PipelineKey& k) {
+    const VkPipeline p = pipeline(k);
+    if (p) vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    return p != VK_NULL_HANDLE;
+}
+VkPipeline Gpu::pipeline(const PipelineKey& k) {
     const VkFormat window = k.color[0] == Format::Window ? window_format : VK_FORMAT_UNDEFINED;
-    for (const Made& p : pipelines_) if (p.key == k && p.window == window) { vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline); return true; }
+    for (const Made& p : pipelines_) if (p.key == k && p.window == window) return p.pipeline;
     VkPipelineShaderStageCreateInfo stages[2]{};
     for (auto& s : stages) { s.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; s.pName = "main"; }
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -790,10 +809,9 @@ bool Gpu::bind(const PipelineKey& k) {
     info.pDynamicState = &dynamic;
     info.layout = layout_;
     VkPipeline made = VK_NULL_HANDLE;
-    if (!check(vkCreateGraphicsPipelines(device, cache_, 1, &info, nullptr, &made), "vkCreateGraphicsPipelines")) return false;
+    if (!check(vkCreateGraphicsPipelines(device, cache_, 1, &info, nullptr, &made), "vkCreateGraphicsPipelines")) return VK_NULL_HANDLE;
     ++made_pipelines_;
     pipelines_.push_back({k, window, made});
-    vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, made);
-    return true;
+    return made;
 }
 } // namespace axy::render::vulkan

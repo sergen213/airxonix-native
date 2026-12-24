@@ -7,7 +7,7 @@
 
 namespace airxonix {
 struct CommandLine {
-    enum class Action { Play, Help, Version, Launcher, Editor, SelfTest, Benchmark, BenchmarkSimulation, RuntimeInfo, Diagnostics, ListProfiles, Register } action = Action::Play;
+    enum class Action { Play, Help, Version, Launcher, Editor, SelfTest, Benchmark, BenchmarkSimulation, RuntimeInfo, Diagnostics, ListProfiles } action = Action::Play;
     std::string error;
     axy::Paths paths;
     Settings settings;                            // configuration file, then command line

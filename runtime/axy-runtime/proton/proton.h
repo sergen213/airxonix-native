@@ -71,10 +71,4 @@ void set_frame_hook(std::function<void(gfx::Frame&)>);
 struct StartSettings { int width = 1280, height = 960; bool sound = true, mipmaps = true, high_quality = true, joystick = false; };
 void set_start_settings(const StartSettings&);
 void answer_dialog(win32::Dialog&);        // for win32::Options::run_dialog
-
-// Hands a name and code typed by the user to the game's own registration dialog. The game alone decides and stores the
-// result; the start dialog is then left without playing. Call before the game starts.
-enum class RegistrationResult { NotAsked, Accepted, Refused };
-void request_registration(std::string name, std::string code);
-RegistrationResult registration_result();
 } // namespace axy::proton

@@ -19,10 +19,10 @@ void main() {
             r = vec2(max(r.x, max(max(z.x, z.y), max(z.z, z.w))), min(r.y, min(min(z.x, z.y), min(z.z, z.w))));
         }
     } else {
-        int half_size = size.x / 2, first = p.x < half_size ? 0 : half_size; // the two cascades lie side by side
+        int part = size.x / int(g.cascade_count), first = p.x / part * part; // cascades lie side by side
         for (int y = -push.reach; y <= push.reach; ++y) for (int x = -push.reach; x <= push.reach; ++x) {
             ivec2 q = p + ivec2(x, y);
-            if (q.y < 0 || q.y >= size.y || q.x < first || q.x >= first + half_size) { r.y = 0; continue; } // beyond the map: lit
+            if (q.y < 0 || q.y >= size.y || q.x < first || q.x >= first + part) { r.y = 0; continue; } // beyond the map: lit
             vec2 z = texelFetch(source, q, 0).xy;
             r = vec2(max(r.x, z.x), min(r.y, z.y));
         }
