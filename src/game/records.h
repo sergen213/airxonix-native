@@ -1,5 +1,6 @@
 // Constants and records of the simulation: the field, the level table, everything that moves. The records have the layout of
-// the original's, which the files need and which lets the reference tests compare them byte for byte.
+// the original's, which the files need and which lets the reference tests compare them byte for byte. There are no
+// gaps between their members, which the assertions check.
 //
 // Units and axes
 //   world units   the field is the square 0.4 … 0.6 in x and z; y is up, y = 0 is the open floor and
@@ -78,7 +79,6 @@ enum class ObstacleShape : int8_t { None = 0, Rectangle = 1, Circle = 2 };
 // ---------------------------------------------------------------------------------------------
 // Records
 // ---------------------------------------------------------------------------------------------
-#pragma pack(push, 1)
 
 // One level, 28 signed bytes, as stored in the level table.
 struct LevelRecord {
@@ -149,5 +149,4 @@ struct Particle {
 };
 static_assert(sizeof(Particle) == 24);
 
-#pragma pack(pop)
 }  // namespace airxonix

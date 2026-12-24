@@ -15,8 +15,9 @@
 #   --build DIR   finished build (default build/linux-release)     --game DIR   default AIRXONIX_GAME_DIR
 #   --out DIR     where the results go (default .local/soak)       --preset NAME  picture of "window"
 #
-# Everything with a picture runs in a private desktop (headless.sh), one at a time (gpu.sh). Exit status: 0 nothing failed,
-# 1 something did, 77 no game.
+# Everything with a picture runs in a private desktop (headless.sh), one at a time (gpu.sh). A machine that shares its graphics
+# card between projects can put a queue of its own in front: AIRXONIX_GPU_QUEUE="flock /run/user/1000/gpu-turn".
+# Exit status: 0 nothing failed, 1 something did, 77 no game.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 self=$root/scripts/soak.sh
@@ -42,7 +43,7 @@ trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf "$work"' EXIT
 failed=0
 report() { echo "$1  $2${3:+: $3}"; [ "$1" != FAIL ] || failed=1; }
 
-with_picture() { "$root/scripts/gpu.sh" "$root/scripts/headless.sh" --size 1280x800 -- "$@"; }
+with_picture() { ${AIRXONIX_GPU_QUEUE:-} "$root/scripts/gpu.sh" "$root/scripts/headless.sh" --size 1280x800 -- "$@"; }
 # Seconds, resident KiB, private KiB, threads, open files, video memory MiB of a process, until it ends.
 sample() {
     local pid=$1 file=$2 every=$3 begin=$SECONDS video

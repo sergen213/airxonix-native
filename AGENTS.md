@@ -99,6 +99,10 @@ Others: `iso_setup` (Greenstreet CD, 2001) and `milka_{BOS,KRO,SER,SLO}`. Never 
   while several agents work, and no build next to a GPU measurement.
   "The GPU did not finish a frame", `VK_ERROR_DEVICE_LOST` or `VK_ERROR_INITIALIZATION_FAILED` means stop: no retry, check
   `journalctl -b | grep 'graphics reset'`, report.
+- The CPU is shared too: start builds, game runs, tests and other heavy commands through `cpu-slot` (in `~/.local/bin`; 18 slots for the
+  machine, 6 per project): `cpu-slot -n 4 ninja -C build/x -j4`, `cpu-slot timeout 240 CMD` (time limit inside, so that waiting does not
+  count), `cpu-slot flock /run/user/1000/gpu-turn scripts/gpu.sh CMD` (in this order: one GPU run at a time for the whole machine), software rendering `LP_NUM_THREADS=2 cpu-slot -n 2 CMD`.
+  Commands of a few seconds need no slot. `cpu-slot --status` shows who holds them.
 - Scratch files go to `.local/tmp/<your-name>/`, never to fixed names in `/tmp`. Use your own build directory `build/<your-name>`.
 - No sound on the user's speakers during tests: `SDL_AUDIO_DRIVER=dummy`. No windows on the user's desktop: `scripts/headless.sh` or offscreen.
 - Only edit files you own. Needed change elsewhere: tell the owner or the lead. No `git add`, `git commit`, `git stash`, `git checkout`: the lead commits.

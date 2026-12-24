@@ -43,7 +43,6 @@ inline constexpr uint32_t kMainMenuLineCount = 5;
 inline constexpr uint32_t kOptionsLineCount = 6;
 inline constexpr uint32_t kGameMenuLineCount = 4;
 
-#pragma pack(push, 1)
 
 struct SaveSlot {
     uint32_t used;
@@ -110,7 +109,6 @@ struct SetupFile {
 static_assert(sizeof(SetupFile) == 920);
 static_assert(offsetof(SetupFile, registration) == 0x318);
 
-#pragma pack(pop)
 
 inline constexpr uint32_t kSaveSlotCount = 9;           // reachable in the menus
 inline constexpr uint32_t kHighScoreRows = 10;
@@ -120,7 +118,6 @@ inline constexpr uint32_t kHighScoreNameLength = 16;
 inline constexpr uint32_t kModeCapacity = 8;
 inline constexpr uint32_t kModeNameSize = 12;           // 11 characters, padded with spaces, and a zero
 inline constexpr uint32_t kLevelTableCapacity = 256;    // 82 are used, the rest is filler
-#pragma pack(push, 1)
 struct LevelTable {
     uint32_t mode_count;
     char mode_names[kModeCapacity][kModeNameSize];
@@ -128,7 +125,6 @@ struct LevelTable {
     uint32_t first_levels[kModeCapacity];               // index into levels
     LevelRecord levels[kLevelTableCapacity];
 };
-#pragma pack(pop)
 static_assert(sizeof(LevelTable) == 7332);
 static_assert(offsetof(LevelTable, level_counts) == 0x64);
 static_assert(offsetof(LevelTable, levels) == 0xA4);

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <thread>
 #include "app/display.h"
+#include "game/game.h"
 
 using namespace airxonix;
 namespace fs = std::filesystem;
@@ -50,7 +51,13 @@ TEST(Window, AControllerPlaysTheGame) {
     // The latest state, handed over by the game thread.
     std::mutex mutex;
     std::shared_ptr<const gfx::Frame> latest;
-    session->on_step([&](const gfx::FramePtr& f, uint64_t) { std::lock_guard l(mutex); latest = f; });
+    // The key of the button, step by step while the game is played: the pause forgets all keys, held or not.
+    bool was_down = false, still_down = false;
+    session->on_step([&](const gfx::FramePtr& f, uint64_t) {
+        std::lock_guard l(mutex);
+        latest = f;
+        if (const GameState* g = state_of(f.get()); g && g->screen == Screen::Play) { still_down = session->game().keys.is_down(engine::key::Up); was_down |= still_down; }
+    });
     ASSERT_TRUE(session->start(error)) << error;
 
     using Clock = std::chrono::steady_clock;
@@ -59,7 +66,7 @@ TEST(Window, AControllerPlaysTheGame) {
     enum class Phase { Menus, InsideTheDeadZone, StickLeft, StickCentred, Trail, Unplugged } phase = Phase::Menus;
     gfx::Vec3 from;
     float drift = 0, moved_left = 0, coasted = 0;
-    bool drew_a_trail = false, paused_by_unplugging = false, still_down = false;
+    bool drew_a_trail = false, paused_by_unplugging = false;
     const auto next = [&](Phase p, const GameState& g) { phase = p; phase_start = Clock::now(); from = g.player.position; };
     display.run([&] {
         std::shared_ptr<const gfx::Frame> f;
@@ -86,8 +93,7 @@ TEST(Window, AControllerPlaysTheGame) {
         case Phase::Unplugged: // with a button held: the button goes up and the game pauses
             if (pad.stick) pad.unplug();
             paused_by_unplugging |= g->screen == Screen::Pause;
-            if (ms > 800) { still_down = g->wants_forward; return false; }
-            break;
+            return ms <= 800;
         }
         return true;
     });
@@ -98,6 +104,7 @@ TEST(Window, AControllerPlaysTheGame) {
     EXPECT_EQ(coasted, 0) << "still moving after the stick was let go";
     EXPECT_TRUE(drew_a_trail);
     EXPECT_TRUE(paused_by_unplugging);
+    EXPECT_TRUE(was_down);
     EXPECT_FALSE(still_down) << "the held button stayed down";
     display.close();
     std::error_code ec;
