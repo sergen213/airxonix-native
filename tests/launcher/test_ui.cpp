@@ -1,16 +1,19 @@
 #include <QApplication>
+#include <QDir>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QSlider>
 #include <QTableWidget>
+#include <QScrollBar>
 #include <QTest>
 #include <gtest/gtest.h>
 #include "fixture.h"
 #include "launcher/import_wizard.h"
 #include "launcher/main_window.h"
 #include "launcher/path_picker.h"
+#include "launcher/theme.h"
 
 using namespace airxonix;
 using namespace airxonix::launcher;
@@ -56,7 +59,7 @@ struct Launcher : testing::Test {
 TEST_F(Launcher, FirstStartShowsTheWizard) {
     auto& w = open();
     ASSERT_NE(w.wizard(), nullptr);
-    for (const char* name : {"import_installer", "import_archive", "import_disc", "search", "choose_folder", "earlier_import", "exit"}) EXPECT_TRUE(find<QAbstractButton>(w, name)->isEnabled()) << name;
+    for (const char* name : {"import_cd", "import_installer", "import_archive", "import_disc", "search", "choose_folder", "earlier_import", "exit"}) EXPECT_TRUE(find<QAbstractButton>(w, name)->isEnabled()) << name;
     EXPECT_FALSE(find<QAbstractButton>(w, "verify_installation")->isEnabled());
     click(w, "skip"); // usable without data
     EXPECT_EQ(w.wizard(), nullptr);
@@ -72,13 +75,13 @@ TEST_F(Launcher, InstalledGameGoesStraightToPlay) {
 TEST_F(Launcher, DamagedInstallationOffersRepairFromItsOwnMedia) {
     const auto dir = world.install();
     world.installer.damaged = {dir};
-    put(world.paths.installs() / "original.zip", "x");
+    put(world.paths.installs() / "original.iso", "x");
     auto& w = open();
     EXPECT_EQ(w.page(), InstallationPage);
-    EXPECT_TRUE(banner(w).contains("bmppack.bin"));
+    EXPECT_TRUE(banner(w).contains("program.exe"));
     click(w, "repair");
     ASSERT_TRUE(idle(w));
-    EXPECT_EQ(world.installer.repaired_from, world.paths.installs() / "original.zip");
+    EXPECT_EQ(world.installer.repaired_from, world.paths.installs() / "original.iso");
     EXPECT_TRUE(QTest::qWaitFor([&] { return w.context().ready(); }));
 }
 TEST_F(Launcher, MissingMusicIsPlayableAndSaid) {
@@ -93,21 +96,21 @@ TEST_F(Launcher, MissingMusicIsPlayableAndSaid) {
 // ---- wizard ------------------------------------------------------------------------------------------------------
 TEST_F(Launcher, WizardImportsAndPlays) {
     world.installer.info = FakeInstaller::good_media();
-    world.installer.media = {"/downloads/AirXonix_Win.zip"};
+    world.installer.media = {"/downloads/AirXonix.zip"};
     script(world.binary, "echo \"$@\" > '" + (world.temp.path / "args").string() + "'");
     auto& w = open();
     ASSERT_TRUE(QTest::qWaitFor([&] { return w.centralWidget()->findChild<QAbstractButton*>("media") != nullptr; }));
     click(w, "media");
     ASSERT_TRUE(idle(w));
     ASSERT_EQ(w.wizard()->step(), ImportWizard::Check);
-    EXPECT_TRUE(find<QLabel>(w, "media_facts")->text().contains("AirXonix_Win.zip → AirXonix.exe"));
+    EXPECT_TRUE(find<QLabel>(w, "media_facts")->text().contains("AirXonix.zip → setup.exe"));
     EXPECT_FALSE(find<QAbstractButton>(w, "in_place")->isVisibleTo(w.centralWidget()));
     find<QLineEdit>(w, "destination")->setText(QString::fromStdString(world.temp.path / "sd card"));
     click(w, "import");
     ASSERT_TRUE(idle(w));
     EXPECT_EQ(w.wizard()->step(), ImportWizard::Finished);
     EXPECT_EQ(world.installer.import_root, world.temp.path / "sd card");
-    EXPECT_EQ(saved().game_dir, world.temp.path / "sd card/airxonix-1.19-en");
+    EXPECT_EQ(saved().game_dir, world.temp.path / "sd card/airxonix-1.37-milka-en");
     click(w, "play");
     ASSERT_TRUE(QTest::qWaitFor([&] { return fs::exists(world.temp.path / "args") && !w.game().running(); }));
     EXPECT_EQ(slurp(world.temp.path / "args"), "--skip-launcher\n");
@@ -115,14 +118,98 @@ TEST_F(Launcher, WizardImportsAndPlays) {
 }
 TEST_F(Launcher, WizardExplainsTheWrongGame) {
     world.installer.info.code = installer::Error::WrongGame;
-    world.installer.info.other_game = "AirXonix";
+    world.installer.info.other_game = "Another Title";
     auto& w = open();
     w.wizard()->open_paths({"/downloads/readme.txt", "/downloads/AirXonix.ISO"});
     ASSERT_TRUE(idle(w));
     EXPECT_EQ(w.wizard()->step(), ImportWizard::Source);
-    EXPECT_TRUE(banner(w).contains("another game") && banner(w).contains("AirXonix"));
+    EXPECT_TRUE(banner(w).contains("another game") && banner(w).contains("Another Title"));
     w.wizard()->open_paths({"/downloads/readme.txt"});
     EXPECT_TRUE(banner(w).contains("cannot contain"));
+}
+TEST_F(Launcher, SeveralEditionsAreImportedSideBySide) {
+    world.install("airxonix-1.37-milka-hr");
+    world.installer.info = FakeInstaller::five_editions();
+    world.installer.info.required_bytes = 0;
+    auto& w = open();
+    w.open_wizard("/downloads/disc.iso");
+    ASSERT_TRUE(idle(w));
+    ASSERT_EQ(w.wizard()->step(), ImportWizard::Check);
+    const auto boxes = w.centralWidget()->findChildren<QAbstractButton*>("edition");
+    ASSERT_EQ(boxes.size(), 5);
+    EXPECT_EQ(boxes[2]->text(), "AirXonix 1.37, Croatian (Milka CD)");
+    EXPECT_TRUE(boxes[1]->isChecked()); // English, the language of the launcher
+    EXPECT_TRUE(boxes[2]->accessibleDescription().contains("already imported"));
+    boxes[1]->setChecked(false);
+    EXPECT_FALSE(find<QAbstractButton>(w, "import")->isEnabled());
+    for (const int i : {1, 2, 4}) boxes[i]->setChecked(true);
+    EXPECT_EQ(find<QAbstractButton>(w, "import")->text(), "Import 3 editions");
+    world.installer.import_error = installer::Error::ExtractFailed;
+    world.installer.failing_edition = "airxonix-1.37-milka-en";
+    click(w, "import");
+    ASSERT_TRUE(idle(w));
+    ASSERT_EQ(w.wizard()->step(), ImportWizard::Finished);
+    EXPECT_EQ(world.installer.repaired_from, "/downloads/disc.iso"); // the one that was there is refreshed, not duplicated
+    EXPECT_EQ(world.installer.known.size(), 2u);
+    auto* active = find<QComboBox>(w, "active_edition");
+    ASSERT_EQ(active->count(), 2);
+    active->setCurrentIndex(1);
+    emit active->activated(1);
+    EXPECT_EQ(saved().game_dir, world.paths.installs() / "airxonix-1.37-milka-sl");
+    EXPECT_TRUE(w.context().ready());
+    const auto labels = w.wizard()->findChildren<QLabel*>("muted");
+    EXPECT_TRUE(std::ranges::any_of(labels, [](const QLabel* l) { return l->text().contains("English (Milka CD): The game files could not be unpacked"); }));
+}
+TEST_F(Launcher, WizardCopiesSavedGamesOnlyWhenAsked) {
+    world.installer.info = FakeInstaller::good_media();
+    world.installer.info.editions = {FakeInstaller::edition("en", {"gameinf.bin", "hscore.bin"})};
+    auto& w = open();
+    const auto run = [&](bool copy) {
+        w.open_wizard("/downloads/copy.zip");
+        EXPECT_TRUE(idle(w));
+        auto* toggle = find<QAbstractButton>(w, "copy_saves");
+        EXPECT_TRUE(toggle->isVisible() && !toggle->isChecked());
+        toggle->setChecked(copy);
+        click(w, "import");
+        EXPECT_TRUE(idle(w));
+    };
+    run(false);
+    EXPECT_FALSE(fs::exists(world.paths.data / "profiles/default/gameinf.bin"));
+    run(true);
+    EXPECT_EQ(slurp(world.paths.data / "profiles/default/gameinf.bin"), game_info(7));
+}
+TEST_F(Launcher, WizardReadsTheDiscInTheDrive) {
+    auto& w = open();
+    click(w, "import_cd");
+    ASSERT_TRUE(idle(w));
+    EXPECT_TRUE(banner(w).contains("no disc"));
+    world.installer.discs = {"/dev/sr0"};
+    world.installer.info = FakeInstaller::good_media();
+    world.installer.info.file_size = 0;
+    click(w, "import_cd");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.context().busy() && w.wizard()->step() == ImportWizard::Check; }));
+    EXPECT_TRUE(find<QLabel>(w, "media_facts")->text().contains("Disc: /dev/sr0"));
+}
+TEST_F(Launcher, EditionsAreSwitchedAndRemoved) {
+    const auto english = world.install(), croatian = world.install("airxonix-1.37-milka-hr");
+    auto& w = open();
+    w.open_page(InstallationPage);
+    ASSERT_EQ(page(w)->findChildren<QAbstractButton*>("use_edition").size(), 2);
+    page(w)->findChildren<QAbstractButton*>("use_edition")[1]->click();
+    ASSERT_TRUE(idle(w));
+    EXPECT_EQ(saved().game_dir, croatian);
+    QTest::qWait(1); // the old rows are deleted later
+    const auto remove = page(w)->findChildren<QAbstractButton*>("remove_edition");
+    ASSERT_EQ(remove.size(), 2);
+    remove[1]->click();
+    auto* question = page(w)->findChild<QMessageBox*>("question");
+    ASSERT_NE(question, nullptr);
+    EXPECT_TRUE(world.installer.removed.empty()); // asks first
+    for (auto* b : question->buttons()) if (question->buttonRole(b) == QMessageBox::AcceptRole) b->click();
+    ASSERT_TRUE(idle(w));
+    EXPECT_EQ(world.installer.removed, std::vector<fs::path>{croatian});
+    EXPECT_EQ(saved().game_dir, english); // the active one is gone, so the other takes over
+    EXPECT_TRUE(w.context().ready());
 }
 TEST_F(Launcher, WizardCancelsAndCanGoOn) {
     world.installer.info = FakeInstaller::good_media();
@@ -188,24 +275,24 @@ TEST_F(Launcher, EveryGraphicsOptionHasAControlAndMakesThePresetCustom) {
     world.install();
     auto& w = open();
     auto& settings = w.context().settings;
-    // {page, control}: together these must cover every field of render::Options.
+    // {page, control}: together these must cover every field of render::Options, trail and capture.
     const std::vector<std::pair<PageId, const char*>> controls{
         {GraphicsPage, "enhanced"}, {GraphicsPage, "smooth"}, {GraphicsPage, "textures"}, {GraphicsPage, "geometry"}, {GraphicsPage, "materials"}, {GraphicsPage, "lighting"}, {GraphicsPage, "max_lights"}, {GraphicsPage, "ambient"}, {GraphicsPage, "emissive"},
-        {GraphicsPage, "shadows"}, {GraphicsPage, "contact_shadows"}, {GraphicsPage, "ambient_occlusion"}, {GraphicsPage, "indirect"}, {GraphicsPage, "reflections"}, {GraphicsPage, "vegetation"}, {GraphicsPage, "particles"}, {GraphicsPage, "bloom"}, {GraphicsPage, "sharpening"},
-        {GraphicsPage, "saturation"}, {GraphicsPage, "contrast"}, {GraphicsPage, "exposure"}, {GraphicsPage, "aa"}, {GraphicsPage, "render_scale"}, {GraphicsPage, "upscaler"}, {GraphicsPage, "snake"},
+        {GraphicsPage, "shadows"}, {GraphicsPage, "contact_shadows"}, {GraphicsPage, "ambient_occlusion"}, {GraphicsPage, "indirect"}, {GraphicsPage, "reflections"}, {GraphicsPage, "particles"}, {GraphicsPage, "bloom"}, {GraphicsPage, "sharpening"},
+        {GraphicsPage, "saturation"}, {GraphicsPage, "contrast"}, {GraphicsPage, "exposure"}, {GraphicsPage, "aa"}, {GraphicsPage, "render_scale"}, {GraphicsPage, "upscaler"}, {GraphicsPage, "dynamic_resolution"}, {GraphicsPage, "target_frame_ms"}, {GraphicsPage, "lowest_scale"}, {GraphicsPage, "trail"}, {GraphicsPage, "capture"},
         {RayTracingPage, "rt_shadows"}, {RayTracingPage, "rt_reflections"}, {RayTracingPage, "rt_ambient_occlusion"}, {RayTracingPage, "rt_indirect"}, {RayTracingPage, "rt_quality"}, {RayTracingPage, "denoise"}};
     for (const auto& [id, name] : controls) {
         w.open_page(id);
         settings.change([](Settings& s) { s.apply(Preset::EnhancedHigh); });
         const auto before = settings.get().graphics;
-        const auto snake = settings.get().snake;
+        const auto trail = settings.get().trail, capture = settings.get().capture;
         auto* control = page(w)->findChild<QWidget*>(name);
         ASSERT_NE(control, nullptr) << name;
         if (auto* choice = qobject_cast<QComboBox*>(control)) choice->setCurrentIndex(choice->currentIndex() ? 0 : 1);
         else if (auto* toggle = qobject_cast<QAbstractButton*>(control)) toggle->toggle();
         else if (auto* slider = control->findChild<QSlider*>()) slider->setValue(slider->value() == slider->maximum() ? slider->minimum() : slider->maximum());
         else control->findChildren<QPushButton*>().first()->click();
-        EXPECT_FALSE(settings.get().graphics == before && settings.get().snake == snake) << name;
+        EXPECT_FALSE(settings.get().graphics == before && settings.get().trail == trail && settings.get().capture == capture) << name;
         EXPECT_EQ(settings.get().preset, Preset::Custom) << name;
     }
     w.open_page(GraphicsPage);
@@ -241,7 +328,7 @@ TEST_F(Launcher, OpeningPagesChangesNothing) {
     world.install();
     Settings odd;
     odd.apply(Preset::EnhancedHigh);
-    odd.fps_limit = 77; odd.width = 1111; odd.height = 555; odd.window_mode = WindowMode::Windowed; odd.display = 9; odd.graphics.sharpening = 0.123f; odd.graphics.exposure = 1.017f; odd.pad_accept = 21; odd.key_up = 0xFE; odd.preset = Preset::Custom; odd.step_ms = 11;
+    odd.fps_limit = 77; odd.width = 1111; odd.height = 555; odd.window_mode = WindowMode::Windowed; odd.display = 9; odd.graphics.sharpening = 0.123f; odd.graphics.exposure = 1.017f; odd.bindings[Action::Accept].button = 25; odd.bindings[Action::Up].key = 0xFE; odd.preset = Preset::Custom; odd.step_ms = 12;
     odd.audio_device = "Gone";
     odd.game_dir = world.installer.known[0].game_dir;
     ASSERT_TRUE(odd.save(world.paths.config_file()));
@@ -256,7 +343,7 @@ TEST_F(Launcher, KeysAreCaptured) {
     auto& w = open();
     w.open_page(InputPage);
     auto* up = find<QPushButton>(*page(w), "key_up");
-    const auto capture = [&](int key, Qt::KeyboardModifiers m = {}) { up->click(); QTest::keyClick(up, Qt::Key(key), m); return w.context().settings.get().key_up; };
+    const auto capture = [&](int key, Qt::KeyboardModifiers m = {}) { up->click(); QTest::keyClick(up, Qt::Key(key), m); return w.context().settings.get().bindings[Action::Up].key; };
     EXPECT_EQ(capture(Qt::Key_W), 'W');
     EXPECT_EQ(up->text(), "W");
     EXPECT_EQ(capture(Qt::Key_Space), 0x20);
@@ -265,11 +352,42 @@ TEST_F(Launcher, KeysAreCaptured) {
     EXPECT_EQ(capture(Qt::Key_8, Qt::KeypadModifier), 0x68);
     EXPECT_EQ(capture(Qt::Key_Escape), 0x68); // unchanged
     EXPECT_EQ(w.page(), InputPage);
-    find<QAbstractButton>(*page(w), "default_keys")->click();
-    EXPECT_EQ(saved().key_up, 0x26);
+    auto* back = find<QPushButton>(*page(w), "key_back");
+    EXPECT_EQ(back->text(), "Escape");
+    back->click();
+    QTest::keyClick(back, Qt::Key_X);
+    back->click();
+    QTest::keyClick(back, Qt::Key_Escape); // the only action that takes it
+    EXPECT_EQ(w.context().settings.get().bindings[Action::Back].key, 0x1B);
+    find<QAbstractButton>(*page(w), "clear_up")->click();
+    EXPECT_EQ(up->text(), "Not used");
+    find<QAbstractButton>(*page(w), "default_bindings")->click();
+    EXPECT_EQ(saved().bindings, Bindings());
+}
+TEST_F(Launcher, AKeyBelongsToOneAction) {
+    world.install();
+    auto& w = open();
+    w.open_page(InputPage);
+    const auto bindings = [&] { return w.context().settings.get().bindings; };
+    EXPECT_EQ(banner(w), "");
+    auto* left = find<QPushButton>(*page(w), "key_left");
+    left->click();
+    QTest::keyClick(left, Qt::Key_Right);
+    EXPECT_EQ(bindings()[Action::Left].key, 0x27);
+    EXPECT_EQ(bindings()[Action::Right].key, 0);
+    EXPECT_EQ(find<QPushButton>(*page(w), "key_right")->text(), "Not used");
+    EXPECT_TRUE(banner(w).contains("Arrow right") && banner(w).contains("now belongs to"));
+    // A closed list is opened by the arrows, never stepped through: that would strip other actions on the way.
+    auto* pad = find<QComboBox>(*page(w), "pad_accept");
+    pad->setFocus();
+    w.gamepad().press(PadButton::Right);
+    EXPECT_EQ(bindings()[Action::Accept].button, 0);
+    pad->setCurrentIndex(pad->findText("B / Circle (right button)"));
+    EXPECT_EQ(bindings()[Action::Accept].button, 1);
+    EXPECT_EQ(bindings()[Action::Back].button, -1);
 }
 
-// ---- profiles, replays, registration -------------------------------------------------------------------------------
+// ---- profiles, replays, own levels -------------------------------------------------------------------------------
 TEST_F(Launcher, ManagesProfiles) {
     world.install();
     put(world.installer.known[0].game_dir / "gameinf.bin", game_info(7));
@@ -298,34 +416,24 @@ TEST_F(Launcher, ManagesProfiles) {
 TEST_F(Launcher, WatchesReplays) {
     world.install();
     world.directory_arguments = {"--data-dir", world.paths.data.string()};
-    put(world.paths.data / "replays/first.rep", "x");
+    put(world.paths.data / "replays/first.axyreplay", "AXYREPLAY 1\n{\"mode\":1,\"level\":4,\"score\":4200,\"steps\":25000,\"step_ms\":8}\n");
     script(world.binary, "for a in \"$@\"; do echo \"$a\"; done > '" + (world.temp.path / "args").string() + "'");
     auto& w = open();
     EXPECT_FALSE(find<QAbstractButton>(w, "watch")->isEnabled());
     find<QListWidget>(w, "replays")->setCurrentRow(0);
+    EXPECT_TRUE(find<QListWidget>(w, "replays")->item(0)->text().startsWith("Two, level 4 – 4,200 points – 3:20")) << find<QListWidget>(w, "replays")->item(0)->text().toStdString();
     click(w, "watch");
     ASSERT_TRUE(QTest::qWaitFor([&] { return fs::exists(world.temp.path / "args") && !w.game().running(); }));
-    EXPECT_EQ(slurp(world.temp.path / "args"), "--data-dir\n" + world.paths.data.string() + "\n--skip-launcher\n--play-replay\n" + (world.paths.data / "replays/first.rep").string() + "\n");
+    EXPECT_EQ(slurp(world.temp.path / "args"), "--data-dir\n" + world.paths.data.string() + "\n--skip-launcher\n--play-replay\n" + (world.paths.data / "replays/first.axyreplay").string() + "\n");
 }
-TEST_F(Launcher, RegistrationGoesToTheGameOnlyThroughItsInput) {
+TEST_F(Launcher, OwnLevelsArePlayedAsPractice) {
     world.install();
-    const fs::path record = world.temp.path / "outside/input";
-    fs::create_directories(record.parent_path());
-    script(world.binary, "echo \"$@\" > '" + record.string() + ".args'; cat > '" + record.string() + "'; echo 'No.'; exit 3");
+    put(world.paths.data / "levels/My maze.axxlevel", "x");
+    script(world.binary, "for a in \"$@\"; do echo \"$a\"; done > '" + (world.temp.path / "args").string() + "'");
     auto& w = open();
-    w.open_page(InstallationPage);
-    EXPECT_FALSE(find<QAbstractButton>(*page(w), "register")->isEnabled());
-    find<QLineEdit>(*page(w), "registration_name")->setText("Some Körper");
-    find<QLineEdit>(*page(w), "registration_code")->setText("NOT-A-CODE");
-    find<QAbstractButton>(*page(w), "register")->click();
-    ASSERT_TRUE(idle(w));
-    EXPECT_EQ(slurp(record), "Some Körper\nNOT-A-CODE\n");
-    EXPECT_EQ(slurp(record.string() + ".args"), "--register\n");
-    EXPECT_TRUE(banner(w).contains("not accepted") && banner(w).contains("No."));
-    EXPECT_EQ(find<QLineEdit>(*page(w), "registration_code")->text(), "");
-    saved();
-    fs::remove_all(record.parent_path());
-    for (const auto& e : fs::recursive_directory_iterator(world.temp.path)) if (e.is_regular_file()) { EXPECT_FALSE(slurp(e.path()).contains("NOT-A-CODE")) << e.path(); }
+    click(w, "play_level");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return fs::exists(world.temp.path / "args") && !w.game().running(); }));
+    EXPECT_EQ(slurp(world.temp.path / "args"), "--skip-launcher\n--practice\n--custom-level\n" + (world.paths.data / "levels/My maze.axxlevel").string() + "\n");
 }
 
 // ---- the game and its tools ----------------------------------------------------------------------------------------
@@ -457,26 +565,65 @@ TEST_F(Launcher, PagesFitSmallScreens) {
     }
 }
 
+TEST_F(Launcher, ColoursAreReadable) {
+    const auto luminance = [](const QColor& c) {
+        const auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
+    };
+    const auto contrast = [&](const QColor& a, const QColor& b) { const double x = luminance(a), y = luminance(b); return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05); };
+    for (const char* choice : {"light", "dark"}) {
+        apply_theme(choice);
+        const Theme t = theme();
+        for (const auto& back : {t.window, t.surface, t.raised}) {
+            for (const auto& front : {t.text, t.muted, t.accent_text, t.good, t.warn, t.bad}) EXPECT_GE(contrast(front, back), 4.5) << choice << " " << front.name().toStdString() << " on " << back.name().toStdString();
+            for (const auto& outline : {t.control, t.focus}) EXPECT_GE(contrast(outline, back), 3) << choice << " " << outline.name().toStdString() << " on " << back.name().toStdString();
+        }
+        for (const auto& back : {t.accent, t.accent_hover}) EXPECT_GE(contrast(t.on_accent, back), 4.5) << choice;
+        for (const auto& back : {t.sidebar, t.sidebar_active}) EXPECT_GE(contrast(t.sidebar_text, back), 4.5) << choice;
+    }
+}
+TEST_F(Launcher, AFingerScrollsAndTaps) {
+    world.install();
+    auto& w = open();
+    w.resize(1280, 800);
+    w.open_page(GraphicsPage);
+    QTest::qWait(30);
+    auto* area = qobject_cast<QScrollArea*>(page(w));
+    ASSERT_GT(area->verticalScrollBar()->maximum(), 0);
+    std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
+    auto* view = area->viewport();
+    QPoint at(view->width() / 2, view->height() - 80);
+    QTest::touchEvent(view, finger.get()).press(0, at, view);
+    for (int i = 0; i < 12; ++i) { at.ry() -= 30; QTest::qWait(8); QTest::touchEvent(view, finger.get()).move(0, at, view); }
+    QTest::touchEvent(view, finger.get()).release(0, at, view);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return area->verticalScrollBar()->value() > 100; }, 1000)) << area->verticalScrollBar()->value();
+}
+
 // ---- the user's media through the wizard ---------------------------------------------------------------------------
 TEST_F(Launcher, RealMediaThroughTheWizard) {
-    const char* where = std::getenv("AXY_MEDIA_DIR");
-    const fs::path zip = fs::path(where ? std::string(where).substr(0, std::string_view(where).find(':')) : "/nonexistent") / "AirXonix_Win_EN_Full-version.zip";
-    if (!fs::exists(zip)) GTEST_SKIP() << "AXY_MEDIA_DIR does not start with the directory of the archive";
+    const QStringList directories = qEnvironmentVariable("AXY_MEDIA_DIR").split(':', Qt::SkipEmptyParts);
+    fs::path medium; // one with several editions
+    for (const auto& d : directories)
+        for (const auto& file : QDir(d).entryInfoList({"*ilka*"}, QDir::Files))
+            if (kMediaExtensions.contains(file.suffix(), Qt::CaseInsensitive)) medium = fp(file.absoluteFilePath());
+    if (medium.empty()) GTEST_SKIP() << "AXY_MEDIA_DIR names no directory with the Milka CD";
     Services services = world.services();
-    services.installer = native_installer(world.paths, AXY_GAME_PROGRAM);
+    services.installer = native_installer(world.paths);
     MainWindow w(services);
     w.show();
     ASSERT_NE(w.wizard(), nullptr);
-    w.wizard()->open_source(QString::fromStdString(zip));
-    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.context().busy(); }, 20000));
+    w.wizard()->open_source(qs(medium));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.context().busy(); }, 50000));
     ASSERT_EQ(w.wizard()->step(), ImportWizard::Check);
+    const auto boxes = w.centralWidget()->findChildren<QAbstractButton*>("edition");
+    ASSERT_EQ(boxes.size(), 5);
+    for (auto* b : boxes) b->setChecked(b->text().contains("English") || b->text().contains("Slovenian"));
     click(w, "import");
-    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.context().busy(); }, 30000));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.context().busy(); }, 50000));
     EXPECT_EQ(find<QLabel>(w, "result_title")->text(), "Your game is ready");
     ASSERT_TRUE(w.context().ready());
-    EXPECT_TRUE(w.context().services.installer.validate(w.context().settings.get().game_dir, true).ok);
-    EXPECT_EQ(w.context().settings.get().game_dir, fs::canonical(world.paths.installs()) / "airxonix-1.19-en");
-    EXPECT_TRUE(fs::is_regular_file(world.paths.data / "profiles/default/setup.bin"));
+    EXPECT_EQ(w.context().services.installer.list().size(), 2u);
+    for (const auto& i : w.context().services.installer.list()) EXPECT_TRUE(w.context().services.installer.validate(i.game_dir, true).ok);
 }
 
 int main(int argc, char** argv) {

@@ -11,15 +11,15 @@
 
 class QButtonGroup;
 namespace airxonix::launcher {
-// A strip of snake scales along the top edge.
-class Scales : public QWidget {
+// A field seen from the side along the top edge: filled ground on the left, the glowing line that bounds it, a ball.
+class FieldStrip : public QWidget {
 public:
-    explicit Scales(QWidget* parent = nullptr);
+    explicit FieldStrip(QWidget* parent = nullptr);
 protected:
     void paintEvent(QPaintEvent*) override;
 };
 
-// The jungle scene. Text and buttons placed inside sit on its dark left side.
+// The field with a ball. Text and buttons placed inside sit on its dark left side.
 class Hero : public QWidget {
 public:
     explicit Hero(QWidget* parent = nullptr);
@@ -35,6 +35,18 @@ public:
     QSize sizeHint() const override { return {54, 32}; }
 protected:
     void paintEvent(QPaintEvent*) override;
+};
+
+// Check box with a second line of text; the whole row can be clicked or tapped.
+class CheckRow : public QAbstractButton {
+public:
+    CheckRow(const QString& title, const QString& detail, QWidget* parent = nullptr);
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return {160, sizeHint().height()}; }
+protected:
+    void paintEvent(QPaintEvent*) override;
+private:
+    QString detail_;
 };
 
 // Combo box painted in the theme. Ignores the wheel unless focused, so scrolling a page changes nothing.
@@ -103,4 +115,5 @@ void show_problem(QWidget* parent, const QString& headline, const QString& detai
 void ask(QWidget* parent, const QString& question, const QString& detail, const QString& yes, std::function<void()> on_yes);
 void open_folder(const std::filesystem::path&); // creates it first, so an empty save folder opens too
 void clear_layout(QLayout*);                    // deletes the widgets and layouts in it
+void scroll_by_touch(QAbstractScrollArea*);     // a finger moves the content, as on a phone
 } // namespace airxonix::launcher

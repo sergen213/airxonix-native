@@ -29,6 +29,7 @@ public:
     std::filesystem::path level_dir() const { return services.paths.data / "levels"; }
     QStringList game_arguments(QStringList) const; // with the launcher's own --config-dir and --data-dir
     void use_installation(const installer::Installation&); // validates (sizes only), selects and stores it
+    void choose_another_installation();                   // after the active one was removed
     void set_validation(installer::Validation);
 
     // Work that must not be interrupted by a rebuild of the window (language, theme).
@@ -63,6 +64,7 @@ struct SharedProgress {
     std::mutex mutex;
     installer::Progress value{};
     std::atomic<bool> cancel = false;
+    std::atomic<int> part = 0; // which of several editions
     void set(const installer::Progress& p) { const std::lock_guard lock(mutex); value = p; }
     installer::Progress get() { const std::lock_guard lock(mutex); return value; }
 };

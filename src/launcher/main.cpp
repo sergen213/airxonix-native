@@ -56,11 +56,11 @@ int main(int argc, char** argv) {
     }
     axy::log::open_file(paths.state / "logs" / "airxonix-launcher.log");
     const fs::path game = find_program("airxonix-native", "app");
-    axy::installer::Installer(airxonix::game_description(game), paths).remove_stale_staging();
+    axy::installer::Installer(airxonix::game_description(), paths).remove_stale_staging();
 
     int result = 0;
     {
-        MainWindow window({paths, native_installer(paths, game), game, find_program("airxonix-editor", "editor"), directories});
+        MainWindow window({paths, native_installer(paths), game, find_program("airxonix-editor", "editor"), directories});
         const bool wants_import = arguments.isSet(import);
         const bool direct = !wants_import && !arguments.isSet(show) && (arguments.isSet(skip) || window.context().settings.get().skip_launcher);
         if (direct && window.context().ready()) {

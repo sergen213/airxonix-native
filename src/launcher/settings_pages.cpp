@@ -47,11 +47,12 @@ Choice* resolution_choice(Context& context) {
     return box;
 }
 
-Choice* level(Context& context, Level R::* member, bool may_be_off = true) {
+Choice* level(Context& context, Field<Level> f, bool may_be_off = true) {
     std::vector<Option<Level>> all{{P::tr("Off"), Level::Off}, {P::tr("Low"), Level::Low}, {P::tr("Medium"), Level::Medium}, {P::tr("High"), Level::High}, {P::tr("Ultra"), Level::Ultra}};
     if (!may_be_off) all.erase(all.begin());
-    return bind_choice(context, field(member), all);
+    return bind_choice(context, f, all);
 }
+Choice* level(Context& context, Level R::* member, bool may_be_off = true) { return level(context, field(member), may_be_off); }
 bool enhanced(const Settings& s) { return s.graphics.enhanced; }
 bool traced(const Settings& s) { return s.graphics.enhanced && (s.graphics.rt_shadows || s.graphics.rt_reflections || s.graphics.rt_ambient_occlusion || s.graphics.rt_indirect); }
 
@@ -91,9 +92,9 @@ QWidget* make_display_page(Context& context) {
     page->body->addWidget(window);
 
     auto* picture = new Card(P::tr("Picture"));
-    picture->add_row(P::tr("Aspect ratio"), P::tr("Wide shows more of the jungle and never stretches the picture."),
+    picture->add_row(P::tr("Aspect ratio"), P::tr("Wide shows more of the surroundings; the field keeps its size and is never stretched."),
                      bind_choice(context, field(&Settings::aspect, true), {{P::tr("Original 4:3"), Aspect::Original}, {P::tr("Wide, fill the screen"), Aspect::Wide}}));
-    picture->add_row(P::tr("Interface scale"), P::tr("Size of the information added on top of the game."), bind_slider(context, field(&Settings::ui_scale), 100, 50, 300, 10, percent_format()));
+    picture->add_row(P::tr("Interface scale"), P::tr("Size of the texts this program adds on top of the game."), bind_slider(context, field(&Settings::ui_scale), 100, 50, 300, 10, percent_format()));
     page->body->addWidget(picture);
 
     auto* smooth = new Card(P::tr("Speed and graphics card"));
@@ -115,12 +116,21 @@ QWidget* make_display_page(Context& context) {
     hdr->add_row(P::tr("HDR output"), P::tr("Used when the screen and the desktop offer it; otherwise the picture stays as it is."), on);
     const auto nits = P::tr("%1 nits");
     const auto wants_hdr = [](const Settings& s) { return s.graphics.hdr; };
+    auto* automatic = new Toggle;
+    automatic->setObjectName("hdr_automatic");
+    follow(context, automatic, [&context, automatic] { const auto& g = context.settings.get().graphics; automatic->setChecked(g.reference_white == 0 && g.peak_white == 0); automatic->update(); });
+    QObject::connect(automatic, &QAbstractButton::toggled, automatic, [&context](bool on) { context.settings.change_look([on](Settings& s) { s.graphics.reference_white = on ? 0 : 203; s.graphics.peak_white = on ? 0 : 1000; }); });
+    enable_when(context, automatic, wants_hdr);
+    hdr->add_row(P::tr("Brightness from the screen"), P::tr("Uses what the screen reports. Turn it off to set both values yourself."), automatic);
+    const auto by_hand = [](const Settings& s) { return s.graphics.hdr && (s.graphics.reference_white > 0 || s.graphics.peak_white > 0); };
     for (const auto& [title, text, control] : {std::tuple{P::tr("Paper white"), P::tr("Brightness of a white page."), bind_slider(context, field(&R::reference_white), 1, 80, 500, 10, nits)},
-                                               {P::tr("Peak brightness"), P::tr("The brightest your screen can show."), bind_slider(context, field(&R::peak_white), 1, 200, 4000, 50, nits)},
-                                               {P::tr("Menu brightness"), QString(), bind_slider(context, field(&R::ui_brightness), 100, 25, 400, 5, percent_format())}}) {
-        enable_when(context, control, wants_hdr);
+                                               {P::tr("Peak brightness"), P::tr("The brightest your screen can show."), bind_slider(context, field(&R::peak_white), 1, 200, 4000, 50, nits)}}) {
+        enable_when(context, control, by_hand);
         hdr->add_row(title, text, control);
     }
+    auto* menu = bind_slider(context, field(&R::ui_brightness), 100, 25, 400, 5, percent_format());
+    enable_when(context, menu, wants_hdr);
+    hdr->add_row(P::tr("Menu brightness"), {}, menu);
     page->body->addWidget(hdr);
     return page;
 }
@@ -136,22 +146,23 @@ QWidget* make_graphics_page(Context& context) {
     mode->setObjectName("enhanced");
     follow(context, mode, [&context, mode] { mode->set_index(context.settings.get().graphics.enhanced); });
     mode->on_change([&context](int i) { field(&R::enhanced).write(context, i == 1); });
-    basic->add_row(P::tr("Drawing"), P::tr("Original draws exactly what the game drew in 2001; Enhanced adds modern light and materials."), mode);
+    basic->add_row(P::tr("Drawing"), P::tr("Original draws exactly what the game drew in 2001; Enhanced adds modern light and materials. A key can switch between them while you play; see Input."), mode);
     auto* smooth = bind_toggle(context, field(&R::smooth));
     smooth->setObjectName("smooth");
     basic->add_row(P::tr("Smooth motion"), P::tr("Fills in pictures between the steps of the game on fast screens."), smooth);
-    auto* snake = bind_choice(context, field(&Settings::snake, true), {{P::tr("Original segments"), SnakeStyle::Original}, {P::tr("Smooth segments"), SnakeStyle::Smooth}, {P::tr("One curved body"), SnakeStyle::Curved}});
-    snake->setObjectName("snake");
-    basic->add_row(P::tr("Snake body"), P::tr("The path of the snake is always the game's own."), snake);
     page->body->addWidget(basic);
 
     auto* detail = new Card(P::tr("Detail"));
     look_row(context, detail, "textures", P::tr("Textures"), P::tr("High and Ultra make sharper copies of the pictures once and keep them on disk."), level(context, &R::textures));
     look_row(context, detail, "geometry", P::tr("Shapes"), P::tr("Rounds off the angular models of the original."), level(context, &R::geometry));
-    look_row(context, detail, "materials", P::tr("Materials"), P::tr("How skin, stone, leaves and fruit catch the light."), level(context, &R::materials));
-    look_row(context, detail, "vegetation", P::tr("Plants"), P::tr("Wind, and light through the leaves."), level(context, &R::vegetation));
-    look_row(context, detail, "particles", P::tr("Particles"), {}, level(context, &R::particles));
+    look_row(context, detail, "materials", P::tr("Materials"), P::tr("How balls, mines, bonuses and the ground catch the light."), level(context, &R::materials));
+    look_row(context, detail, "particles", P::tr("Particles"), P::tr("Sparks, smoke and dust."), level(context, &R::particles));
     page->body->addWidget(detail);
+
+    auto* play = new Card(P::tr("Line and filled areas"));
+    look_row(context, play, "trail", P::tr("Glowing line"), P::tr("Light along the line you are drawing. It lies exactly where the balls can hit it."), level(context, field(&Settings::trail, true)));
+    look_row(context, play, "capture", P::tr("Filled areas"), P::tr("A short shimmer over ground you have just filled. Area, score and time are the game's own."), level(context, field(&Settings::capture, true)));
+    page->body->addWidget(play);
 
     auto* light = new Card(P::tr("Light and shadow"));
     look_row(context, light, "lighting", P::tr("Dynamic light"), {}, level(context, &R::lighting));
@@ -160,9 +171,9 @@ QWidget* make_graphics_page(Context& context) {
     look_row(context, light, "emissive", P::tr("Glowing things"), {}, bind_slider(context, field(&R::emissive), 100, 0, 400, 10, percent_format()));
     look_row(context, light, "shadows", P::tr("Shadows"), {}, level(context, &R::shadows));
     look_row(context, light, "contact_shadows", P::tr("Contact shadows"), P::tr("Small dark edges where things touch the ground."), bind_toggle(context, field(&R::contact_shadows)));
-    look_row(context, light, "ambient_occlusion", P::tr("Ambient occlusion"), P::tr("Softer light in corners and under leaves."), level(context, &R::ambient_occlusion));
-    look_row(context, light, "indirect", P::tr("Indirect light"), P::tr("Light that bounces off the ground and the snake."), level(context, &R::indirect));
-    look_row(context, light, "reflections", P::tr("Reflections"), {}, level(context, &R::reflections));
+    look_row(context, light, "ambient_occlusion", P::tr("Ambient occlusion"), P::tr("Softer light in corners, at the edges of the field and under the balls."), level(context, &R::ambient_occlusion));
+    look_row(context, light, "indirect", P::tr("Indirect light"), P::tr("Light that bounces off the ground and the balls."), level(context, &R::indirect));
+    look_row(context, light, "reflections", P::tr("Reflections"), P::tr("Shiny things mirror their surroundings."), level(context, &R::reflections));
     page->body->addWidget(light);
 
     auto* sharp = new Card(P::tr("Sharpness"));
@@ -176,6 +187,17 @@ QWidget* make_graphics_page(Context& context) {
     upscaler->setObjectName("upscaler");
     enable_when(context, upscaler, [](const Settings& s) { return s.graphics.render_scale < 1; });
     sharp->add_row(P::tr("Upscaling"), P::tr("Used when the render scale is below 100 %."), upscaler);
+    look_row(context, sharp, "dynamic_resolution", P::tr("Dynamic resolution"), P::tr("Draws the scene smaller for a moment when the graphics card falls behind. Texts stay sharp."), bind_toggle(context, field(&R::dynamic_resolution)));
+    const auto adapts = [](const Settings& s) { return s.graphics.enhanced && s.graphics.dynamic_resolution; };
+    auto* target = bind_choice<float>(context, field(&R::target_frame_ms), {{P::tr("%1 frames per second").arg(30), 33.3f}, {P::tr("%1 frames per second").arg(40), 25.f}, {P::tr("%1 frames per second").arg(60), 16.6f}, {P::tr("%1 frames per second").arg(90), 11.1f}, {P::tr("%1 frames per second").arg(120), 8.3f}, {P::tr("%1 frames per second").arg(144), 6.9f}},
+        [](const float& ms) { return P::tr("%1 frames per second").arg(qRound(1000 / ms)); });
+    target->setObjectName("target_frame_ms");
+    enable_when(context, target, adapts);
+    sharp->add_row(P::tr("Frame rate to keep"), {}, target);
+    auto* lowest = bind_slider(context, field(&R::lowest_scale), 100, 40, 100, 5, percent_format());
+    lowest->setObjectName("lowest_scale");
+    enable_when(context, lowest, adapts);
+    sharp->add_row(P::tr("Smallest scale"), P::tr("Share of the render scale that is always kept."), lowest);
     look_row(context, sharp, "sharpening", P::tr("Sharpening"), {}, bind_slider(context, field(&R::sharpening), 100, 0, 100, 5, percent_format()));
     page->body->addWidget(sharp);
 
@@ -192,7 +214,7 @@ QWidget* make_graphics_page(Context& context) {
     comfort->add_row(P::tr("Fewer effects"), P::tr("A calmer picture. Kept when the preset changes."), effects);
     auto* flashing = bind_toggle(context, field(&R::reduced_flashing));
     flashing->setObjectName("reduced_flashing");
-    comfort->add_row(P::tr("Less flashing"), P::tr("Softens lightning and other sudden light. Kept when the preset changes."), flashing);
+    comfort->add_row(P::tr("Less flashing"), P::tr("Softens flashes and other sudden light. Kept when the preset changes."), flashing);
     page->body->addWidget(comfort);
     return page;
 }
@@ -210,15 +232,15 @@ QWidget* make_raytracing_page(Context& context) {
     enable_when(context, all, enhanced);
     effects->add_row(P::tr("Ray tracing"), P::tr("Part of the Enhanced picture."), all);
     look_row(context, effects, "rt_shadows", P::tr("Shadows"), P::tr("Exact shapes with soft edges."), bind_toggle(context, field(&R::rt_shadows)));
-    look_row(context, effects, "rt_reflections", P::tr("Reflections"), {}, bind_toggle(context, field(&R::rt_reflections)));
-    look_row(context, effects, "rt_ambient_occlusion", P::tr("Ambient occlusion"), {}, bind_toggle(context, field(&R::rt_ambient_occlusion)));
-    look_row(context, effects, "rt_indirect", P::tr("Indirect light"), P::tr("The most demanding of the four."), bind_toggle(context, field(&R::rt_indirect)));
+    look_row(context, effects, "rt_reflections", P::tr("Reflections"), P::tr("Balls, mines and your craft mirror each other."), bind_toggle(context, field(&R::rt_reflections)));
+    look_row(context, effects, "rt_ambient_occlusion", P::tr("Ambient occlusion"), P::tr("Finer shade in corners and under the balls."), bind_toggle(context, field(&R::rt_ambient_occlusion)));
+    look_row(context, effects, "rt_indirect", P::tr("Indirect light"), P::tr("Colour that passes from the ground to the balls. The most demanding of the four."), bind_toggle(context, field(&R::rt_indirect)));
     page->body->addWidget(effects);
     auto* quality = new Card(P::tr("Quality"));
     auto* rays = level(context, &R::rt_quality, false);
     rays->setObjectName("rt_quality");
     enable_when(context, rays, traced);
-    quality->add_row(P::tr("Number of rays"), {}, rays);
+    quality->add_row(P::tr("Number of rays"), P::tr("More rays are finer and slower."), rays);
     auto* denoise = bind_toggle(context, field(&R::denoise));
     denoise->setObjectName("denoise");
     enable_when(context, denoise, traced);
@@ -234,9 +256,12 @@ QWidget* make_audio_page(Context& context) {
     master->setObjectName("master_volume");
     volume->add_row(P::tr("Overall"), {}, master);
     volume->add_row(P::tr("Music"), {}, bind_slider(context, field(&Settings::music_volume), 0, 100, 5, percent_format()));
-    volume->add_row(P::tr("Sound effects"), P::tr("These come on top of the volumes set inside the game."), bind_slider(context, field(&Settings::effects_volume), 0, 100, 5, percent_format()));
+    volume->add_row(P::tr("Sound effects"), P::tr("With the spoken comments. All three come on top of the volumes set inside the game."), bind_slider(context, field(&Settings::effects_volume), 0, 100, 5, percent_format()));
     page->body->addWidget(volume);
     auto* output = new Card(P::tr("Output"));
+    auto* sound = bind_choice(context, field(&Settings::sound_output), {{P::tr("Original"), SoundOutput::Original}, {P::tr("Clean"), SoundOutput::Clean}, {P::tr("Headphones"), SoundOutput::Headphones}});
+    sound->setObjectName("sound_output");
+    output->add_row(P::tr("Sound"), P::tr("Original mixes in 8 bits as in 2001. Clean mixes the same sounds without the noise. Headphones places them around you."), sound);
     std::vector<Option<std::string>> devices{{P::tr("System default"), {}}};
     for (const auto& name : playback_devices()) devices.push_back({name, name.toStdString()});
     output->add_row(P::tr("Audio device"), P::tr("System default follows the choice in your desktop settings."),

@@ -1,11 +1,15 @@
 #pragma once
 #include "launcher/controls.h"
+#include "launcher/level_groups.h"
 
 namespace airxonix::launcher {
 enum PageId { PlayPage, InstallationPage, DisplayPage, GraphicsPage, RayTracingPage, AudioPage, InputPage, ProfilesPage, ToolsPage, DiagnosticsPage, PageCount };
 struct PageInfo { QString name; const char* icon; };
 PageInfo page_info(PageId);
 QWidget* make_page(PageId, Context&);
+
+// The edition's own name of a group ("type of game"), or its number when the edition cannot be read.
+QString level_group_name(const std::vector<LevelGroup>&, size_t group);
 
 QWidget* make_play_page(Context&);
 QWidget* make_installation_page(Context&);

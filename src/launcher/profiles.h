@@ -14,13 +14,12 @@ struct SaveFile {
     enum class Status {
         Good,
         Short,      // the game would silently replace it with defaults
-        OtherGame,  // written by AirXonix, whose files have the same names
-        Unchecked,  // no known size; copied as it is
+        OtherGame,  // written by another game of AxySoft, whose files have the same names
     };
     std::string name;
     uint64_t size = 0;
     Status status = Status::Good;
-    bool usable() const { return status == Status::Good || status == Status::Unchecked; }
+    bool usable() const { return status == Status::Good; }
 };
 std::vector<SaveFile> read_saves(const std::filesystem::path& dir); // the original game's save files in a directory
 
@@ -35,10 +34,10 @@ struct Profile {
 struct Backup { std::filesystem::path path; std::string profile, time /* "20261223-154210", UTC */, reason; };
 
 struct Score { std::string player; uint32_t points = 0; };
-inline constexpr std::array<const char*, 6> kModeNames{"Stroll", "Thicket", "Rainforest", "Park", "Woodlot", "Jungle"};
-using HighScores = std::array<std::vector<Score>, kModeNames.size()>; // unused lines are left out
+inline constexpr size_t kLevelGroupCount = 5; // in every known edition; their names: read_level_groups()
+using HighScores = std::array<std::vector<Score>, kLevelGroupCount>; // unused lines are left out
 std::optional<HighScores> read_high_scores(const std::filesystem::path& profile_dir);
-struct SavedGame { int slot = 0; uint32_t mode = 0, level = 0; int32_t score = 0, lives = 0; };
+struct SavedGame { int slot = 0; uint32_t group = 0, level = 0; int32_t score = 0, lives = 0; };
 std::vector<SavedGame> read_saved_games(const std::filesystem::path& profile_dir);
 
 enum class ProfileError { None, BadName, Exists, NotFound, NothingFound, NotABackup, Damaged, Io };

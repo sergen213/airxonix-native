@@ -130,7 +130,7 @@ void MainWindow::open_wizard(const QString& source) {
     auto* layout = new QVBoxLayout(root);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(new Scales);
+    layout->addWidget(new FieldStrip);
     wizard_ = new ImportWizard(context_);
     layout->addWidget(wizard_, 1);
     auto* foot = new QHBoxLayout;
@@ -188,7 +188,7 @@ QWidget* MainWindow::build_shell() {
     auto* all = new QVBoxLayout(root);
     all->setContentsMargins(0, 0, 0, 0);
     all->setSpacing(0);
-    all->addWidget(new Scales);
+    all->addWidget(new FieldStrip);
     auto* columns = new QHBoxLayout;
     columns->setSpacing(0);
     all->addLayout(columns, 1);

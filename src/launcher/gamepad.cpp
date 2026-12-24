@@ -106,7 +106,7 @@ void GamepadNavigator::press(PadButton button) {
     case PadButton::Left: case PadButton::Right: {
         const bool right = button == PadButton::Right;
         if (qobject_cast<QSlider*>(focus) || qobject_cast<QLineEdit*>(focus) || focus->property("segment").isValid()) return send_key(focus, right ? Qt::Key_Right : Qt::Key_Left);
-        if (auto* box = qobject_cast<QComboBox*>(focus)) return box->setCurrentIndex(std::clamp(box->currentIndex() + (right ? 1 : -1), 0, box->count() - 1));
+        if (auto* box = qobject_cast<QComboBox*>(focus); box && !box->property("opens_only").toBool()) return box->setCurrentIndex(std::clamp(box->currentIndex() + (right ? 1 : -1), 0, box->count() - 1));
         if (dialog) return step(right);
         if (right) emit focus_content(); else emit focus_sidebar();
         return;

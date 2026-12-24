@@ -1,8 +1,6 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QLineEdit>
-#include <QProcess>
 #include <QProgressBar>
 #include "launcher/import_wizard.h"
 #include "launcher/media.h"
@@ -33,29 +31,34 @@ public:
         verify_->setObjectName("verify");
         repair_ = button(tr("Repair"), "tools");
         repair_->setObjectName("repair");
-        repair_other_ = button(tr("Repair from another file…"));
+        repair_other_ = button(tr("Import again from…"), "disc");
+        repair_other_->setObjectName("reimport");
         open_ = button(tr("Open game folder"), "folder");
-        auto* open_profile = button(tr("Open profile folder"), "folder");
+        auto* open_profile = button(tr("Open save folder"), "folder");
         cancel_ = button(tr("Cancel"));
         cancel_->hide();
         current->body->addLayout(button_row({verify_, repair_, repair_other_, open_, open_profile, cancel_}));
         body->addWidget(current);
 
-        list_card_ = new Card(tr("Other copies"));
+        list_card_ = new Card(tr("Installed editions"));
         list_ = new QVBoxLayout;
         list_card_->body->addLayout(list_);
+        space_ = text_label({}, "muted");
+        list_card_->body->addWidget(space_);
         body->addWidget(list_card_);
 
         auto* add = new Card(tr("Add or change"));
         import_ = button(tr("Import…"), "disc");
         import_->setObjectName("import_another");
-        add->add_row(tr("Import the original installer, an archive or a disc image"), tr("Adds another copy. Existing imports are never overwritten."), import_);
+        add->add_row(tr("Import a CD, a disc image, an archive or an installer"), tr("Adds more editions beside the ones you have."), import_);
         folder_ = button(tr("Choose folder…"));
-        add->add_row(tr("Use another game folder"), tr("Switch to an installed copy or an earlier import. It is used where it is."), folder_);
+        add->add_row(tr("Use another game folder"), tr("An installed copy or an earlier import. It is used where it is and never changed."), folder_);
         search_ = button(tr("Search"));
         add->add_row(tr("Search this computer"), tr("Looks in Wine, Lutris, Bottles and PlayOnLinux and on connected Windows drives."), search_);
         body->addWidget(add);
-        body->addWidget(registration_card());
+        auto* registration = new Card(tr("Registration"));
+        registration->body->addWidget(text_label(tr("AirXonix 1.37 never asks for a name or a code and has no place to enter one. All five groups with 82 levels, saving and the high scores are available.")));
+        body->addWidget(registration);
 
         connect(verify_, &QPushButton::clicked, this, [this] { verify(); });
         connect(repair_, &QPushButton::clicked, this, [this] {
@@ -69,7 +72,7 @@ public:
         connect(open_profile, &QPushButton::clicked, this, [this] { open_folder(context_.save_dir()); });
         connect(cancel_, &QPushButton::clicked, this, [this] { if (progress_) { progress_->cancel = true; cancel_->setEnabled(false); } });
         connect(import_, &QPushButton::clicked, this, [this] { emit context_.wizard_requested({}); });
-        connect(folder_, &QPushButton::clicked, this, [this] { pick_folder(this, tr("Choose the folder that contains AirXonix.exe"), QDir::homePath(), [this](const QString& d) { use(fp(d)); }); });
+        connect(folder_, &QPushButton::clicked, this, [this] { pick_folder(this, tr("Choose the folder that contains program.exe"), QDir::homePath(), [this](const QString& d) { use(fp(d)); }); });
         connect(search_, &QPushButton::clicked, this, [this] {
             run_async(context_, this, context_.services.installer.detect_external, [this](std::vector<installer::Installation> found) {
                 detected_ = std::move(found);
@@ -93,54 +96,6 @@ public:
     ~InstallationView() override { if (progress_) progress_->cancel = true; }
 
 private:
-    // Name and code go to the game's own check on its standard input. They are not kept, not shown and not logged here.
-    Card* registration_card() {
-        auto* card = new Card(tr("Registration"));
-        card->body->addWidget(text_label(tr("If you have registered AirXonix, enter the name and the code from AxySoft. The game checks them itself, exactly as it did on Windows; the launcher does not keep them."), "muted"));
-        name_ = new QLineEdit;
-        name_->setObjectName("registration_name");
-        code_ = new QLineEdit;
-        code_->setObjectName("registration_code");
-        code_->setEchoMode(QLineEdit::PasswordEchoOnEdit);
-        code_->setInputMethodHints(Qt::ImhNoPredictiveText | Qt::ImhSensitiveData | Qt::ImhNoAutoUppercase);
-        for (auto* e : {name_, code_}) e->setMinimumWidth(300);
-        card->add_row(tr("Name"), {}, name_);
-        card->add_row(tr("Code"), {}, code_);
-        register_ = button(tr("Register"));
-        register_->setObjectName("register");
-        card->body->addLayout(button_row({register_}));
-        for (auto* e : {name_, code_}) connect(e, &QLineEdit::textChanged, this, [this] { refresh_buttons(); });
-        connect(code_, &QLineEdit::returnPressed, register_, &QPushButton::click);
-        connect(register_, &QPushButton::clicked, this, [this] { register_game(); });
-        return card;
-    }
-
-    void register_game() {
-        if (context_.busy()) return;
-        context_.settings.flush();
-        QByteArray input = name_->text().trimmed().toUtf8() + '\n' + code_->text().trimmed().toUtf8() + '\n';
-        name_->clear();
-        code_->clear();
-        auto* process = new QProcess(this);
-        context_.begin_job();
-        const auto end = [this, process](Tone tone, const QString& headline, const QString& detail) {
-            process->deleteLater();
-            context_.end_job();
-            banner_->show_message(tone, headline, detail);
-        };
-        connect(process, &QProcess::finished, this, [end, process](int code, QProcess::ExitStatus status) {
-            const QString answer = QString::fromUtf8(process->readAllStandardOutput()).trimmed().left(500);
-            if (status == QProcess::CrashExit) end(Tone::Bad, tr("The game stopped unexpectedly"), {});
-            else if (code == 0) end(Tone::Good, tr("The game has accepted the registration"), answer);
-            else end(Tone::Bad, tr("The game has not accepted the registration"), answer.isEmpty() ? tr("Check the name and the code letter by letter.") : answer);
-        });
-        connect(process, &QProcess::errorOccurred, this, [this, end](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) end(Tone::Bad, tr("The game could not be started"), qs(context_.services.game_binary)); });
-        process->start(qs(context_.services.game_binary), context_.game_arguments({"--register"}));
-        process->write(input);
-        process->closeWriteChannel();
-        input.fill('\0');
-    }
-
     void refresh() {
         const auto& s = context_.state;
         if (s.installation) {
@@ -148,27 +103,55 @@ private:
             const auto& v = s.validation.version;
             const Condition condition = s.condition();
             QStringList lines;
-            lines << QString::fromStdString(v.label.empty() ? i.version.label : v.label) + " – " + (condition == Condition::Damaged ? tr("damaged") : condition == Condition::Unsupported ? tr("not supported") : tr("supported"));
+            lines << edition_name(v.label.empty() ? i.version : v) + " – " + (condition == Condition::Damaged ? tr("damaged") : condition == Condition::Unsupported ? tr("not supported") : tr("supported"));
             lines << tr("Folder: %1").arg(qs(i.game_dir));
             lines << (i.managed ? tr("Imported by this program: %1").arg(QLocale().toString(QDateTime::fromString(QString::fromStdString(i.imported_at), Qt::ISODate).toLocalTime(), QLocale::ShortFormat)) : tr("Used in place, not managed by this program"));
             lines << (has_music(i.game_dir) ? tr("Music and sounds: complete") : tr("Music and sounds: missing"));
             facts_->setText(lines.join('\n'));
         } else facts_->setText(tr("No game files yet. Import them to play."));
         clear_layout(list_);
-        auto all = context_.services.installer.list();
+        row_buttons_.clear();
+        const auto installed = context_.services.installer.list();
+        auto all = installed;
         for (const auto& d : detected_)
             if (std::ranges::none_of(all, [&](const auto& k) { return k.game_dir == d.game_dir; })) all.push_back(d);
-        int shown = 0;
-        for (const auto& i : all) {
-            if (s.installation && i.game_dir == s.installation->game_dir) continue;
-            auto* row = new Card;
-            auto* pick = button(tr("Use"));
-            row->add_row(QString::fromStdString(i.version.label), qs(i.game_dir), pick);
+        uint64_t used = 0;
+        for (size_t n = 0; n < all.size(); ++n) {
+            const auto& i = all[n];
+            const bool active = s.installation && i.game_dir == s.installation->game_dir, known = n < installed.size();
+            const QString name = edition_name(i.version);
+            QStringList detail{qs(i.game_dir)};
+            if (i.managed) {
+                const uint64_t size = directory_size(i.game_dir);
+                used += size;
+                detail << human_size(size);
+            } else detail << (known ? tr("used where it is") : tr("found on this computer"));
+            auto* buttons = new QWidget;
+            auto* row = new QHBoxLayout(buttons);
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(8);
+            auto* pick = button(active ? tr("In use") : tr("Use"), active ? "check" : nullptr);
+            pick->setObjectName("use_edition");
+            pick->setAccessibleName(QString("%1: %2").arg(pick->text(), name));
+            pick->setProperty("active", active);
+            row->addWidget(pick);
+            row_buttons_.push_back(pick);
             connect(pick, &QPushButton::clicked, this, [this, dir = i.game_dir] { use(dir); });
-            list_->addWidget(row);
-            ++shown;
+            if (known) {
+                auto* remove = button(i.managed ? tr("Remove…") : tr("Forget…"));
+                remove->setObjectName("remove_edition");
+                remove->setAccessibleName(QString("%1: %2").arg(remove->text(), name));
+                row->addWidget(remove);
+                row_buttons_.push_back(remove);
+                connect(remove, &QPushButton::clicked, this, [this, i] { ask_remove(i); });
+            }
+            auto* line = new Card;
+            line->add_row(name, detail.join(" – "), buttons);
+            list_->addWidget(line);
         }
-        list_card_->setVisible(shown > 0);
+        const auto free = free_space(context_.services.paths.installs());
+        space_->setText(tr("Imported editions use %1.").arg(human_size(used)) + (free ? " " + tr("Free on that drive: %1.").arg(human_size(*free)) : QString()));
+        list_card_->setVisible(!all.empty());
         refresh_buttons();
     }
 
@@ -181,7 +164,27 @@ private:
         }
         open_->setEnabled(have);
         for (auto* b : {import_, folder_, search_}) b->setEnabled(idle);
-        register_->setEnabled(idle && context_.ready() && !name_->text().trimmed().isEmpty() && !code_->text().trimmed().isEmpty());
+        for (auto* b : row_buttons_) b->setEnabled(idle && !b->property("active").toBool());
+    }
+
+    static uint64_t directory_size(const std::filesystem::path& dir) {
+        uint64_t size = 0;
+        std::error_code ec, one;
+        for (std::filesystem::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) if (it->is_regular_file(one)) size += it->file_size(one);
+        return size;
+    }
+
+    void ask_remove(const installer::Installation& i) {
+        ask(this, i.managed ? tr("Remove “%1”?").arg(edition_name(i.version)) : tr("Forget “%1”?").arg(edition_name(i.version)),
+            i.managed ? tr("The imported files are deleted from this computer. Your original, your saved games and your high scores stay; you can import the edition again at any time.") : tr("The launcher no longer lists the folder. Nothing in it is touched."),
+            i.managed ? tr("Remove") : tr("Forget"), [this, i] {
+            run_async(context_, this, [remove = context_.services.installer.remove, i] { return remove(i); }, [this, i](const installer::Result& r) {
+                const bool was_active = context_.state.installation && context_.state.installation->game_dir == i.game_dir;
+                if (r && was_active) context_.choose_another_installation(); else refresh();
+                if (!r) banner_->show_message(Tone::Bad, error_headline(r.error), error_detail(r.error, r.message));
+                else banner_->show_message(r.message.empty() ? Tone::Good : Tone::Warn, i.managed ? tr("The edition was removed") : tr("The folder was forgotten"), QString::fromStdString(r.message));
+            });
+        });
     }
 
     void use(const std::filesystem::path& dir) {
@@ -195,7 +198,7 @@ private:
 
     void show_validation(const installer::Validation& v) {
         const Condition condition = condition_of(v);
-        if (condition == Condition::Unsupported) return banner_->show_message(Tone::Bad, tr("This version of the game is not supported"), tr("Supported is AirXonix 1.19. Import its original installer to play."));
+        if (condition == Condition::Unsupported) return banner_->show_message(Tone::Bad, tr("This version of the game is not supported"), tr("Supported are the known editions of AirXonix 1.37. Import one of them to play."));
         if (v.ok) return banner_->show_message(Tone::Good, tr("All files are in order"), tr("%n files checked.", nullptr, int(v.checked_files)));
         QStringList lines;
         for (const auto& issue : v.issues) {
@@ -206,7 +209,7 @@ private:
         }
         const bool playable = condition == Condition::Playable;
         if (playable) lines << (context_.state.installation && !has_music(context_.state.installation->game_dir) ? tr("The game starts, but without music and sounds.") : tr("The game starts without them, but something may be missing in it."));
-        lines << (context_.state.installation->managed ? tr("Choose Repair to restore them. Profiles are not touched.") : tr("Import the original installer to get a complete copy."));
+        lines << (context_.state.installation->managed ? tr("Choose Repair to restore them. Saved games are not touched.") : tr("Import the original medium to get a complete copy."));
         banner_->show_message(playable ? Tone::Warn : Tone::Bad, tr("%n files have a problem", nullptr, int(v.issues.size())), lines.join('\n'));
     }
 
@@ -229,7 +232,7 @@ private:
         });
     }
 
-    void choose_repair_source() { pick_file(this, tr("Choose the installer, archive or disc image to repair from"), tr("Original media"), kMediaExtensions, [this](const QString& f) { repair(fp(f)); }); }
+    void choose_repair_source() { pick_file(this, tr("Choose the original disc image, archive or installer"), tr("Original media"), kMediaExtensions, [this](const QString& f) { repair(fp(f)); }); }
 
     void repair(const std::filesystem::path& source) {
         progress_ = std::make_shared<SharedProgress>();
@@ -248,10 +251,10 @@ private:
 
     Context& context_;
     Banner* banner_;
-    QLabel *facts_, *job_text_;
+    QLabel *facts_, *job_text_, *space_;
     QProgressBar* bar_;
-    QPushButton *verify_, *repair_, *repair_other_, *open_, *cancel_, *import_, *folder_, *search_, *register_;
-    QLineEdit *name_, *code_;
+    QPushButton *verify_, *repair_, *repair_other_, *open_, *cancel_, *import_, *folder_, *search_;
+    std::vector<QPushButton*> row_buttons_; // of the editions
     Card* list_card_;
     QVBoxLayout* list_;
     QTimer poll_;

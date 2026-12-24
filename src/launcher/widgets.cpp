@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
+#include <QScroller>
 #include <QStyle>
 #include <QTimer>
 #include <QUrl>
@@ -68,26 +69,42 @@ private:
 };
 } // namespace
 
-Scales::Scales(QWidget* parent) : QWidget(parent) { setFixedHeight(18); }
-void Scales::paintEvent(QPaintEvent*) {
+FieldStrip::FieldStrip(QWidget* parent) : QWidget(parent) { setFixedHeight(18); }
+void FieldStrip::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), QColor("#1f6b2b"));
+    QLinearGradient backdrop(0, 0, 0, height());
+    backdrop.setColorAt(0, QColor("#0e3a40"));
+    backdrop.setColorAt(1, QColor("#082226"));
+    p.fillRect(rect(), backdrop);
+    // The edge of the filled ground goes up and down in steps, as lines on the field do.
+    static constexpr struct { double until; int top; } kSteps[] = {{0.08, 6}, {0.15, 11}, {0.27, 4}, {0.36, 9}, {0.45, 13}, {0.58, 7}, {0.66, 12}, {0.74, 9}};
+    QPolygonF edge{{0.0, double(kSteps[0].top)}};
+    for (const auto& step : kSteps) {
+        if (edge.last().y() != step.top) edge << QPointF(edge.last().x(), step.top);
+        edge << QPointF(std::round(step.until * width()) + 0.5, step.top);
+    }
+    const QPointF ball = edge.last() + QPointF(5, 0);
+    QPolygonF ground = edge;
+    ground << QPointF(edge.last().x(), height()) << QPointF(0, height());
+    QLinearGradient green(0, 0, 0, height());
+    green.setColorAt(0, QColor("#4fc06a"));
+    green.setColorAt(1, QColor("#1b6b3c"));
     p.setPen(Qt::NoPen);
-    const double w = 22, h = 12;
-    static const QColor kColors[] = {QColor("#3d9a3f"), QColor("#2c8234"), QColor("#c9d84a"), QColor("#2c8234")};
-    for (int row = -1; row * h / 2 < height() + h; ++row)
-        for (int column = -1; column * w < width() + w; ++column) {
-            const double x = column * w + (row & 1 ? w / 2 : 0), y = row * h / 2;
-            // Every fourth diamond along the middle is bright: the pattern on the back.
-            const QColor color = row == 1 && column % 3 == 0 ? kColors[2] : kColors[(row + column) & 1 ? 1 : 0];
-            p.setBrush(color);
-            p.drawPolygon(QPolygonF({{x + w / 2, y + 1}, {x + w - 1, y + h / 2}, {x + w / 2, y + h - 1}, {x + 1, y + h / 2}}));
-        }
-    QLinearGradient shade(0, 0, 0, height());
-    shade.setColorAt(0, QColor(255, 255, 255, 40));
-    shade.setColorAt(1, QColor(0, 20, 0, 110));
-    p.fillRect(rect(), shade);
+    p.setBrush(green);
+    p.drawPolygon(ground);
+    p.setBrush(Qt::NoBrush);
+    for (const auto& [color, line] : {std::pair{QColor(255, 196, 64, 70), 5.0}, {QColor("#ffd65c"), 1.6}}) {
+        p.setPen(QPen(color, line, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolyline(edge);
+    }
+    QRadialGradient shine(ball - QPointF(1.6, 1.8), 6);
+    shine.setColorAt(0, QColor("#ffe6da"));
+    shine.setColorAt(0.35, QColor("#ff7a4d"));
+    shine.setColorAt(1, QColor("#a62412"));
+    p.setPen(Qt::NoPen);
+    p.setBrush(shine);
+    p.drawEllipse(ball, 5, 5);
 }
 
 Hero::Hero(QWidget* parent) : QWidget(parent) {}
@@ -97,15 +114,15 @@ void Hero::paintEvent(QPaintEvent*) {
     QPainterPath clip;
     clip.addRoundedRect(rect(), 12, 12);
     p.setClipPath(clip);
-    p.fillRect(rect(), QColor("#0d2114"));
+    p.fillRect(rect(), QColor("#0a2529"));
     const int art_height = std::min(height(), width() * 9 / 16);
     const QSize art(art_height * 16 / 9, art_height);
-    if (art_.isNull() || art_.deviceIndependentSize().toSize() != art) art_ = svg_pixmap(":/art/jungle.svg", art, devicePixelRatioF());
+    if (art_.isNull() || art_.deviceIndependentSize().toSize() != art) art_ = svg_pixmap(":/art/field.svg", art, devicePixelRatioF());
     const int x = std::max(width() - art.width(), 190); // cut off on the right rather than run under the text
     p.drawPixmap(x, height() - art.height(), art_);
     QLinearGradient fade(x, 0, x + art.width() * 0.55, 0); // keeps text readable where it meets the picture
-    fade.setColorAt(0, QColor("#0d2114"));
-    fade.setColorAt(1, QColor(13, 33, 20, 0));
+    fade.setColorAt(0, QColor("#0a2529"));
+    fade.setColorAt(1, QColor(10, 37, 41, 0));
     p.fillRect(QRectF(x - 1, 0, art.width() * 0.55 + 1, height()), fade);
 }
 
@@ -132,6 +149,48 @@ void Toggle::paintEvent(QPaintEvent*) {
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), height() / 2.0, height() / 2.0);
     }
+}
+
+CheckRow::CheckRow(const QString& title, const QString& detail, QWidget* parent) : QAbstractButton(parent), detail_(detail) {
+    setCheckable(true);
+    setText(title);
+    setAccessibleName(title);
+    setAccessibleDescription(detail);
+    setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::PointingHandCursor);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+QSize CheckRow::sizeHint() const { return {320, std::max(44, fontMetrics().height() * (detail_.isEmpty() ? 1 : 2) + 14)}; }
+void CheckRow::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const auto& t = theme();
+    if (hasFocus() || underMouse()) {
+        p.setPen(hasFocus() ? QPen(t.focus, 2) : QPen(t.border, 1));
+        p.setBrush(t.raised);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 7, 7);
+    }
+    const QRectF box(10, height() / 2.0 - 12, 24, 24);
+    p.setPen(isChecked() ? QPen(Qt::NoPen) : QPen(t.control, 1.5));
+    p.setBrush(isChecked() ? (isEnabled() ? t.accent : t.border) : t.raised);
+    p.drawRoundedRect(box, 5, 5);
+    if (isChecked()) {
+        p.setPen(QPen(isEnabled() ? t.on_accent : t.muted, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(QPolygonF({box.topLeft() + QPointF(6, 12.5), box.topLeft() + QPointF(10.5, 17), box.topLeft() + QPointF(18.5, 7.5)}));
+    }
+    QRect words = rect().adjusted(46, 6, -10, -6);
+    QFont bold = font();
+    bold.setWeight(QFont::DemiBold);
+    p.setFont(bold);
+    p.setPen(isEnabled() ? t.text : t.muted);
+    if (!detail_.isEmpty()) words.setHeight(words.height() / 2);
+    p.drawText(words, Qt::AlignVCenter | Qt::AlignLeft, QFontMetrics(bold).elidedText(text(), Qt::ElideRight, words.width()));
+    if (detail_.isEmpty()) return;
+    words.translate(0, words.height());
+    p.setFont(font());
+    p.setPen(t.muted);
+    p.drawText(words, Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(detail_, Qt::ElideRight, words.width()));
 }
 
 Choice::Choice(QWidget* parent) : QComboBox(parent) {
@@ -279,6 +338,7 @@ Page::Page(const QString& title, const QString& subtitle, QWidget* parent) : QSc
         body->addLayout(head);
     }
     setWidget(content);
+    scroll_by_touch(this);
 }
 void Page::resizeEvent(QResizeEvent* e) {
     const int side = std::max(e->size().width() < 700 ? 16 : 28, (e->size().width() - 1080) / 2);
@@ -343,5 +403,13 @@ void clear_layout(QLayout* layout) {
         if (item->layout()) clear_layout(item->layout());
         delete item;
     }
+}
+void scroll_by_touch(QAbstractScrollArea* area) {
+    QScroller::grabGesture(area->viewport(), QScroller::TouchGesture);
+    auto* scroller = QScroller::scroller(area->viewport());
+    auto properties = scroller->scrollerProperties();
+    properties.setScrollMetric(QScrollerProperties::HorizontalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
+    properties.setScrollMetric(QScrollerProperties::VerticalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
+    scroller->setScrollerProperties(properties);
 }
 } // namespace airxonix::launcher

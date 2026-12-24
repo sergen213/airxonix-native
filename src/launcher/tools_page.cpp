@@ -19,8 +19,8 @@ public:
         const bool have_editor = fs::exists(context_.services.editor_binary, ec);
         if (!have_editor) banner_->show_message(Tone::Info, tr("The editor is not installed"), qs(context_.services.editor_binary));
         auto* tools = new Card(tr("Editor and inspectors"));
-        for (const auto& [name, title, text] : {std::tuple{"editor", tr("Level editor"), tr("Make new levels and try them out.")}, {"levels", tr("Original levels"), tr("Layout, goals and creatures of every level.")},
-                                                {"resources", tr("Pictures, sounds and models"), QString()}, {"animation", tr("Movement and animation"), tr("Follow the snake step by step.")}, {"replays", tr("Replay inspector"), tr("What happened, moment by moment.")}}) {
+        for (const auto& [name, title, text] : {std::tuple{"custom", tr("Level editor"), tr("Make your own levels and try them out.")}, {"levels", tr("Original levels"), tr("Goals, time, balls and mines of every level.")},
+                                                {"resources", tr("Pictures and sounds"), tr("Everything stored inside your copy.")}, {"meshes", tr("Models"), tr("Balls, mines, bonuses and the craft from every side.")}, {"simulation", tr("Movement and rules"), tr("Follow the balls, the mines and your craft step by step.")}, {"replays", tr("Replay inspector"), tr("What happened in a recorded game, moment by moment.")}}) {
             auto* open = button(tr("Open"));
             open->setObjectName(QString("tool_") + name);
             open->setEnabled(have_editor);

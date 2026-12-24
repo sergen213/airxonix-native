@@ -46,7 +46,14 @@ private:
     void poll_progress();
     void find_media();
     void search_computer();
-    void show_result(const installer::Result&);
+    // What became of one edition.
+    struct Outcome { QString name; installer::Result result; };
+    struct Outcomes { std::vector<Outcome> editions; std::string saves_problem; size_t saves_copied = 0; bool cancelled = false; };
+    std::vector<installer::Edition> chosen_editions() const;
+    void refresh_choice();
+    void look_for_disc();
+    void show_outcomes(const Outcomes&);
+    void activate(size_t outcome);         // use this one and say how it is
     void set_choosing(bool);
     std::filesystem::path destination() const;
 
@@ -56,6 +63,10 @@ private:
     QTimer poll_;
     std::shared_ptr<SharedProgress> progress_;
     installer::MediaInfo info_;
+    std::vector<installer::Installation> installed_;
+    std::vector<QString> working_on_; // names of the editions being imported
+    std::vector<Outcome> outcomes_;
+    QString notes_;
     bool from_media_ = false; // the last result came from an import, so "Try again" returns to Check
 
     // Source
@@ -65,7 +76,11 @@ private:
     QWidget* media_box_;
     std::vector<QWidget*> source_buttons_;
     // Check
-    QLabel *check_facts_, *space_;
+    QLabel *check_facts_, *space_, *saves_text_;
+    Card *editions_card_, *saves_card_;
+    QVBoxLayout* editions_;
+    std::vector<CheckRow*> edition_boxes_;
+    Toggle* copy_saves_;
     Banner* check_banner_;
     QLineEdit* destination_;
     QPushButton *import_, *in_place_;
@@ -75,8 +90,12 @@ private:
     QPushButton* cancel_;
     // Finished
     QLabel *result_icon_, *result_title_, *result_text_;
+    QWidget* active_row_;
+    Choice* active_;
     QPushButton *play_, *open_launcher_, *retry_, *other_, *logs_;
 };
+QString edition_name(const installer::GameVersion&); // in the launcher's language where the edition is known
+std::optional<uint64_t> free_space(std::filesystem::path);
 QString error_headline(installer::Error);
 QString error_detail(installer::Error, const std::string& message, const std::string& other_game = {}); // translated where the cause is known
 extern const QStringList kMediaExtensions;

@@ -40,7 +40,7 @@ void fit(QTableWidget* t, int most) {
 class ProfilesView : public Page {
     Q_DECLARE_TR_FUNCTIONS(ProfilesPage)
 public:
-    explicit ProfilesView(Context& context) : Page(tr("Profiles"), tr("Each profile has its own saved games, options and high scores.")), context_(context) {
+    explicit ProfilesView(Context& context) : Page(tr("Profiles"), tr("Each profile has its own saved games, game options and high scores.")), context_(context) {
         banner_ = new Banner;
         body->addWidget(banner_);
         auto* own = new Card(tr("Your profiles"));
@@ -92,15 +92,14 @@ public:
         auto* scores = new Card(tr("High scores"));
         score_title_ = text_label({}, "muted");
         scores->body->addWidget(score_title_);
-        mode_ = new Choice;
-        mode_->setObjectName("mode");
-        mode_->setAccessibleName(tr("Game mode"));
-        for (const char* m : kModeNames) mode_->addItem(m); // the game's own names
-        scores->body->addWidget(mode_, 0, Qt::AlignLeft);
+        group_ = new Choice;
+        group_->setObjectName("level_group");
+        group_->setAccessibleName(tr("Type of game"));
+        scores->body->addWidget(group_, 0, Qt::AlignLeft);
         scores_ = table({tr("Name"), tr("Score")}, tr("High scores"));
         scores_->setObjectName("scores");
         scores->body->addWidget(scores_);
-        no_scores_ = text_label(tr("No scores in this mode yet."), "muted");
+        no_scores_ = text_label(tr("No scores in this type of game yet."), "muted");
         scores->body->addWidget(no_scores_);
         body->addWidget(scores);
 
@@ -109,7 +108,7 @@ public:
         games->body->addWidget(games_);
         auto* checkpoints = bind_toggle(context_, field(&Settings::checkpoints));
         checkpoints->setObjectName("checkpoints");
-        games->add_row(tr("Checkpoints in practice"), tr("Continue a practice level from the last checkpoint. Such results never enter the profile."), checkpoints);
+        games->add_row(tr("Checkpoints in practice"), tr("Save and load the exact moment of a practice game with two keys, see Input. Such results never enter the profile."), checkpoints);
         body->addWidget(games);
 
         connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { show_details(); });
@@ -168,7 +167,9 @@ public:
             ask(this, tr("Restore this backup?"), tr("The profile “%1” goes back to that state. The present state is backed up first.").arg(QString::fromStdString(chosen.profile)), tr("Restore"),
                 [this, chosen] { finish(context_.profiles.restore(chosen.path, chosen.profile), tr("Backup restored"), chosen.profile); });
         });
-        connect(mode_, &QComboBox::currentIndexChanged, this, [this] { show_scores(); });
+        connect(group_, &QComboBox::currentIndexChanged, this, [this] { show_scores(); });
+        connect(&context_, &Context::installation_changed, this, [this] { refresh_groups(); show_details(); });
+        refresh_groups();
         refresh();
     }
 
@@ -176,6 +177,17 @@ protected:
     void showEvent(QShowEvent* e) override { refresh(); Page::showEvent(e); }
 
 private:
+    void refresh_groups() {
+        const auto& installation = context_.state.installation;
+        groups_ = installation ? read_level_groups(installation->game_dir) : std::vector<LevelGroup>{};
+        const QSignalBlocker block(group_);
+        const int chosen = std::max(0, group_->currentIndex());
+        group_->clear();
+        for (size_t i = 0; i < kLevelGroupCount; ++i) group_->addItem(level_group_name(groups_, i));
+        group_->setCurrentIndex(chosen);
+        group_->updateGeometry();
+    }
+
     std::string selected() const {
         const int row = table_->currentRow();
         return row >= 0 && size_t(row) < profiles_.size() ? profiles_[size_t(row)].name : context_.settings.get().profile;
@@ -203,7 +215,7 @@ private:
         case ProfileError::NotFound: headline = tr("The profile is not there any more"); break;
         case ProfileError::NothingFound: headline = tr("There are no saved games in it"); break;
         case ProfileError::NotABackup: headline = tr("That file is not a backup"); break;
-        case ProfileError::Damaged: headline = tr("The files are too short or belong to AirXonix"); break;
+        case ProfileError::Damaged: headline = tr("The files are damaged or belong to another game"); break;
         case ProfileError::Io: headline = tr("The files could not be read or written"); break;
         }
         banner_->show_message(Tone::Bad, headline, QString::fromStdString(r.detail));
@@ -216,7 +228,7 @@ private:
             refresh(name);
             QStringList skipped;
             for (const auto& s : r.skipped) skipped << QString::fromStdString(s);
-            banner_->show_message(skipped.isEmpty() ? Tone::Good : Tone::Warn, tr("%n files imported", nullptr, int(r.copied.size())), skipped.isEmpty() ? QString() : tr("Skipped, because they are damaged or belong to AirXonix: %1").arg(skipped.join(", ")));
+            banner_->show_message(skipped.isEmpty() ? Tone::Good : Tone::Warn, tr("%n files imported", nullptr, int(r.copied.size())), skipped.isEmpty() ? QString() : tr("Skipped, because they are damaged or belong to another game: %1").arg(skipped.join(", ")));
         });
     }
 
@@ -278,16 +290,16 @@ private:
         high_scores_ = have ? read_high_scores(p->dir).value_or(HighScores{}) : HighScores{};
         QStringList lines;
         if (have)
-            for (const auto& g : read_saved_games(p->dir)) lines << tr("Slot %1: %2, level %3, %4 points, %5 lives").arg(g.slot).arg(kModeNames[g.mode]).arg(g.level).arg(QLocale().toString(g.score)).arg(g.lives);
+            for (const auto& g : read_saved_games(p->dir)) lines << tr("Slot %1: %2, level %3, %4 points, %5 lives").arg(g.slot).arg(level_group_name(groups_, g.group)).arg(g.level).arg(QLocale().toString(g.score)).arg(g.lives);
         games_->setText(lines.isEmpty() ? tr("No saved games.") : lines.join('\n'));
         show_scores();
     }
 
     void show_scores() {
-        const auto& list = high_scores_[size_t(std::max(0, mode_->currentIndex()))];
+        const auto& list = high_scores_[size_t(std::max(0, group_->currentIndex()))];
         scores_->setRowCount(int(list.size()));
         for (int row = 0; row < int(list.size()); ++row) {
-            scores_->setItem(row, 0, new QTableWidgetItem(QString::fromStdString(list[size_t(row)].player)));
+            scores_->setItem(row, 0, new QTableWidgetItem(QString("%1.  %2").arg(row + 1).arg(QString::fromStdString(list[size_t(row)].player))));
             scores_->setItem(row, 1, new QTableWidgetItem(QLocale().toString(list[size_t(row)].points)));
         }
         fit(scores_, 10);
@@ -301,13 +313,20 @@ private:
     QListWidget* backup_list_;
     QLabel *no_backups_, *score_title_, *no_scores_, *games_;
     QVBoxLayout* found_;
-    Choice* mode_;
+    Choice* group_;
     QPushButton *use_, *rename_, *duplicate_, *delete_, *recover_, *backup_, *restore_;
     std::vector<Profile> profiles_;
     std::vector<Backup> backups_;
     HighScores high_scores_;
+    std::vector<LevelGroup> groups_;
 };
 } // namespace
+
+QString level_group_name(const std::vector<LevelGroup>& groups, size_t group) {
+    if (group >= groups.size() || groups[group].name.empty()) return QCoreApplication::translate("ProfilesPage", "Type of game %1").arg(group + 1);
+    const QString name = QString::fromStdString(groups[group].name); // the game writes capitals only
+    return name.left(1).toUpper() + name.mid(1).toLower();
+}
 
 QWidget* make_profiles_page(Context& context) { return new ProfilesView(context); }
 } // namespace airxonix::launcher

@@ -1,8 +1,8 @@
 # Without Qt; airxonix-native links these whether or not the launcher is built.
 add_library(airxonix_media STATIC media.cpp)
 target_link_libraries(airxonix_media PUBLIC axy_installer)
-add_library(airxonix_profiles STATIC profiles.cpp)
-target_link_libraries(airxonix_profiles PUBLIC axy_installer)
+add_library(airxonix_profiles STATIC profiles.cpp level_groups.cpp)
+target_link_libraries(airxonix_profiles PUBLIC axy_installer PRIVATE airxonix_formats)
 add_library(airxonix_import_cli STATIC ../app/import_cli.cpp)
 target_link_libraries(airxonix_import_cli PUBLIC airxonix_media airxonix_profiles airxonix_settings)
 

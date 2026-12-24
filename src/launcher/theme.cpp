@@ -35,6 +35,8 @@ QPushButton[primary="true"]:focus { border: 2px solid @text; }
 QPushButton[primary="true"]:disabled { background: @border; color: @muted; border-color: @border; }
 QPushButton#play { font-size: 21px; font-weight: 800; padding: 12px 34px; min-height: 30px; border-radius: 9px; border: 2px solid transparent; }
 QPushButton#play:focus { border: 2px solid #ffffff; }
+QPushButton[compact="true"] { padding: 8px 9px; min-width: 20px; }
+QPushButton[compact="true"]:focus { padding: 7px 8px; }
 QPushButton[segment="true"] { border-radius: 0px; padding: 7px 18px; border: 1px solid @control; }
 QPushButton[segment="first"] { border-radius: 0px; border-top-left-radius: 7px; border-bottom-left-radius: 7px; padding: 7px 18px; border-right: none; }
 QPushButton[segment="last"] { border-radius: 0px; border-top-right-radius: 7px; border-bottom-right-radius: 7px; padding: 7px 18px; }
@@ -49,7 +51,7 @@ QWidget#sidebar[low="true"] QToolButton { padding: 4px 10px; }
 QWidget#sidebar QToolButton:hover { background: @sidebar_active; }
 QWidget#sidebar QToolButton:checked { background: @accent; color: @on_accent; }
 QWidget#sidebar QToolButton:focus { border-color: #ffd34d; }
-QWidget#sidebar QToolButton:disabled { color: #8fa596; }
+QWidget#sidebar QToolButton:disabled { color: #87a5a8; }
 
 QToolButton::menu-indicator { image: none; width: 0; height: 0; }
 QToolButton#preferences { padding: 8px 10px; border: 2px solid transparent; border-radius: 8px; font-weight: 600; }
@@ -86,12 +88,12 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 )";
 
 Theme light_theme() {
-    return {false, "#f2f6ea", "#fbfdf7", "#ffffff", "#d5dfc6", "#71826a", "#17251a", "#4b5d4c", "#23752f", "#1a5f26", "#ffffff", "#1c6b29",
-            "#23752f", "#8a5a00", "#b3261e", "#163522", "#eef6e2", "#265239", "#1b63b8"};
+    return {false, "#edf4f3", "#f9fcfb", "#ffffff", "#cbdcd9", "#62807e", "#10272a", "#43605f", "#0f766e", "#0a5a54", "#ffffff", "#0b635c",
+            "#1c7437", "#8a5a00", "#b3261e", "#0b2f35", "#e3f3f1", "#17505a", "#1b63b8"};
 }
 Theme dark_theme() {
-    return {true, "#101812", "#18231b", "#213026", "#304435", "#7a9080", "#e9f3e4", "#afc2b0", "#2f8a3d", "#3a9d49", "#ffffff", "#84d68c",
-            "#84d68c", "#f0bd5a", "#ff9a8f", "#0c1f14", "#e6f2dc", "#1d4029", "#ffd34d"};
+    return {true, "#0a1719", "#112326", "#193136", "#284950", "#729599", "#e5f3f2", "#a8c2c3", "#137a70", "#0f665d", "#ffffff", "#63dbca",
+            "#7fdc96", "#f3c25c", "#ff9c90", "#081e22", "#dff1f0", "#12424a", "#ffd34d"};
 }
 } // namespace
 

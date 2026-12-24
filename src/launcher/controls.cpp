@@ -27,7 +27,7 @@ QWidget* make_slider(Context& context, int low, int high, int step, const QStrin
     follow(context, slider, [&context, slider, label, get, format] {
         const int value = get(context.settings.get());
         slider->setValue(value);
-        label->setText(format.arg(value));
+        label->setText(value < slider->minimum() ? P::tr("Automatic") : format.arg(value));
     });
     QObject::connect(slider, &QSlider::valueChanged, slider, [set](int v) { set(v); });
     return box;
@@ -67,11 +67,11 @@ QString preset_label(Preset p) {
 QString preset_description(Preset p) {
     switch (p) {
     case Preset::Classic: return P::tr("The game as it was in 2001: original picture, 4:3 with bars, no smoothing.");
-    case Preset::EnhancedLow: return P::tr("Wide and smooth, with simple light and shadows. For older graphics chips.");
-    case Preset::EnhancedMedium: return P::tr("Soft shadows, better materials and a smoothly curved snake.");
-    case Preset::EnhancedHigh: return P::tr("Detailed light, reflections and sharper textures. Good for most graphics cards.");
+    case Preset::EnhancedLow: return P::tr("Wide and smooth, with simple light and shadows. For older or built-in graphics chips.");
+    case Preset::EnhancedMedium: return P::tr("Soft shadows, better materials and a glowing line behind your craft. Good for most computers.");
+    case Preset::EnhancedHigh: return P::tr("Detailed light, reflections on the balls, sharper textures and an effect when an area is filled. For graphics cards.");
     case Preset::EnhancedUltra: return P::tr("Everything at its best without ray tracing. Needs a fast graphics card.");
-    case Preset::RayTracingHigh: return P::tr("Enhanced High with ray-traced shadows and reflections, where the graphics card can do it.");
+    case Preset::RayTracingHigh: return P::tr("Enhanced High with ray-traced shadows, reflections and ambient occlusion, where the graphics card can do it.");
     case Preset::RayTracingUltra: return P::tr("Enhanced Ultra with every ray-traced effect. For the fastest graphics cards.");
     case Preset::SteamDeck: return P::tr("Tuned for a small screen, 60 frames per second and long battery life.");
     case Preset::Custom: break;

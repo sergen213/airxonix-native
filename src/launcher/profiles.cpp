@@ -8,17 +8,18 @@
 #include "core/atomic_file.h"
 #include "core/log.h"
 #include "core/paths.h"
+#include "game/flow_state.h"
 #include "installer/archive.h"
+#include "launcher/level_groups.h"
 
 namespace fs = std::filesystem;
 using namespace axy;
 namespace airxonix {
 namespace {
-// Sizes from docs/resource-formats.md. The game accepts longer files. AirXonix writes files of the same names
-// with other sizes, except hscore.bin, which cannot be told apart.
-struct Known { std::string_view name; uint64_t size, airxonix; };
-constexpr Known kKnown[] = {{"gameinf.bin", 0x170, 0x11C}, {"hscore.bin", 0x640, 0}, {"setup.bin", 0x380, 0x398}, {"rcount.bin", 0, 0},
-                            {"sel1.bin", 0, 0}, {"sel2.bin", 0, 0}, {"sel3.bin", 0, 0}, {"sel4.bin", 0, 0}, {"sel5.bin", 0, 0}, {"sel6.bin", 0, 0}, {"sel7.bin", 0, 0}, {"sel8.bin", 0, 0}};
+// Exact sizes: the program writes each file as one image. AxySoft's other games use the same names; hscore.bin even has
+// the same size there and cannot be told apart.
+struct Known { std::string_view name; uint64_t size, other_game; };
+constexpr Known kKnown[] = {{"gameinf.bin", sizeof(GameOptions), 0x170}, {"hscore.bin", sizeof(HighScoreFile), 0}, {"setup.bin", sizeof(SetupFile), 0x380}};
 constexpr std::string_view kPractice = "practice/";
 
 const Known* known(std::string_view name) {
@@ -26,8 +27,7 @@ const Known* known(std::string_view name) {
     return it == std::end(kKnown) ? nullptr : it;
 }
 SaveFile::Status judge(const Known& k, uint64_t size) {
-    if (k.size == 0) return SaveFile::Status::Unchecked;
-    if (k.airxonix && size == k.airxonix) return SaveFile::Status::OtherGame;
+    if (k.other_game && size == k.other_game) return SaveFile::Status::OtherGame;
     return size < k.size ? SaveFile::Status::Short : SaveFile::Status::Good;
 }
 
@@ -42,18 +42,14 @@ bool copy_atomic(const fs::path& from, const fs::path& to) {
     return data && write_file_atomic(to, *data);
 }
 
-template <class T> T load(const std::string& s, size_t at) { T v; std::memcpy(&v, s.data() + at, sizeof v); return v; } // x86 only
-
-std::string from_latin1(std::string_view s) {
-    std::string out;
-    for (const char c : s) {
-        const auto b = uint8_t(c);
-        if (b < 0x20) continue;
-        if (b < 0x80) out += c;
-        else { out += char(0xC0 | b >> 6); out += char(0x80 | (b & 0x3F)); }
-    }
-    while (out.ends_with(' ')) out.pop_back();
-    return out;
+// The whole record from the start of the file, or nothing when the file is shorter.
+template <class T> std::optional<T> read_record(const fs::path& dir, std::string_view name) {
+    const auto path = resolve_nocase(dir, name);
+    const auto data = path ? read_file(*path) : std::nullopt;
+    if (!data || data->size() < sizeof(T)) return std::nullopt;
+    T record;
+    std::memcpy(&record, data->data(), sizeof record);
+    return record;
 }
 
 ProfileResult io_error(const fs::path& p, const std::error_code& ec = {}) { return {ProfileError::Io, p.string() + (ec ? ": " + ec.message() : ""), {}, {}, {}}; }
@@ -74,31 +70,27 @@ std::vector<SaveFile> read_saves(const fs::path& dir) {
 }
 
 std::optional<HighScores> read_high_scores(const fs::path& dir) {
-    const auto path = resolve_nocase(dir, "hscore.bin");
-    const auto data = path ? read_file(*path) : std::nullopt;
-    if (!data || data->size() < 0x640) return std::nullopt;
+    const auto file = read_record<HighScoreFile>(dir, "hscore.bin");
+    if (!file) return std::nullopt;
     HighScores out;
-    for (size_t mode = 0; mode < out.size(); ++mode)
-        for (size_t line = 0; line < 10; ++line) {
-            const size_t table = mode * 200;
-            std::string_view name = std::string_view(*data).substr(table + line * 16, 16);
+    for (size_t group = 0; group < out.size(); ++group) {
+        const HighScoreTable& table = file->tables[group];
+        for (size_t row = 0; row < kHighScoreRows; ++row) {
+            std::string_view name(table.names[row], kHighScoreNameLength);
             name = name.substr(0, name.find('\0'));
-            if (name.find_first_not_of(". ") == name.npos) continue;
-            out[mode].push_back({from_latin1(name), load<uint32_t>(*data, table + 160 + line * 4)});
+            name = name.substr(0, name.find_last_not_of(". ") + 1); // the game fills up with dots
+            if (!name.empty() || table.scores[row]) out[group].push_back({from_windows_1250(name), table.scores[row]});
         }
+    }
     return out;
 }
 
 std::vector<SavedGame> read_saved_games(const fs::path& dir) {
     std::vector<SavedGame> out;
-    const auto path = resolve_nocase(dir, "gameinf.bin");
-    const auto data = path ? read_file(*path) : std::nullopt;
-    if (!data || data->size() < 0x170) return out;
-    for (int slot = 0; slot < 9; ++slot) {
-        const size_t at = 0x20 + size_t(slot) * 32;
-        const SavedGame g{slot + 1, load<uint32_t>(*data, at + 4), load<uint32_t>(*data, at + 8), load<int32_t>(*data, at + 12), load<int32_t>(*data, at + 16)};
-        if (load<uint32_t>(*data, at) && g.mode < kModeNames.size()) out.push_back(g);
-    }
+    const auto options = read_record<GameOptions>(dir, "gameinf.bin");
+    if (!options) return out;
+    for (uint32_t i = 0; i < kSaveSlotCount; ++i)
+        if (const SaveSlot slot = options->slots[i]; slot.used && slot.mode < kLevelGroupCount) out.push_back({int(i) + 1, slot.mode, slot.level, slot.score, slot.lives});
     return out;
 }
 

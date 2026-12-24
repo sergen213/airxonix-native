@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "files.h"
 #include "installer/archive.h"
+#include "launcher/level_groups.h"
 #include "launcher/profiles.h"
 
 using namespace airxonix;
@@ -14,9 +15,9 @@ struct ProfilesTest : testing::Test {
     Profiles profiles{temp.path / "data"};
     void SetUp() override {
         put(original / "GameInf.bin", game_info(7));
-        put(original / "hscore.bin", high_scores({{"Ada", 9000}, {"J\xF6rg", 120}}));
-        put(original / "setup.bin", std::string(0x380, 's'));
-        put(original / "bmppack.bin", "not a save");
+        put(original / "hscore.bin", high_scores({{"Ada", 9000}, {"\x8Ele\xE6", 120}}));
+        put(original / "setup.bin", std::string(0x398, 's'));
+        put(original / "program.exe", "not a save");
     }
     size_t backups() const { return profiles.list_backups().size(); }
 };
@@ -26,24 +27,24 @@ TEST_F(ProfilesTest, ImportsAndReadsOriginalSaves) {
     const auto r = profiles.import_original(original, "Ada");
     ASSERT_TRUE(r) << r.detail;
     EXPECT_EQ(r.copied, (Names{"gameinf.bin", "hscore.bin", "setup.bin"}));
-    EXPECT_FALSE(fs::exists(profiles.directory("Ada") / "bmppack.bin"));
+    EXPECT_FALSE(fs::exists(profiles.directory("Ada") / "program.exe"));
     EXPECT_EQ(slurp(profiles.directory("Ada") / "gameinf.bin"), game_info(7));
     const auto games = read_saved_games(profiles.directory("Ada"));
     ASSERT_EQ(games.size(), 1u);
     EXPECT_EQ(games[0].slot, 2);
-    EXPECT_STREQ(kModeNames[games[0].mode], "Park");
+    EXPECT_EQ(games[0].group, 3u);
     EXPECT_EQ(games[0].level, 7u);
     EXPECT_EQ(games[0].lives, 5);
     const auto scores = read_high_scores(profiles.directory("Ada"));
     ASSERT_TRUE(scores);
     EXPECT_TRUE((*scores)[0].empty());
     ASSERT_EQ((*scores)[1].size(), 2u);
-    EXPECT_EQ((*scores)[1][1].player, "Jörg");
+    EXPECT_EQ((*scores)[1][1].player, "Žleć");
     EXPECT_EQ((*scores)[1][0].points, 9000u);
     EXPECT_EQ(backups(), 0u);
 }
 TEST_F(ProfilesTest, RefusesDamagedAndForeignFiles) {
-    put(original / "GameInf.bin", std::string(0x11C, 'a')); // AirXonix
+    put(original / "GameInf.bin", std::string(0x170, 'a')); // another game of the same maker
     put(original / "setup.bin", std::string(10, 's'));
     auto r = profiles.import_original(original, "Ada");
     ASSERT_TRUE(r);
@@ -131,4 +132,37 @@ TEST_F(ProfilesTest, FindsSavesBesideTheGameAndInTheVirtualStore) {
     EXPECT_TRUE(find_original_saves({game}).empty());
     put(store / "hscore.bin", high_scores({}));
     EXPECT_EQ(find_original_saves({game, original}), (std::vector<fs::path>{store, original}));
+}
+
+TEST(LevelGroups, ComeFromTheLevelTableOfTheProgram) {
+    TempDir temp;
+    put(temp.path / "Program.exe", program_with_groups({"FIRST", "KLASI\xC8NO", "THIRD"}));
+    const auto groups = read_level_groups(temp.path);
+    ASSERT_EQ(groups.size(), 3u);
+    EXPECT_EQ(groups[0].name, "FIRST");
+    EXPECT_EQ(groups[0].levels, 7u);
+    EXPECT_EQ(groups[1].name, "KLASIČNO");
+    EXPECT_EQ(groups[2].levels, 15u);
+}
+TEST(LevelGroups, DamagedProgramsGiveNothing) {
+    TempDir temp;
+    EXPECT_TRUE(read_level_groups(temp.path).empty());
+    const std::string whole = program_with_groups({"FIRST"});
+    for (const size_t size : {size_t(0), size_t(2), size_t(0x3E), size_t(0x90), size_t(0x180), size_t(0x410), size_t(0x450), size_t(0x4F0), whole.size() - 1}) {
+        put(temp.path / "program.exe", whole.substr(0, size));
+        EXPECT_TRUE(read_level_groups(temp.path).empty()) << size;
+    }
+    std::string odd = whole;
+    poke(odd, 0x400 + 0x100, uint32_t(99)); // more groups than the table can hold
+    put(temp.path / "program.exe", odd);
+    EXPECT_TRUE(read_level_groups(temp.path).empty());
+}
+TEST(LevelGroups, OfTheInstalledGame) {
+    const char* dir = std::getenv("AIRXONIX_GAME_DIR");
+    if (!dir) GTEST_SKIP() << "AIRXONIX_GAME_DIR is not set";
+    const auto groups = read_level_groups(dir);
+    ASSERT_EQ(groups.size(), kLevelGroupCount);
+    uint32_t levels = 0;
+    for (const auto& g : groups) { EXPECT_FALSE(g.name.empty()); levels += g.levels; }
+    EXPECT_EQ(levels, 82u);
 }

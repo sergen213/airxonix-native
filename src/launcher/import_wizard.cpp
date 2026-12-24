@@ -11,9 +11,8 @@
 
 namespace fs = std::filesystem;
 namespace airxonix::launcher {
-const QStringList kMediaExtensions{"exe", "zip", "7z", "rar", "cab", "tar", "gz", "iso", "cue", "bin", "img", "mdf"};
+const QStringList kMediaExtensions{"exe", "zip", "7z", "rar", "cab", "tar", "gz", "iso", "cue", "bin", "img", "mdf", "mds"};
 
-namespace {
 // The nearest existing parent decides which disk receives the files.
 std::optional<uint64_t> free_space(fs::path dir) {
     std::error_code ec;
@@ -21,6 +20,19 @@ std::optional<uint64_t> free_space(fs::path dir) {
     const auto info = fs::space(dir, ec);
     return ec ? std::nullopt : std::optional<uint64_t>(info.available);
 }
+QString edition_name(const installer::GameVersion& version) {
+    static constexpr std::pair<const char*, const char*> kLanguages[] = {
+        {"en", QT_TRANSLATE_NOOP("airxonix::launcher::ImportWizard", "English")}, {"bs", QT_TRANSLATE_NOOP("airxonix::launcher::ImportWizard", "Bosnian")}, {"hr", QT_TRANSLATE_NOOP("airxonix::launcher::ImportWizard", "Croatian")},
+        {"sr", QT_TRANSLATE_NOOP("airxonix::launcher::ImportWizard", "Serbian")}, {"sl", QT_TRANSLATE_NOOP("airxonix::launcher::ImportWizard", "Slovenian")}};
+    // "airxonix-<version>-<publisher>-<language>"
+    const auto parts = QString::fromStdString(version.id).split('-');
+    if (parts.size() == 4 && !parts[2].isEmpty())
+        for (const auto& [code, language] : kLanguages)
+            if (parts[3] == QLatin1String(code)) return ImportWizard::tr("AirXonix %1, %2 (%3 CD)").arg(parts[1], ImportWizard::tr(language), parts[2][0].toUpper() + parts[2].mid(1));
+    return QString::fromStdString(version.label);
+}
+
+namespace {
 QStringList dropped_paths(const QMimeData* mime) {
     QStringList out;
     for (const auto& url : mime->urls()) if (url.isLocalFile()) out << url.toLocalFile();
@@ -42,12 +54,14 @@ QString error_headline(installer::Error error) {
     case InvalidData: return ImportWizard::tr("The game files are incomplete or damaged");
     case AlreadyImported: return ImportWizard::tr("This version is already imported");
     case Io: return ImportWizard::tr("The files could not be read or written");
+    case SeveralEditions: return ImportWizard::tr("There are several editions in there");
+    case EditionNotFound: return ImportWizard::tr("This edition is not in there");
     }
     return {};
 }
 QString error_detail(installer::Error error, const std::string& message, const std::string& other_game) {
     if (error == installer::Error::WrongGame)
-        return ImportWizard::tr("These files belong to %1. AirXonix and %1 look alike but need their own files. Nothing was copied; please choose the AirXonix installer.").arg(other_game.empty() ? "AirXonix" : QString::fromStdString(other_game));
+        return ImportWizard::tr("These files belong to %1. Nothing was copied; please choose your copy of AirXonix.").arg(other_game.empty() ? ImportWizard::tr("another game") : QString::fromStdString(other_game));
     if (error == installer::Error::Encrypted) return ImportWizard::tr("Unpack it with your archive program first, then choose the unpacked file or folder here.");
     return QString::fromStdString(message);
 }
@@ -123,8 +137,11 @@ QWidget* ImportWizard::build_source() {
     picture->setPixmap(svg_pixmap(":/icon/airxonix-native.svg", {76, 76}, devicePixelRatioF()));
     drop->addWidget(picture);
     auto* words = new QVBoxLayout;
-    words->addWidget(text_label(tr("Drop your AirXonix file here, or choose it below"), "section"));
-    words->addWidget(text_label(tr("The downloaded archive can stay as it is: installers inside ZIP files and disc images are found automatically."), "muted"));
+    words->setSpacing(4);
+    words->addStretch(1);
+    words->addWidget(text_label(tr("Drop your AirXonix file or folder here, or choose it below"), "section"));
+    words->addWidget(text_label(tr("An archive can stay as it is: installers and disc images inside it are found automatically."), "muted"));
+    words->addStretch(1);
     drop->addLayout(words, 1);
     page->body->addWidget(drop_zone_);
     dragLeaveEvent(nullptr);
@@ -146,13 +163,14 @@ QWidget* ImportWizard::build_source() {
         connect(b, &QPushButton::clicked, this, on_click);
     };
     const auto file = [this](const QString& title, const QString& kind, const QStringList& extensions) { return [=, this] { pick_file(this, title, kind, extensions, [this](const QString& f) { open_source(f); }); }; };
-    add("import_installer", tr("The original installer"), tr("The setup program AirXonix.exe or setup.exe."), tr("Import installer…"), "installation", file(tr("Choose the AirXonix setup program"), tr("Setup program"), {"exe"}));
-    add("import_archive", tr("A downloaded archive"), tr("ZIP, 7z, RAR and similar."), tr("Import archive…"), "folder", file(tr("Choose the archive"), tr("Archives"), {"zip", "7z", "rar", "cab", "tar", "gz"}));
-    add("import_disc", tr("A disc image"), tr("ISO, or BIN with CUE."), tr("Import disc image…"), "disc", file(tr("Choose the disc image"), tr("Disc images"), {"iso", "cue", "bin", "img", "mdf"}));
+    add("import_cd", tr("The original CD"), tr("Put it into the drive. It does not have to be mounted."), tr("Import CD…"), "disc", [this] { look_for_disc(); });
+    add("import_disc", tr("A disc image"), tr("ISO, or BIN with CUE."), tr("Import disc image…"), "disc", file(tr("Choose the disc image"), tr("Disc images"), {"iso", "cue", "bin", "img", "mdf", "mds"}));
+    add("import_archive", tr("An archive"), tr("ZIP, 7z, RAR and similar."), tr("Import archive…"), "folder", file(tr("Choose the archive"), tr("Archives"), {"zip", "7z", "rar", "cab", "tar", "gz"}));
+    add("import_installer", tr("The original installer"), tr("The setup program, for example setup.exe."), tr("Import installer…"), "installation", file(tr("Choose the AirXonix setup program"), tr("Setup program"), {"exe"}));
     add("search", tr("An installed copy, somewhere"), tr("Looks in Wine, Lutris, Bottles and PlayOnLinux and on connected Windows drives."), tr("Search"), "globe", [this] { search_computer(); });
     found_ = new QVBoxLayout;
     card->body->addLayout(found_);
-    add("choose_folder", tr("A folder with the game"), tr("An installed copy, or a disc. You can copy it or use it where it is."), tr("Choose folder…"), "folder", [this] { pick_folder(this, tr("Choose the folder that contains AirXonix.exe"), QDir::homePath(), [this](const QString& d) { open_source(d); }); });
+    add("choose_folder", tr("A folder with the game"), tr("An installed copy, or a copied disc. You can import it or use it where it is."), tr("Choose folder…"), "folder", [this] { pick_folder(this, tr("Choose the folder that contains program.exe"), QDir::homePath(), [this](const QString& d) { open_source(d); }); });
     add("earlier_import", tr("Data imported earlier"), tr("For example on another drive or from a backup."), tr("Locate…"), "saves", [this] { pick_folder(this, tr("Choose the folder of the earlier import"), QDir::homePath(), [this](const QString& d) { use_folder(d); }); });
     page->body->addWidget(card);
 
@@ -181,6 +199,21 @@ QWidget* ImportWizard::build_check() {
     facts->body->addWidget(check_facts_);
     page->body->addWidget(facts);
 
+    editions_card_ = new Card(tr("Which editions?"));
+    editions_card_->body->addWidget(text_label(tr("Each edition gets its own folder. You can switch between them at any time, and add the others later."), "muted"));
+    editions_ = new QVBoxLayout;
+    editions_->setSpacing(4);
+    editions_card_->body->addLayout(editions_);
+    page->body->addWidget(editions_card_);
+
+    saves_card_ = new Card(tr("Saved games"));
+    copy_saves_ = new Toggle;
+    copy_saves_->setObjectName("copy_saves");
+    saves_text_ = text_label({}, "muted");
+    saves_card_->add_row(tr("Copy the saved games beside this copy"), {}, copy_saves_);
+    saves_card_->body->addWidget(saves_text_);
+    page->body->addWidget(saves_card_);
+
     auto* target = new Card(tr("Where to put the game"));
     auto* row = new QHBoxLayout;
     destination_ = new QLineEdit(qs(context_.services.paths.installs()));
@@ -195,7 +228,7 @@ QWidget* ImportWizard::build_check() {
     target->body->addWidget(space_);
     page->body->addWidget(target);
 
-    import_ = button(tr("Import game"), nullptr, true);
+    import_ = button({}, nullptr, true);
     import_->setObjectName("import");
     in_place_ = button(tr("Use it where it is"));
     in_place_->setObjectName("in_place");
@@ -258,7 +291,18 @@ QWidget* ImportWizard::build_finished() {
     card->body->addWidget(result_icon_);
     card->body->addWidget(result_title_);
     card->body->addWidget(result_text_);
+    active_ = new Choice;
+    active_->setObjectName("active_edition");
+    active_->setAccessibleName(tr("Edition to play"));
+    active_row_ = new QWidget;
+    auto* active_layout = new QHBoxLayout(active_row_);
+    active_layout->setContentsMargins(0, 0, 0, 0);
+    active_layout->setSpacing(12);
+    active_layout->addWidget(text_label(tr("Edition to play"), "rowtitle"));
+    active_layout->addWidget(active_, 1);
+    card->body->addWidget(active_row_);
     card->body->addLayout(button_row({play_, retry_, open_launcher_, other_, logs_}));
+    connect(active_, &QComboBox::activated, this, [this](int i) { activate(active_->itemData(i).toULongLong()); });
     page->body->addWidget(card);
     connect(play_, &QPushButton::clicked, this, &ImportWizard::play);
     connect(open_launcher_, &QPushButton::clicked, this, &ImportWizard::closed);
@@ -266,6 +310,17 @@ QWidget* ImportWizard::build_finished() {
     connect(other_, &QPushButton::clicked, this, [this] { source_banner_->clear(); go(Source); });
     connect(logs_, &QPushButton::clicked, this, [this] { open_folder(context_.services.paths.log_file().parent_path()); });
     return page;
+}
+
+void ImportWizard::look_for_disc() {
+    if (context_.busy()) return;
+    set_choosing(false);
+    source_banner_->show_message(Tone::Info, tr("Looking for the CD…"));
+    run_async(context_, this, context_.services.installer.optical_discs, [this](const std::vector<fs::path>& discs) {
+        set_choosing(true);
+        if (discs.empty()) return source_banner_->show_message(Tone::Warn, tr("There is no disc in a drive"), tr("Insert the CD, wait until the drive has read it, and try again."));
+        open_source(qs(discs.front()));
+    });
 }
 
 // Quietly in the background: nobody asked for it, so nothing is said when there is no such file.
@@ -290,10 +345,12 @@ void ImportWizard::open_source(const QString& path) {
     source_banner_->show_message(Tone::Info, tr("Looking for the game…"), path);
     set_choosing(false);
     progress_ = std::make_shared<SharedProgress>();
-    run_async(context_, this, [inspect = context_.services.installer.inspect, file = fp(path), progress = progress_] { return inspect(file, progress->cancel); }, [this](const installer::MediaInfo& info) {
+    struct Inspected { installer::MediaInfo info; std::vector<installer::Installation> installed; };
+    run_async(context_, this, [api = context_.services.installer, file = fp(path), progress = progress_] { return Inspected{api.inspect(file, progress->cancel), api.list()}; }, [this](const Inspected& found) {
         progress_.reset();
         set_choosing(true);
-        show_info(info);
+        installed_ = found.installed;
+        show_info(found.info);
     });
 }
 
@@ -307,42 +364,95 @@ void ImportWizard::show_info(const installer::MediaInfo& info) {
     const bool directory = info.kind == installer::MediaKind::Directory;
     QStringList facts;
     if (!info.title.empty()) facts << QString::fromStdString(info.title);
-    if (!info.version.label.empty()) facts << tr("Version: %1").arg(QString::fromStdString(info.version.label));
-    facts << (directory ? tr("Folder: %1").arg(qs(info.path)) : tr("File: %1 (%2)").arg(qs(info.path.filename()), human_size(info.file_size)));
+    if (info.editions.size() <= 1 && !info.version.label.empty()) facts << tr("Edition: %1").arg(edition_name(info.version));
+    facts << (directory ? tr("Folder: %1").arg(qs(info.path)) : info.file_size ? tr("File: %1 (%2)").arg(qs(info.path.filename()), human_size(info.file_size)) : tr("Disc: %1").arg(qs(info.path)));
     if (info.chain.size() > 1) {
         QStringList chain;
         for (const auto& c : info.chain) chain << QString::fromStdString(c);
         facts << tr("The game is inside: %1").arg(chain.join(" → "));
     }
     if (!info.format.empty()) facts << tr("Format: %1").arg(QString::fromStdString(info.format));
-    if (!info.languages.empty()) {
+    if (info.editions.size() <= 1 && !info.languages.empty()) {
         QStringList languages;
-        for (const auto& l : info.languages) languages << QString::fromStdString(l);
+        for (const auto& l : info.languages) languages << tr(l.c_str()); // known names have translations, see edition_name()
         facts << tr("Language: %1").arg(languages.join(", "));
     }
     check_facts_->setText(facts.join('\n'));
     if (info.code == installer::Error::NoSpace) check_banner_->show_message(Tone::Bad, error_headline(info.code), QString::fromStdString(info.error));
-    else check_banner_->show_message(Tone::Good, tr("This is AirXonix"), directory ? tr("Copy it, or use the folder where it is.") : QString());
-    in_place_->setVisible(directory);
-    refresh_space();
+    else {
+        QStringList notes;
+        if (directory) notes << tr("Import it, or use the folder where it is.");
+        for (const auto& w : info.warnings) notes << QString::fromStdString(w);
+        const int count = int(info.editions.size());
+        check_banner_->show_message(info.warnings.empty() ? Tone::Good : Tone::Warn, count > 1 ? tr("AirXonix, in %n editions", nullptr, count) : tr("This is AirXonix"), notes.join('\n'));
+    }
+
+    clear_layout(editions_);
+    edition_boxes_.clear();
+    editions_card_->setVisible(info.editions.size() > 1);
+    copy_saves_->setChecked(false);
+    if (info.editions.size() > 1) {
+        // Ticked at first: the edition in the language of the launcher, else the English one, else the first.
+        const auto speaks = [&](const QString& code) { return std::ranges::find_if(info.editions, [&](const auto& e) { return QString::fromStdString(e.version.id).endsWith('-' + code); }); };
+        auto best = speaks(QLocale().name().section('_', 0, 0));
+        if (best == info.editions.end()) best = speaks("en");
+        if (best == info.editions.end()) best = info.editions.begin();
+        for (auto e = info.editions.begin(); e != info.editions.end(); ++e) {
+            QStringList detail{human_size(e->required_bytes)};
+            if (!e->version.supported) detail << tr("not a known edition");
+            if (std::ranges::any_of(installed_, [&](const auto& i) { return i.managed && i.version.exe_sha256 == e->version.exe_sha256; })) detail << tr("already imported; importing again restores changed files");
+            auto* box = new CheckRow(edition_name(e->version), detail.join(" – "));
+            box->setObjectName("edition");
+            box->setChecked(e == best);
+            connect(box, &QAbstractButton::toggled, this, &ImportWizard::refresh_choice);
+            edition_boxes_.push_back(box);
+            editions_->addWidget(box);
+        }
+    }
+    in_place_->setVisible(directory && info.editions.size() <= 1);
+    refresh_choice();
     go(Check);
-    import_->setFocus();
+    if (edition_boxes_.empty()) import_->setFocus(); else edition_boxes_.front()->setFocus();
+}
+
+std::vector<installer::Edition> ImportWizard::chosen_editions() const {
+    if (edition_boxes_.empty()) return info_.editions;
+    std::vector<installer::Edition> out;
+    for (size_t i = 0; i < edition_boxes_.size(); ++i) if (edition_boxes_[i]->isChecked()) out.push_back(info_.editions[i]);
+    return out;
+}
+
+void ImportWizard::refresh_choice() {
+    const auto chosen = chosen_editions();
+    import_->setText(chosen.size() > 1 ? tr("Import %n editions", nullptr, int(chosen.size())) : tr("Import game"));
+    const bool one_with_saves = chosen.size() == 1 && !chosen.front().saves.empty();
+    saves_card_->setVisible(one_with_saves);
+    if (!one_with_saves) copy_saves_->setChecked(false);
+    saves_text_->setText(tr("They go into the profile “%1”. If it already has some, they are backed up first.").arg(QString::fromStdString(context_.settings.get().profile)));
+    refresh_space();
 }
 
 fs::path ImportWizard::destination() const { return fp(destination_->text().trimmed()); }
 
 void ImportWizard::refresh_space() {
     const auto available = free_space(destination());
-    const bool absolute = destination().is_absolute(), enough = available && *available >= info_.required_bytes;
-    if (!absolute) space_->setText(tr("Enter a full path that starts with /."));
+    const auto chosen = chosen_editions();
+    uint64_t needed = edition_boxes_.empty() ? info_.required_bytes : 0;
+    if (!edition_boxes_.empty()) for (const auto& e : chosen) needed += e.required_bytes;
+    const bool absolute = destination().is_absolute(), enough = available && *available >= needed;
+    if (chosen.empty()) space_->setText(tr("Choose at least one edition."));
+    else if (!absolute) space_->setText(tr("Enter a full path that starts with /."));
     else if (!available) space_->setText(tr("The free space of this folder cannot be read."));
-    else space_->setText(tr("Needed: %1. Free: %2.").arg(human_size(info_.required_bytes), human_size(*available)) + (enough ? QString() : " " + tr("Choose a folder on a drive with more space.")));
-    space_->setStyleSheet(absolute && enough ? QString() : QString("color: %1; font-weight: 600;").arg(theme().bad.name()));
-    import_->setEnabled(absolute && enough && info_.code == installer::Error::None);
+    else space_->setText(tr("Needed: %1. Free: %2.").arg(human_size(needed), human_size(*available)) + (enough ? QString() : " " + tr("Choose a folder on a drive with more space.")));
+    space_->setStyleSheet(absolute && enough && !chosen.empty() ? QString() : QString("color: %1; font-weight: 600;").arg(theme().bad.name()));
+    import_->setEnabled(absolute && enough && !chosen.empty() && info_.code == installer::Error::None);
 }
 
 void ImportWizard::start_import() {
-    if (context_.busy()) return;
+    const auto chosen = chosen_editions();
+    if (context_.busy() || chosen.empty()) return;
+    working_on_.clear();
+    for (const auto& e : chosen) working_on_.push_back(edition_name(e.version));
     progress_ = std::make_shared<SharedProgress>();
     cancel_->setEnabled(true);
     cancel_->setText(tr("Cancel"));
@@ -352,18 +462,40 @@ void ImportWizard::start_import() {
     poll_.start();
     from_media_ = true;
     const fs::path root = destination() == context_.services.paths.installs() ? fs::path() : destination();
-    run_async(context_, this, [run = context_.services.installer.import_media, source = info_.path, root, progress = progress_] {
-        return run(source, root, [&](const installer::Progress& p) { progress->set(p); }, progress->cancel);
-    }, [this](const installer::Result& result) {
+    // An edition that is already in the destination is refreshed from the medium instead: only what differs is replaced.
+    std::vector<std::optional<installer::Installation>> present;
+    for (const auto& e : chosen) {
+        const auto same = std::ranges::find_if(installed_, [&](const auto& i) { return i.managed && i.version.exe_sha256 == e.version.exe_sha256 && i.game_dir.parent_path() == destination(); });
+        present.push_back(same == installed_.end() ? std::nullopt : std::optional(*same));
+    }
+    run_async(context_, this, [api = context_.services.installer, source = info_.path, root, progress = progress_, chosen, present, names = working_on_, with_saves = copy_saves_->isChecked(), profiles = context_.profiles, profile = context_.settings.get().profile] {
+        Outcomes all;
+        const auto report = [&](const installer::Progress& p) { progress->set(p); };
+        for (size_t i = 0; i < chosen.size() && !progress->cancel; ++i) {
+            progress->part = int(i);
+            auto result = present[i] ? api.repair(*present[i], source, report, progress->cancel) : api.import_media(source, root, report, progress->cancel, chosen[i].id);
+            if (result.error == installer::Error::Cancelled) break;
+            all.editions.push_back({names[i], std::move(result)});
+        }
+        all.cancelled = progress->cancel;
+        if (with_saves && !all.cancelled && all.editions.front().result.installation) {
+            ProfileResult copied;
+            const auto r = api.with_saves(source, chosen.front().id, [&](const fs::path& dir) { copied = profiles.import_original(dir, profile); }, progress->cancel);
+            all.saves_copied = copied.copied.size();
+            if (!r) all.saves_problem = r.message;
+            else if (!copied) all.saves_problem = copied.detail;
+        }
+        return all;
+    }, [this](const Outcomes& all) {
         poll_.stop();
         progress_.reset();
-        if (result.error == installer::Error::Cancelled) {
-            check_banner_->show_message(Tone::Info, error_headline(result.error), tr("The game was not installed."));
+        if (all.editions.empty()) {
+            check_banner_->show_message(Tone::Info, error_headline(installer::Error::Cancelled), tr("The game was not imported."));
             refresh_space();
             go(Check);
             return;
         }
-        show_result(result);
+        show_outcomes(all);
     });
 }
 
@@ -379,9 +511,11 @@ void ImportWizard::poll_progress() {
     const auto p = progress_->get();
     static const char* const kStages[] = {QT_TR_NOOP("Reading your file"), QT_TR_NOOP("Checking free space"), QT_TR_NOOP("Unpacking the game"),
                                           QT_TR_NOOP("Verifying every file"), QT_TR_NOOP("Finishing"), QT_TR_NOOP("Done")};
-    work_title_->setText(tr(kStages[int(p.stage)]));
-    bar_->setValue(int(p.fraction * 1000));
-    work_percent_->setText(tr("%1%", "percent").arg(int(p.fraction * 100)));
+    const int parts = int(working_on_.size()), part = progress_->part;
+    const double fraction = (part + p.fraction) / parts;
+    work_title_->setText(parts > 1 ? tr("%1 of %2: %3").arg(part + 1).arg(parts).arg(working_on_[size_t(part)]) + "\n" + tr(kStages[int(p.stage)]) : tr(kStages[int(p.stage)]));
+    bar_->setValue(int(fraction * 1000));
+    work_percent_->setText(tr("%1%", "percent").arg(int(fraction * 100)));
     work_file_->setText(work_file_->fontMetrics().elidedText(QString::fromStdString(p.current_file), Qt::ElideMiddle, std::max(60, work_file_->width())));
 }
 
@@ -392,7 +526,7 @@ void ImportWizard::use_folder(const QString& dir) {
     from_media_ = false;
     run_async(context_, this, [add = context_.services.installer.register_directory, path = fp(dir)] { return add(path); }, [this](const installer::Result& result) {
         set_choosing(true);
-        if (result) { source_banner_->clear(); return show_result(result); }
+        if (result) { source_banner_->clear(); return show_outcomes({{{edition_name(result.installation->version), result}}, {}, 0, false}); }
         go(Source);
         source_banner_->show_message(Tone::Bad, error_headline(result.error), error_detail(result.error, result.message));
     });
@@ -403,7 +537,7 @@ void ImportWizard::open_paths(const QStringList& paths) {
         if (kMediaExtensions.contains(QFileInfo(path).suffix(), Qt::CaseInsensitive)) return open_source(path);
     for (const auto& path : paths)
         if (QFileInfo(path).isDir()) return open_source(path);
-    source_banner_->show_message(Tone::Bad, tr("That file cannot contain the game"), tr("Drop the installer, an archive, a disc image, or a folder with the installed game."));
+    source_banner_->show_message(Tone::Bad, tr("That file cannot contain the game"), tr("Drop a disc image, an archive, the installer, or a folder with the installed game."));
 }
 
 void ImportWizard::search_computer() {
@@ -421,7 +555,7 @@ void ImportWizard::search_computer() {
         clear_layout(found_);
         if (all.empty()) found_->addWidget(text_label(tr("No copy of the game was found."), "muted"));
         for (const auto& i : all) {
-            auto* use = button(tr("Use %1 in %2").arg(QString::fromStdString(i.version.label), qs(i.game_dir)));
+            auto* use = button(tr("Use %1 in %2").arg(edition_name(i.version), qs(i.game_dir)));
             use->setObjectName("found");
             found_->addWidget(use, 0, Qt::AlignLeft);
             connect(use, &QPushButton::clicked, this, [this, i] { i.managed ? use_folder(qs(i.game_dir)) : open_source(qs(i.game_dir)); });
@@ -429,34 +563,65 @@ void ImportWizard::search_computer() {
     });
 }
 
-void ImportWizard::show_result(const installer::Result& result) {
-    const bool usable = (result || result.error == installer::Error::AlreadyImported) && result.installation;
-    if (usable) context_.use_installation(*result.installation);
-    const bool ok = usable && context_.ready(), silent = ok && !has_music(result.installation->game_dir);
-    const Tone tone = silent ? Tone::Warn : ok ? Tone::Good : Tone::Bad;
+void ImportWizard::show_outcomes(const Outcomes& all) {
+    outcomes_ = all.editions;
+    active_->clear();
+    QStringList failed;
+    for (size_t i = 0; i < outcomes_.size(); ++i) {
+        const auto& [name, r] = outcomes_[i];
+        if (r.installation && (r || r.error == installer::Error::AlreadyImported)) active_->addItem(name, qulonglong(i));
+        else failed << name + ": " + error_headline(r.error) + (r.message.empty() ? QString() : " – " + QString::fromStdString(r.message));
+    }
+    active_row_->setVisible(active_->count() > 1);
+    QStringList notes;
+    if (active_->count() && !failed.isEmpty()) notes << failed;
+    if (all.cancelled) notes << tr("You cancelled the import; the other editions were not imported.");
+    if (all.saves_copied) notes << tr("%n saved files copied into the profile “%1”.", nullptr, int(all.saves_copied)).arg(QString::fromStdString(context_.settings.get().profile));
+    if (!all.saves_problem.empty()) notes << tr("The saved games were not copied: %1").arg(QString::fromStdString(all.saves_problem));
+    notes_ = notes.join('\n');
+    go(Finished);
+    if (active_->count()) {
+        activate(active_->itemData(0).toULongLong());
+        return (context_.ready() ? play_ : open_launcher_)->setFocus();
+    }
+
+    const auto& r = outcomes_.front().result;
+    const bool same = std::ranges::all_of(outcomes_, [&](const Outcome& o) { return o.result.error == r.error && o.result.message == r.message; }); // one reason for all is said once
+    result_icon_->setPixmap(icon("warning", theme().bad).pixmap(QSize(52, 52), devicePixelRatioF()));
+    result_title_->setText(same ? error_headline(r.error) : tr("No edition could be imported"));
+    result_text_->setText(same ? error_detail(r.error, r.message) : failed.join('\n'));
+    for (auto* b : {retry_, other_, logs_}) b->show();
+    for (auto* b : {play_, open_launcher_}) b->hide();
+    mark_step(Working); // the import step is where it stopped
+    retry_->setFocus();
+}
+
+void ImportWizard::activate(size_t index) {
+    const auto& r = outcomes_[index].result;
+    const auto& installation = *r.installation;
+    context_.use_installation(installation);
+    const bool ok = context_.ready(), silent = ok && !has_music(installation.game_dir);
+    const Tone tone = silent || (ok && !notes_.isEmpty() && std::ranges::any_of(outcomes_, [](const Outcome& o) { return !o.result.installation; })) ? Tone::Warn : ok ? Tone::Good : Tone::Bad;
     result_icon_->setPixmap(icon(tone == Tone::Good ? "check" : "warning", tone_color(tone)).pixmap(QSize(52, 52), devicePixelRatioF()));
+    QStringList lines;
     if (ok) {
-        result_title_->setText(silent ? tr("Your game is ready, but silent") : result ? tr("Your game is ready") : error_headline(result.error));
-        QStringList lines{QString::fromStdString(result.installation->version.label), qs(result.installation->game_dir)};
-        if (silent) lines << tr("The music and sounds are not in this copy. Import the original installer to get them.");
-        else if (result && !result.message.empty()) lines << QString::fromStdString(result.message);
-        result_text_->setText(lines.join('\n'));
-    } else if (usable) {
+        result_title_->setText(silent ? tr("Your game is ready, but silent") : r ? tr("Your game is ready") : error_headline(r.error));
+        lines << outcomes_[index].name << qs(installation.game_dir);
+        if (silent) lines << tr("The music and sounds are not in this copy. Import the original medium to get them.");
+        if (r && !r.message.empty()) lines << QString::fromStdString(r.message);
+    } else {
         const bool damaged = context_.state.condition() == Condition::Damaged;
         result_title_->setText(damaged ? error_headline(installer::Error::InvalidData) : tr("This version of the game is not supported"));
-        result_text_->setText(qs(result.installation->game_dir) + "\n" + (!damaged ? tr("Supported is AirXonix 1.19.") : result.installation->managed ? tr("Open the launcher and choose Repair to restore the files.") : tr("Import the original installer to get a complete copy.")));
-    } else {
-        result_title_->setText(error_headline(result.error));
-        result_text_->setText(error_detail(result.error, result.message));
+        lines << qs(installation.game_dir) << (!damaged ? tr("Supported are the known editions of AirXonix 1.37.") : installation.managed ? tr("Open the launcher and choose Repair to restore the files.") : tr("Import the original medium to get a complete copy."));
     }
+    if (!notes_.isEmpty()) lines << notes_;
+    result_text_->setText(lines.join('\n'));
     play_->setVisible(ok);
-    open_launcher_->setVisible(usable);
-    retry_->setVisible(!usable);
+    open_launcher_->show();
+    retry_->hide();
     other_->setVisible(!ok);
     logs_->setVisible(!ok);
-    go(Finished);
-    if (!ok) mark_step(Working); // the import step is where it stopped
-    (ok ? play_ : usable ? open_launcher_ : retry_)->setFocus();
+    if (!ok) mark_step(Working);
 }
 
 void ImportWizard::dragEnterEvent(QDragEnterEvent* e) {

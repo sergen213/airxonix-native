@@ -28,7 +28,7 @@ Preset preset_of(const Settings& s) {
     const auto matches = [&](Preset p) {
         Settings t = s;
         t.apply(p); // keeps HDR and the accessibility switches, so those belong to every preset
-        return t.graphics == s.graphics && t.snake == s.snake && t.aspect == s.aspect;
+        return t.graphics == s.graphics && t.trail == s.trail && t.capture == s.capture && t.aspect == s.aspect;
     };
     if (s.preset != Preset::Custom && matches(s.preset)) return s.preset;
     for (int p = 0; p < int(Preset::Custom); ++p) if (matches(Preset(p))) return Preset(p);

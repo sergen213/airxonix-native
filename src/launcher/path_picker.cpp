@@ -44,6 +44,8 @@ PathPicker::PathPicker(const QString& title, const QStringList& extensions, cons
     list_->setAccessibleName(tr("Files and folders"));
     list_->setIconSize({24, 24});
     list_->setStyleSheet("QListWidget::item { padding: 11px 10px; }");
+    list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    scroll_by_touch(list_);
     layout->addWidget(list_, 1);
     auto* cancel = button(tr("Cancel"));
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
@@ -77,7 +79,9 @@ void PathPicker::enter(const QString& dir) {
     where_->setText(dir_);
     list_->clear();
     const auto add = [this](const QString& name, const QString& path, const char* picture, bool file) {
-        auto* item = new QListWidgetItem(icon(picture, theme().accent_text), name, list_);
+        QIcon both = icon(picture, theme().accent_text);
+        both.addPixmap(icon(picture, theme().on_accent).pixmap(QSize(24, 24), devicePixelRatioF()), QIcon::Selected);
+        auto* item = new QListWidgetItem(both, name, list_);
         item->setData(PathRole, path);
         item->setData(IsFileRole, file);
     };
@@ -134,6 +138,8 @@ void pick_folder(QWidget* parent, const QString& title, const QString& start, st
     open_native(parent, title, start, std::move(done), [](QFileDialog& d) { d.setFileMode(QFileDialog::Directory); d.setOption(QFileDialog::ShowDirsOnly); });
 }
 void pick_save_file(QWidget* parent, const QString& title, const QString& suggestion, std::function<void(QString)> done) {
-    open_native(parent, title, QFileInfo(suggestion).path(), std::move(done), [&](QFileDialog& d) { d.setAcceptMode(QFileDialog::AcceptSave); d.setFileMode(QFileDialog::AnyFile); d.selectFile(suggestion); });
+    const QFileInfo proposed(suggestion);
+    if (wants_big_picker()) return open_big(parent, title, {}, proposed.path(), [done = std::move(done), name = proposed.fileName()](const QString& dir) { done(QDir(dir).filePath(name)); });
+    open_native(parent, title, proposed.path(), std::move(done), [&](QFileDialog& d) { d.setAcceptMode(QFileDialog::AcceptSave); d.setFileMode(QFileDialog::AnyFile); d.selectFile(suggestion); });
 }
 } // namespace airxonix::launcher

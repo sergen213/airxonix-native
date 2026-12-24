@@ -8,8 +8,6 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Test)
 add_executable(test_launcher test_ui.cpp)
 target_link_libraries(test_launcher PRIVATE airxonix_launcher Qt6::Test GTest::gtest)
-target_compile_definitions(test_launcher PRIVATE AXY_GAME_PROGRAM="$<TARGET_FILE:airxonix-native>")
-add_dependencies(test_launcher airxonix-native)
 # Offscreen, no sound card, no desktop scaling. Every test uses its own temporary XDG directories.
 set(launcher_environment "QT_QPA_PLATFORM=offscreen;SDL_AUDIO_DRIVER=dummy;LC_ALL=C.UTF-8;QT_ACCESSIBILITY=0")
 gtest_discover_tests(test_launcher TEST_PREFIX launcher. PROPERTIES ENVIRONMENT "${launcher_environment}" TIMEOUT 60 DISCOVERY_MODE PRE_TEST)
