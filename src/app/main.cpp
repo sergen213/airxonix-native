@@ -54,6 +54,7 @@ SessionOptions session_options(const CommandLine& c) {
     o.custom_level = c.custom_level;
     o.stop_after = c.steps;
     if (c.autopilot >= 0) o.autopilot_mode = c.autopilot;
+    o.autopilot_all_modes = c.autopilot_all;
     if (c.record_requested || c.settings.record_replays) {
         o.record_to = c.record;
         if (o.record_to.empty()) {

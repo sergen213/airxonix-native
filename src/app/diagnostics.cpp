@@ -170,7 +170,7 @@ int self_test(const CommandLine& c, const fs::path& program) {
         add("game_start", ok && base.number("main_menu") ? "PASS" : "FAIL", ok ? "main menu reached" : last_line(base), base.ms);
         add("level_start", base.number("levels_started") > 0 ? "PASS" : "FAIL", std::format("{} levels started", base.text("levels_started")), 0);
         const bool moves = base.number("moved_cells") > 20 && base.number("worst_step_error_cells") < 0.01;
-        add("movement", moves ? "PASS" : "FAIL", std::format("{} cells travelled, at most {} beyond speed x time in one step", base.text("moved_cells"), base.text("worst_step_error_cells")), 0);
+        add("movement", moves ? "PASS" : "FAIL", std::format("{} cells travelled, at most {} beyond speed x time in one step (the original's rounding allowed for)", base.text("moved_cells"), base.text("worst_step_error_cells")), 0);
         add("territory_capture", base.number("captures") > 0 && base.number("best_percent") > 0 ? "PASS" : base.number("play_steps") > 0 ? "UNVERIFIED" : "FAIL", std::format("{} areas captured, {} %", base.text("captures"), base.text("best_percent")), 0);
 
         const auto reference = base.hashes();
@@ -209,9 +209,10 @@ int self_test(const CommandLine& c, const fs::path& program) {
         // The effects are judged by what they do to a picture of the user's game: each must change it, and nothing else may.
         if (!vulkan) for (const char* n : {"trail_effects", "dynamic_lighting", "soft_shadows", "reflections", "ray_tracing"}) add(n, "SKIPPED", "no Vulkan device", 0);
         else {
+            const uint64_t shown_step = uint64_t(base.number("trail_step")); // the player is drawing a trail then
             const auto picture = [&](const std::string& name, const std::vector<std::string>& sets, double& ms) {
                 const std::string file = (fs::path(scratch) / (name + ".png")).string();
-                std::vector<std::string> args{"--autopilot", "0", "--steps", "2600", "--renderer", "vulkan", "--resolution", "640x480", "--preset", "enhanced-high", "--shot", "2500:" + file};
+                std::vector<std::string> args{"--autopilot", "0", "--steps", std::to_string(shown_step + 50), "--renderer", "vulkan", "--resolution", "640x480", "--preset", "enhanced-high", "--shot", std::to_string(shown_step) + ":" + file};
                 for (const auto& s : sets) { args.push_back("--set"); args.push_back(s); }
                 const Run r = run(args);
                 ms += r.ms;
@@ -227,6 +228,8 @@ int self_test(const CommandLine& c, const fs::path& program) {
                 return image;
             };
             double ms = 0;
+            if (!shown_step) for (const char* n : {"trail_effects", "dynamic_lighting", "soft_shadows", "reflections", "ray_tracing"}) add(n, "UNVERIFIED", "no trail was drawn in the first run", 0);
+            else {
             const gfx::Image with = picture("all", {}, ms);
             const auto effect = [&](const char* name, const std::vector<std::string>& off) {
                 double t = ms; ms = 0;
@@ -247,6 +250,7 @@ int self_test(const CommandLine& c, const fs::path& program) {
             effect("reflections", {"graphics.reflections=off"});
             if (!device.ray_query) add("ray_tracing", "BLOCKED", "the graphics device or driver has no ray query", 0);
             else effect("ray_tracing", {"raytracing.shadows=on", "raytracing.reflections=on", "raytracing.ambient_occlusion=on"});
+            }
         }
     }
     add("controller", "UNVERIFIED", "needs a person with a controller", 0);

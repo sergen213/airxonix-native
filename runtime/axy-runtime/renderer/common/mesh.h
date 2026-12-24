@@ -59,10 +59,12 @@ public:
             mesh_released(m);
             by_hash_.erase(m.hash);
             m.topology.reset();
+            m.last_used = tick_;
             free_.push_back(std::move(live_[i]));
             live_[i] = std::move(live_.back());
             live_.pop_back();
         }
+        for (const auto& m : free_) if (m->last_used + kKeep < tick_) m->vertices = {};
         const auto unused = [&](const std::shared_ptr<Topology>& t) {
             if (kept(*t) || t.use_count() > 1) return false;
             topology_released(*t);
@@ -83,6 +85,7 @@ private:
     bool kept(const auto& x) const { return x.last_used + std::clamp(x.last_used - x.born, kKeepNew, kKeep) >= tick_; }
     std::shared_ptr<Topology> topology(std::span<const gfx::WorldVertex>, std::span<const uint32_t>, uint32_t source, const MeshOptions&);
     void evaluate(const Topology&, std::span<const gfx::WorldVertex>, const FittedLight&, bool lit, Mesh&);
+    std::unique_ptr<Mesh> recycled(size_t vertices);
     std::vector<std::unique_ptr<Mesh>> live_, free_;
     std::unordered_map<uint64_t, Mesh*> by_hash_;
     std::unordered_map<uint64_t, std::shared_ptr<Topology>> topologies_;

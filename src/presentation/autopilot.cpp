@@ -775,7 +775,7 @@ private:
     uint64_t plan_clock_ms_ = 0, clock_ms_ = 0;
 };
 
-Autopilot::Autopilot(int mode) : pilot_(std::make_unique<Pilot>()), mode_(mode) {}
+Autopilot::Autopilot(int mode, bool then_the_next) : pilot_(std::make_unique<Pilot>()), mode_(mode), then_the_next_(then_the_next) {}
 Autopilot::~Autopilot() = default;
 Autopilot::Autopilot(Autopilot&&) noexcept = default;
 Autopilot& Autopilot::operator=(Autopilot&&) noexcept = default;
@@ -791,7 +791,10 @@ void Autopilot::tap(std::vector<AutoKey>& out, uint32_t vk, uint64_t step, uint6
 std::vector<AutoKey> Autopilot::update(const GameState& s, uint64_t step) {
     std::vector<AutoKey> out;
     if (held_ && step >= release_at_) { out.push_back({held_, false}); held_ = 0; }
-    if (s.screen != screen_) { screen_ = s.screen; screen_since_ = step; menu_step_ = 0; }
+    if (s.screen != screen_) {
+        screen_ = s.screen; screen_since_ = step; menu_step_ = 0;
+        if (then_the_next_ && (screen_ == Screen::ModeComplete || screen_ == Screen::GameOver)) mode_ = (mode_ + 1) % 5;
+    }
     std::array<bool, 4> want{};
     // Keys pressed while a menu fades are thrown away by the game, so nothing is sent then.
     if (s.takes_keys || s.screen == Screen::Play) switch (s.screen) {

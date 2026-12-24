@@ -12,7 +12,8 @@ struct AutoKey { uint32_t vk; bool down; };
 
 class Autopilot { // reads GameState only, never writes; deterministic: no clock, no random numbers
 public:
-    explicit Autopilot(int mode = 0);                 // which game to choose in the menu: 0 Easy … 4 Extreme
+    // Which game to choose in the menu: 0 Easy … 4 Extreme. `then_the_next`: after each game the next mode, round and round.
+    explicit Autopilot(int mode = 0, bool then_the_next = false);
     ~Autopilot();
     Autopilot(Autopilot&&) noexcept;
     Autopilot& operator=(Autopilot&&) noexcept;
@@ -29,6 +30,6 @@ private:
     uint64_t screen_since_ = 0, release_at_ = 0, wait_until_ = 0;
     uint32_t held_ = 0;                               // menu key being pressed
     std::array<bool, 4> down_{};                      // steering keys: left, up, right, down
-    bool steering_ = true, refused_ = false;
+    bool steering_ = true, refused_ = false, then_the_next_ = false;
 };
 } // namespace airxonix

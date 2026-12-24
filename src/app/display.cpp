@@ -368,6 +368,7 @@ void Display::draw(double dt) {
     }
     stats_.cpu.push_back(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begin).count());
     stats_.gpu.push_back(renderer_->stats().gpu_ms);
+    if (picture_hook_) picture_hook_(v);
 }
 void Display::run(const std::function<bool()>& keep_going, bool uncapped) {
     using Clock = std::chrono::steady_clock;

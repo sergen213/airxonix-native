@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <map>
+#include <set>
 #include "common/dynamic_scale.h"
 #include "common/loss_policy.h"
 #include "common/materials.h"
@@ -126,6 +127,30 @@ const PreparedDraw* find(const Prepared& p, const Scene& s, uint32_t source) {
     for (const Item& i : p.order) if (i.type == Item::World && p.draws[i.index].identity >> 32 == source) return &p.draws[i.index];
     (void)s;
     return nullptr;
+}
+// Dropped meshes are used again. If each could end up with the memory of the largest one, a long game would fill the machine.
+TEST(Meshes, RecyclingDoesNotMakeEveryMeshAsLargeAsTheLargest) {
+    MeshStore store;
+    auto field = synthetic::sphere(0.1f, 60, 80);
+    auto small = synthetic::box({0.01f, 0.02f, 0.03f});
+    std::set<const Mesh*> seen;                 // the store never destroys a mesh, so these stay valid
+    size_t largest = 0;
+    for (int picture = 0; picture < 4000; ++picture) {
+        const int count = 1 + picture % 23;     // the small ones come and go, everything changes its shape
+        for (int i = 0; i <= count; ++i) {
+            auto& shape = i == count ? field : small;
+            shape.vertices[0].pos.x = float(picture * 32 + i) * 1e-6f;
+            const Mesh* m = store.acquire(shape.vertices, shape.indices, i == count ? 1 : 2, {0}, {}, true);
+            ASSERT_TRUE(m);
+            seen.insert(m);
+            largest = std::max(largest, m->vertices.size());
+        }
+        store.advance([](Mesh&) {}, [](Topology&) {});
+    }
+    size_t held = 0;
+    for (const Mesh* m : seen) held += m->vertices.capacity();
+    EXPECT_GT(seen.size(), 100u);
+    EXPECT_LT(held, 30 * largest) << seen.size() << " meshes";
 }
 TEST(Prepare, GlidesBetweenStepsAndJumpsOverLongDistances) {
     Preparer p;

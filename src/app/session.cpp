@@ -10,8 +10,10 @@
 #include <sys/file.h>
 #include <thread>
 #include <unistd.h>
+#include "core/atomic_file.h"
 #include "core/log.h"
 #include "core/paths.h"
+#include "formats/saves.h"
 #include "game/adapter.h"
 #include "game/levels.h"
 #include "game/state_hash.h"
@@ -25,9 +27,41 @@ using namespace axy;
 namespace airxonix {
 namespace {
 constexpr uint64_t kHashEvery = 250;
-std::string read_file(const fs::path& p) { std::ifstream in(p, std::ios::binary); return {std::istreambuf_iterator<char>(in), {}}; }
+std::string read_file(const fs::path& p) { std::error_code ec; if (!fs::is_regular_file(p, ec)) return {}; std::ifstream in(p, std::ios::binary); return {std::istreambuf_iterator<char>(in), {}}; }
 fs::path ghost_file(const fs::path& dir, int mode, int level) { return dir / std::format("{}-{:02}.ghost", mode, level); }
 constexpr bool is_cleared(Screen s) { return s == Screen::LevelClear || s == Screen::ModeComplete; }
+
+// The original believes its options file: with a line that does not exist its menu cannot start a game, and a key code beyond
+// the table of 256 makes it read foreign memory. Every value that is possible stays, the others get the original's default.
+// Returns how many were replaced; the file as it was is kept beside it.
+int repair_options(const fs::path& save_dir) {
+    const auto path = resolve_nocase(save_dir, "gameinf.bin");
+    if (!path) return 0;
+    const std::string data = read_file(*path);
+    if (data.size() < sizeof(GameOptions)) return 0;       // the game starts with its defaults
+    GameOptions found;
+    std::memcpy(&found, data.data(), sizeof found);
+    GameOptions good{.speed = 800, .sound_volume = 1000, .music_volume = 800, .game_select_line = 0, .high_score_mode = 0, .key_forward = 'A', .key_backward = 'Z', .key_left = 'X', .key_right = 'C', .speech = 1, .slots = {}, .last_slot = 0};
+    int replaced = 0;
+    const auto keep = [&](auto GameOptions::* field) {
+        GameOptions tried = good;
+        tried.*field = found.*field;
+        if (formats::check(tried).empty()) good = tried; else ++replaced;
+    };
+    keep(&GameOptions::speed); keep(&GameOptions::sound_volume); keep(&GameOptions::music_volume); keep(&GameOptions::game_select_line); keep(&GameOptions::high_score_mode);
+    good.speech = found.speech;
+    for (auto key : {&GameOptions::key_forward, &GameOptions::key_backward, &GameOptions::key_left, &GameOptions::key_right}) if (found.*key < 256) good.*key = found.*key; else ++replaced;
+    if (found.last_slot <= kSaveSlotCount) good.last_slot = found.last_slot; else ++replaced;
+    for (size_t i = 0; i < std::size(good.slots); ++i) {
+        GameOptions tried = good;
+        tried.slots[i] = found.slots[i];
+        if (formats::check(tried).empty()) good = tried; else ++replaced;
+    }
+    if (!replaced) return 0;
+    std::error_code ec;
+    fs::copy_file(*path, path->string() + ".damaged", fs::copy_options::overwrite_existing, ec);
+    return write_file_atomic(*path, std::string_view(reinterpret_cast<const char*>(&good), sizeof good)) ? replaced : 0;
+}
 constexpr char kGhostMagic[8] = {'A', 'X', 'X', 'G', 'H', 'O', 'S', '1'};
 } // namespace
 
@@ -38,7 +72,7 @@ std::string Session::edition(const fs::path& game_dir) {
 }
 
 Session::Session(SessionOptions o) : options_(std::move(o)), timeline_(options_.replay ? options_.replay->step_ms : options_.settings.step_ms) {
-    if (options_.autopilot_mode) pilot_.emplace(*options_.autopilot_mode);
+    if (options_.autopilot_mode) pilot_.emplace(*options_.autopilot_mode, options_.autopilot_all_modes);
 }
 Session::~Session() { discard_scratch(); if (lock_ >= 0) ::close(lock_); }
 
@@ -67,6 +101,10 @@ bool Session::start(std::string& error) {
             const std::string n = e.path().filename().string();
             if (n.starts_with(".") && n.ends_with(".tmp")) fs::remove(e.path(), ec);
         }
+    }
+    if (!options_.replay) {
+        if (const int n = repair_options(s.save_dir)) notice(std::format("The options file was damaged: {} values were set back. The old file is kept as gameinf.bin.damaged.", n));
+        if (::access(s.save_dir.c_str(), W_OK) != 0) notice("This profile cannot be written to: options, saved games and scores will be lost.");
     }
     std::optional<CustomLevel> level;
     if (options_.replay) {

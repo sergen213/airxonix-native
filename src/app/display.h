@@ -29,6 +29,7 @@ public:
     void attach(Session&);
     void run(const std::function<bool()>& keep_going, bool uncapped = false);
     void close();                                 // before the guest is released
+    void on_picture(std::function<void(const Timeline::View&)> f) { picture_hook_ = std::move(f); } // main thread, after each picture; for measurements
     int message(const std::string& text, const std::string& caption, uint32_t flags); // any thread; blocks
     FrameStats take_stats();
     const axy::render::Stats& renderer_stats() const { return renderer_->stats(); }
@@ -76,7 +77,7 @@ private:
     double wall_ = 0;                             // for notices, runs on during a pause
     double seconds_ = 0, replay_speed_ = 1;
     FrameStats stats_;
-    std::vector<float> graph_;
+    std::function<void(const Timeline::View&)> picture_hook_;
     std::atomic<int> rumble_{0};                  // Event + 1, set by the guest thread
     struct Note { std::string text; double until; };
     std::mutex mutex_;

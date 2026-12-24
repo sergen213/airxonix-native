@@ -212,6 +212,21 @@ void MeshStore::evaluate(const Topology& t, std::span<const WorldVertex> v, cons
     for (const Wide& x : wide_) emit(x.pos, x.normal, x.u, x.v, x.light, x.falloff);
 }
 
+// A dropped mesh whose memory fits. Taking any of them would let each one grow to the size of the largest mesh ever drawn.
+std::unique_ptr<Mesh> MeshStore::recycled(size_t vertices) {
+    size_t best = free_.size(), best_size = 0;
+    for (size_t i = 0; i < free_.size(); ++i) {
+        const size_t size = free_[i]->vertices.capacity();
+        const bool fits = size >= vertices && size <= 2 * vertices + 64;
+        if (fits ? best_size == 0 || size < best_size : size == 0 && best == free_.size()) { best = i; best_size = size; }
+    }
+    if (best == free_.size()) return std::make_unique<Mesh>();
+    std::swap(free_[best], free_.back());
+    std::unique_ptr<Mesh> mesh = std::move(free_.back());
+    free_.pop_back();
+    return mesh;
+}
+
 Mesh* MeshStore::acquire(std::span<const WorldVertex> v, std::span<const uint32_t> indices, uint32_t source, const MeshOptions& o, const FittedLight& l, bool lit) {
     if (v.empty() || indices.size() < 3) return nullptr;
     const auto rounded = [](float x) { return uint64_t(uint32_t(int32_t(std::lround(x * 500)))); };
@@ -219,10 +234,9 @@ Mesh* MeshStore::acquire(std::span<const WorldVertex> v, std::span<const uint32_
     if (lit) for (float x : {l.toward_light.x, l.toward_light.y, l.toward_light.z, l.strength, l.ambient}) seed = seed * 0x100000001b3ull ^ rounded(x);
     const uint64_t hash = hash_bytes(v.data(), v.size_bytes(), hash_bytes(indices.data(), indices.size_bytes(), seed));
     if (const auto it = by_hash_.find(hash); it != by_hash_.end()) { touch(*it->second); return it->second; }
-    std::unique_ptr<Mesh> made;
-    if (free_.empty()) made = std::make_unique<Mesh>();
-    else { made = std::move(free_.back()); free_.pop_back(); }
-    made->topology = topology(v, indices, source, o);
+    std::shared_ptr<Topology> connectivity = topology(v, indices, source, o);
+    std::unique_ptr<Mesh> made = recycled(connectivity->output_vertices);
+    made->topology = std::move(connectivity);
     made->hash = hash;
     made->born = tick_;
     made->first_vertex = kNowhere;

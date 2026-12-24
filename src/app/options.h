@@ -17,6 +17,7 @@ struct CommandLine {
     uint64_t seek = 0, steps = 0;                 // replay step to jump to; stop after so many steps
     int benchmark_seconds = 10;
     int autopilot = -1;                           // play this mode without a player
+    bool autopilot_all = false;                   // and then the others
     int present_fps = 0;                          // headless: also build and draw the presentation at this rate; -1 = as fast as possible
     std::vector<std::string> shots;               // "<step>:<file.png|file.frame>", for tests
 };

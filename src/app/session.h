@@ -31,6 +31,7 @@ struct SessionOptions {
     std::filesystem::path custom_level;
     uint64_t stop_after = 0;                      // steps; 0 = until the player leaves
     std::optional<int> autopilot_mode;            // the application plays this mode itself: self-test, benchmark
+    bool autopilot_all_modes = false;             // and then the others: endurance
 };
 enum class Event : uint8_t { AreaCaptured, TrailHit, LifeLost, TimeOver, BonusTaken, LevelClear };
 

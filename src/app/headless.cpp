@@ -26,7 +26,7 @@ bool save_png(const gfx::Image& image, const fs::path& file) {
 }
 // What a run is judged by. Everything is measured from the game's own state.
 struct Observer {
-    uint64_t steps = 0, play_steps = 0, hash_every = 1000;
+    uint64_t steps = 0, play_steps = 0, hash_every = 1000, trail_step = 0; // trail_step: the first one with a long trail
     int levels = 0, captures = 0, trails_hit = 0, bonuses = 0, lost = 0, cleared = 0, frames_with_world = 0, best_percent = 0;
     double moved = 0, worst_step_error = 0;       // in cells
     bool menu = false, in_play = false;
@@ -46,8 +46,10 @@ struct Observer {
                 ++play_steps;
                 const double d = std::hypot(b->player.position.x - a->player.position.x, b->player.position.z - a->player.position.z) / kCellSize;
                 moved += d;
-                // Nothing may move the player faster than its speed times the length of the step.
-                worst_step_error = std::max(worst_step_error, d - double(std::max(a->player.speed, b->player.speed)) * b->step_ms);
+                // Nothing may move the player faster than its speed times the length of the step. The original cuts the time for
+                // a cell to whole milliseconds, which gives away less than one.
+                worst_step_error = std::max(worst_step_error, d - double(std::max(a->player.speed, b->player.speed)) * (b->step_ms + 1));
+                if (!trail_step && b->trail_count >= 12) trail_step = n;
                 if (a->player.drawing_trail && !b->player.drawing_trail && b->filled_cells > a->filled_cells) ++captures;
                 if (b->player.trail_hit && !a->player.trail_hit) ++trails_hit;
                 for (size_t i = 0; i < b->bonuses.size(); ++i) bonuses += a->bonuses[i].visible && !b->bonuses[i].visible && b->labels[i].visible;
@@ -152,7 +154,7 @@ int run_headless(const CommandLine& c, SessionOptions o, std::unique_ptr<Session
     if (!session->finish_recording(error)) { std::fprintf(stderr, "%s\n", error.c_str()); ++failures; }
     std::printf("steps %lu\nplay_steps %lu\nseconds %.3f\nsteps_per_second %.0f\nmain_menu %d\nlevels_started %d\n", seen.steps, seen.play_steps, seconds, double(seen.steps) / seconds, seen.menu, seen.levels);
     std::printf("moved_cells %.3f\nworst_step_error_cells %.6f\n", seen.moved, seen.worst_step_error);
-    std::printf("captures %d\nbest_percent %d\ntrails_hit %d\nbonuses %d\nlives_lost %d\nlevels_cleared %d\nworld_frames %d\n", seen.captures, seen.best_percent, seen.trails_hit, seen.bonuses, seen.lost, seen.cleared, seen.frames_with_world);
+    std::printf("captures %d\nbest_percent %d\ntrails_hit %d\nbonuses %d\nlives_lost %d\nlevels_cleared %d\nworld_frames %d\ntrail_step %lu\n", seen.captures, seen.best_percent, seen.trails_hit, seen.bonuses, seen.lost, seen.cleared, seen.frames_with_world, seen.trail_step);
     if (presented) std::printf("presented %lu\nrenderer %s\ndevice %s\nray_query %d\ngpu_ms %.3f\n", presented, renderer->stats().backend.c_str(), renderer->stats().device.c_str(), renderer->stats().ray_query, percentiles(gpu).average);
     if (session->replaying()) std::printf("hashes_checked %lu\ndiverged_at %ld\n", session->hashes_checked(), session->diverged() ? long(*session->diverged()) : -1);
     for (const auto& [step, hash] : seen.hashes) std::printf("hash@%lu %016lx\n", step, hash);

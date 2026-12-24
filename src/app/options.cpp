@@ -54,7 +54,7 @@ Diagnostics
   --headless --steps N                 run without a window, as fast as possible, and print what happened
       --shot STEP:FILE                 write a picture (.png) or a frame file (.frame)
       --present-fps N|uncapped         also draw off-screen at this rate, eight times faster than real time
-  --autopilot MODE                     the program plays mode 0 to 4 itself
+  --autopilot MODE|all                 the program plays mode 0 to 4 itself, or one after the other
   --language en|de|tr                  launcher language, with --launcher; it is remembered
 
 Keys, unless changed in the launcher: arrows steer, P pause, Backspace restart the level, F2/F3 save/load, Esc game menu,
@@ -138,7 +138,10 @@ CommandLine parse_command_line(const std::vector<std::string>& args) {
         else if (a == "--safe-mode") c.safe_mode = true;
         else if (a == "--headless") c.headless = true;
         else if (a == "--steps") number(c.steps);
-        else if (a == "--autopilot") { uint64_t n = 0; number(n); if (n > 4) c.error = "--autopilot: mode 0 to 4"; c.autopilot = int(n); }
+        else if (a == "--autopilot") {
+            if (i + 1 < args.size() && args[i + 1] == "all") { ++i; c.autopilot = 0; c.autopilot_all = true; }
+            else { uint64_t n = 0; number(n); if (n > 4) c.error = "--autopilot: mode 0 to 4, or all"; c.autopilot = int(n); }
+        }
         else if (a == "--present-fps") { if (value(v)) c.present_fps = v == "uncapped" ? -1 : std::max(1, std::atoi(v.c_str())); }
         else if (a == "--shot") { if (value(v)) c.shots.push_back(v); }
         else c.error = "unknown option " + a;

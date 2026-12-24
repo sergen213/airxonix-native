@@ -1,4 +1,5 @@
 // Whole sessions of the user's own game, without window and sound. AIRXONIX_GAME_DIR=<folder with program.exe>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -211,4 +212,36 @@ TEST_F(SessionTest, WithoutInputThePlayerStaysWhereItIs) {
     finish();
     ASSERT_EQ(places.size(), 100u);
     for (const gfx::Vec3& p : places) { EXPECT_EQ(p.x, places[0].x); EXPECT_EQ(p.z, places[0].z); }
+}
+// The original would believe every value: no game could be started, and a key code outside its table would crash it in play.
+TEST_F(SessionTest, DamagedOptionsAreRepairedAndGoodValuesKept) {
+    GameOptions o{};
+    o.speed = std::nanf(""); o.sound_volume = 500; o.music_volume = -3; o.game_select_line = 77; o.key_forward = 'W'; o.key_left = 0x5a5a5a5a; o.last_slot = 0xffffffff;
+    o.slots[0] = {1, 2, 5, 1234, 3, 5}; o.slots[1] = {1, 9, 5, 0, 3, 5};
+    fs::create_directories(options.save_dir);
+    const std::string before(reinterpret_cast<const char*>(&o), sizeof o);
+    std::ofstream(options.save_dir / "gameinf.bin", std::ios::binary) << before;
+    options.stop_after = 3000;
+    Session& s = begin();
+    std::vector<std::string> notices;
+    bool played = false;
+    s.on_notice([&](std::string t) { notices.push_back(std::move(t)); });
+    s.on_step([&](const gfx::FramePtr& f, uint64_t) { const GameState* g = state_of(f.get()); played |= g && g->screen == Screen::Play; });
+    std::string error;
+    ASSERT_TRUE(s.start(error)) << error;
+    finish();
+    EXPECT_TRUE(played);
+    ASSERT_FALSE(notices.empty());
+    EXPECT_NE(notices[0].find("damaged"), std::string::npos);
+    const auto content = [&](const char* name) { std::ifstream in(options.save_dir / name, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    EXPECT_EQ(content("gameinf.bin.damaged"), before);
+    GameOptions now{};
+    ASSERT_GE(content("gameinf.bin").size(), sizeof now);
+    std::memcpy(&now, content("gameinf.bin").data(), sizeof now);
+    EXPECT_EQ(now.sound_volume, 500);
+    EXPECT_EQ(now.speed, 800);
+    EXPECT_EQ(now.key_forward, uint32_t('W'));
+    EXPECT_EQ(now.key_left, uint32_t('X'));
+    EXPECT_EQ(now.slots[0].level, 5u);
+    EXPECT_EQ(now.slots[1].used, 0u);
 }
