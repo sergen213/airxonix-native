@@ -31,10 +31,11 @@ public:
         banner_ = new Banner;
         body->addWidget(banner_);
         auto* tests = new Card(tr("Self-test"));
-        tests->body->addWidget(text_label(tr("Checks the game files, graphics, sound and the profile folder on this computer. Every result is shown as the game reports it."), "muted"));
+        tests->body->addWidget(text_label(tr("The self-test checks the game files and lets the program play your copy by itself, without a window, for some minutes. The benchmark plays a level in a window and measures the pictures with your settings. Neither touches your profiles."), "muted"));
         self_test_ = button(tr("Run self-test"), "diagnostics", true);
         self_test_->setObjectName("self_test");
-        benchmark_ = button(tr("Run benchmark"));
+        benchmark_ = button(tr("Measure speed"));
+        benchmark_->setObjectName("benchmark");
         info_ = button(tr("Show technical information"), "info");
         info_->setObjectName("runtime_info");
         stop_ = button(tr("Stop"));
@@ -95,7 +96,17 @@ public:
                 show_output(r);
                 if (!r.started) return not_started(r);
                 if (r.crashed || r.exit_code) return banner_->show_message(Tone::Bad, tr("The benchmark did not finish"), r.crashed ? tr("The program stopped unexpectedly.") : tr("Error code %1").arg(r.exit_code));
-                banner_->show_message(Tone::Info, tr("The benchmark has ended"), tr("Its output is shown below."));
+                const auto report = parse_benchmark(r.output);
+                if (!report.valid()) return banner_->show_message(Tone::Warn, tr("The benchmark gave no result"), tr("Its output is shown below."));
+                const auto number = [](double v, int digits) { return QLocale().toString(v, 'f', digits); };
+                QStringList lines{tr("The slowest hundredth of the pictures: %1 per second.").arg(number(report.slowest_fps, 0)),
+                                  tr("Each picture took %1 ms, of which the graphics card worked %2 ms and the processor %3 ms.").arg(number(report.frame_ms, 1), number(report.gpu_ms, 1), number(report.cpu_ms, 1)),
+                                  QString("%1, %2, %3, %4").arg(preset_label(context_.settings.get().preset), report.resolution, report.device, report.backend)};
+                const int limit = context_.settings.get().fps_limit;
+                const double wanted = limit > 0 ? limit : 60;
+                const bool steady = report.slowest_fps >= wanted;
+                if (!steady) lines << tr("For steady %1 pictures per second choose a lower preset or turn on dynamic resolution.").arg(wanted);
+                banner_->show_message(steady ? Tone::Good : Tone::Info, tr("%1 pictures per second on average").arg(number(report.fps, 0)), lines.join('\n'));
             });
         });
         connect(info_, &QPushButton::clicked, this, [this] {
@@ -183,7 +194,8 @@ private:
             bold.setBold(true);
             status->setFont(bold);
             results_->setItem(row, 0, status);
-            results_->setItem(row, 1, new QTableWidgetItem(QString(t.name).replace('_', ' ')));
+            results_->setItem(row, 1, new QTableWidgetItem(test_title(t.name)));
+            results_->item(row, 1)->setToolTip(t.name);
             QStringList details;
             if (!t.reason.isEmpty()) details << t.reason;
             if (t.duration_ms >= 0) details << QString("%1 ms").arg(t.duration_ms);

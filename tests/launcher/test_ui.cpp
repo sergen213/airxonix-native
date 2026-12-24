@@ -10,6 +10,7 @@
 #include <QTest>
 #include <gtest/gtest.h>
 #include "fixture.h"
+#include "launcher/image_cache.h"
 #include "launcher/import_wizard.h"
 #include "launcher/main_window.h"
 #include "launcher/path_picker.h"
@@ -297,10 +298,11 @@ TEST_F(Launcher, EveryGraphicsOptionHasAControlAndMakesThePresetCustom) {
     }
     w.open_page(GraphicsPage);
     settings.change([](Settings& s) { s.apply(Preset::RayTracingUltra); });
-    for (const char* name : {"reduced_effects", "reduced_flashing"}) find<QAbstractButton>(*page(w), name)->click(); // belong to every preset
+    for (const char* name : {"reduced_effects", "reduced_flashing", "clean_counters", "calm_water"}) find<QAbstractButton>(*page(w), name)->click(); // belong to every preset
     w.open_page(DisplayPage);
     find<QAbstractButton>(*page(w), "hdr")->click();
     EXPECT_EQ(settings.get().preset, Preset::RayTracingUltra);
+    EXPECT_TRUE(!settings.get().clean_counters && settings.get().calm_water);
     EXPECT_TRUE(settings.get().graphics.reduced_flashing && settings.get().graphics.hdr);
 }
 TEST_F(Launcher, PresetFollowsTheValues) {
@@ -456,11 +458,22 @@ TEST_F(Launcher, SelfTestResultsAreNeverUpgraded) {
     EXPECT_TRUE(banner(w).contains("not everything was checked")) << banner(w).toStdString();
     EXPECT_EQ(find<QTableWidget>(*page(w), "results")->item(1, 0)->text(), "UNVERIFIED");
 }
+TEST_F(Launcher, BenchmarkIsReadForPeople) {
+    world.install();
+    script(world.binary, "printf 'preset enhanced-high\\nresolution 1920x1080\\nbackend vulkan\\ndevice Some Card\\nfps_average 143.6\\nframe_ms_average 6.964\\nfps_1_percent_low 41.2\\nfps_0.1_percent_low 12.0\\ngpu_ms_average 4.1\\ncpu_ms_average 1.2\\n'");
+    auto& w = open();
+    w.open_page(DiagnosticsPage);
+    find<QAbstractButton>(*page(w), "benchmark")->click();
+    ASSERT_TRUE(idle(w));
+    const auto text = banner(w);
+    EXPECT_TRUE(text.contains("144 pictures per second") && text.contains("41 per second") && text.contains("Some Card") && text.contains("lower preset")) << text.toStdString();
+}
 TEST_F(Launcher, ToolsStartTheEditorAndClearTheCache) {
     world.install();
     script(world.editor, "echo \"$@\" > '" + (world.temp.path / "args").string() + "'");
-    put(world.paths.cache / "textures/a", std::string(5000, 'x'));
-    put(world.temp.path / "axy-runtime/textures/b", "x");
+    const fs::path pictures = image_cache_directory(world.paths), foreign = world.paths.cache / "textures/other/0-edge2-2x.axytex";
+    put(pictures / "0123456789abcdef-edge2-2x.axytex", std::string(5000, 'x'));
+    put(foreign, "x");
     auto& w = open();
     w.open_page(ToolsPage);
     find<QAbstractButton>(*page(w), "tool_levels")->click();
@@ -469,7 +482,8 @@ TEST_F(Launcher, ToolsStartTheEditorAndClearTheCache) {
     ASSERT_TRUE(QTest::qWaitFor([&] { return clear->isEnabled(); }));
     clear->click();
     ASSERT_TRUE(idle(w));
-    EXPECT_FALSE(fs::exists(world.paths.cache / "textures") || fs::exists(world.temp.path / "axy-runtime/textures"));
+    EXPECT_FALSE(fs::exists(pictures / "0123456789abcdef-edge2-2x.axytex"));
+    EXPECT_TRUE(fs::exists(foreign)); // of another game
     find<QAbstractButton>(*page(w), "validate")->click();
     ASSERT_TRUE(idle(w));
     EXPECT_EQ(w.page(), InstallationPage);

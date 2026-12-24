@@ -12,16 +12,16 @@
         <translation>Selbsttest</translation>
     </message>
     <message>
-        <source>Checks the game files, graphics, sound and the profile folder on this computer. Every result is shown as the game reports it.</source>
-        <translation>Prüft Spieldateien, Grafik, Ton und den Profilordner auf diesem Computer. Jedes Ergebnis wird so angezeigt, wie das Spiel es meldet.</translation>
-    </message>
-    <message>
         <source>Run self-test</source>
         <translation>Selbsttest starten</translation>
     </message>
     <message>
-        <source>Run benchmark</source>
-        <translation>Leistungstest starten</translation>
+        <source>The self-test checks the game files and lets the program play your copy by itself, without a window, for some minutes. The benchmark plays a level in a window and measures the pictures with your settings. Neither touches your profiles.</source>
+        <translation>Der Selbsttest prüft die Spieldateien und lässt das Programm deine Kopie einige Minuten lang ohne Fenster selbst spielen. Der Leistungstest spielt ein Level in einem Fenster und misst die Bilder mit deinen Einstellungen. Beide lassen deine Profile unberührt.</translation>
+    </message>
+    <message>
+        <source>Measure speed</source>
+        <translation>Leistung messen</translation>
     </message>
     <message>
         <source>Show technical information</source>
@@ -136,12 +136,28 @@
         <translation>Fehlercode %1</translation>
     </message>
     <message>
-        <source>The benchmark has ended</source>
-        <translation>Der Leistungstest ist beendet</translation>
-    </message>
-    <message>
         <source>Its output is shown below.</source>
         <translation>Die Ausgabe steht unten.</translation>
+    </message>
+    <message>
+        <source>The benchmark gave no result</source>
+        <translation>Der Leistungstest lieferte kein Ergebnis</translation>
+    </message>
+    <message>
+        <source>The slowest hundredth of the pictures: %1 per second.</source>
+        <translation>Das langsamste Hundertstel der Bilder: %1 pro Sekunde.</translation>
+    </message>
+    <message>
+        <source>Each picture took %1 ms, of which the graphics card worked %2 ms and the processor %3 ms.</source>
+        <translation>Jedes Bild brauchte %1 ms; die Grafikkarte arbeitete davon %2 ms und der Prozessor %3 ms.</translation>
+    </message>
+    <message>
+        <source>For steady %1 pictures per second choose a lower preset or turn on dynamic resolution.</source>
+        <translation>Für gleichmäßige %1 Bilder pro Sekunde wähle eine niedrigere Voreinstellung oder schalte die dynamische Auflösung ein.</translation>
+    </message>
+    <message>
+        <source>%1 pictures per second on average</source>
+        <translation>Durchschnittlich %1 Bilder pro Sekunde</translation>
     </message>
     <message>
         <source>The information could not be read</source>
@@ -1381,6 +1397,89 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
     </message>
 </context>
 <context>
+    <name>SelfTest</name>
+    <message>
+        <source>Game files</source>
+        <translation>Spieldateien</translation>
+    </message>
+    <message>
+        <source>Drawing with OpenGL</source>
+        <translation>Zeichnen mit OpenGL</translation>
+    </message>
+    <message>
+        <source>Drawing with Vulkan</source>
+        <translation>Zeichnen mit Vulkan</translation>
+    </message>
+    <message>
+        <source>Start of the game</source>
+        <translation>Start des Spiels</translation>
+    </message>
+    <message>
+        <source>Start of a level</source>
+        <translation>Start eines Levels</translation>
+    </message>
+    <message>
+        <source>Movement of the craft</source>
+        <translation>Bewegung des Fluggeräts</translation>
+    </message>
+    <message>
+        <source>Filling an area</source>
+        <translation>Füllen einer Fläche</translation>
+    </message>
+    <message>
+        <source>Same input, same game</source>
+        <translation>Gleiche Eingaben, gleiches Spiel</translation>
+    </message>
+    <message>
+        <source>Same game at every frame rate</source>
+        <translation>Gleiches Spiel bei jeder Bildrate</translation>
+    </message>
+    <message>
+        <source>Same game with every preset</source>
+        <translation>Gleiches Spiel mit jeder Voreinstellung</translation>
+    </message>
+    <message>
+        <source>Recording and replay</source>
+        <translation>Aufzeichnen und Abspielen</translation>
+    </message>
+    <message>
+        <source>Same game on a wide screen</source>
+        <translation>Gleiches Spiel auf breitem Bildschirm</translation>
+    </message>
+    <message>
+        <source>On to the next level</source>
+        <translation>Weiter zum nächsten Level</translation>
+    </message>
+    <message>
+        <source>Effects on line and filled areas</source>
+        <translation>Effekte an Linie und gefüllten Flächen</translation>
+    </message>
+    <message>
+        <source>Dynamic light</source>
+        <translation>Dynamisches Licht</translation>
+    </message>
+    <message>
+        <source>Shadows</source>
+        <translation>Schatten</translation>
+    </message>
+    <message>
+        <source>Reflections</source>
+        <translation>Spiegelungen</translation>
+    </message>
+    <message>
+        <source>Ray tracing</source>
+        <translation>Raytracing</translation>
+    </message>
+    <message>
+        <source>Controller</source>
+        <translation>Controller</translation>
+    </message>
+    <message>
+        <source>Audible sound</source>
+        <translation>Hörbarer Ton</translation>
+    </message>
+</context>
+<context>
     <name>SettingsPages</name>
     <message>
         <source>Automatic</source>
@@ -1695,6 +1794,22 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
         <translation>Ein kurzer Schimmer über eben gefülltem Boden. Fläche, Punkte und Zeit stammen vom Spiel selbst.</translation>
     </message>
     <message>
+        <source>Score, time and lives</source>
+        <translation>Punkte, Zeit und Leben</translation>
+    </message>
+    <message>
+        <source>Without the black plate</source>
+        <translation>Ohne die schwarze Fläche</translation>
+    </message>
+    <message>
+        <source>The figures stand directly on the picture. Kept when the preset changes.</source>
+        <translation>Die Zahlen stehen direkt auf dem Bild. Bleibt beim Wechsel der Voreinstellung erhalten.</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Größe</translation>
+    </message>
+    <message>
         <source>Light and shadow</source>
         <translation>Licht und Schatten</translation>
     </message>
@@ -1837,6 +1952,14 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
     <message>
         <source>Less flashing</source>
         <translation>Weniger Blitzen</translation>
+    </message>
+    <message>
+        <source>Calm water</source>
+        <translation>Ruhiges Wasser</translation>
+    </message>
+    <message>
+        <source>The water below the field stands still. Kept when the preset changes.</source>
+        <translation>Das Wasser unter dem Feld steht still. Bleibt beim Wechsel der Voreinstellung erhalten.</translation>
     </message>
     <message>
         <source>Ray Tracing</source>
@@ -2006,6 +2129,14 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
         <translation>Bewegung und Regeln</translation>
     </message>
     <message>
+        <source>Graphics</source>
+        <translation>Grafik</translation>
+    </message>
+    <message>
+        <source>Light, materials and effects of a scene, one by one.</source>
+        <translation>Licht, Materialien und Effekte einer Szene, einzeln betrachtet.</translation>
+    </message>
+    <message>
         <source>Open</source>
         <translation>Öffnen</translation>
     </message>
@@ -2019,7 +2150,7 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
     </message>
     <message>
         <source>Check</source>
-        <translation>Prüfung</translation>
+        <translation>Prüfen</translation>
     </message>
     <message>
         <source>Validate resources</source>
@@ -2030,32 +2161,78 @@ Der bisherige Ordner ist nicht mehr vorhanden: %2</translation>
         <translation>Vergleicht jede Datei des Spiels mit ihrer Prüfsumme.</translation>
     </message>
     <message>
-        <source>Prepared graphics</source>
-        <translation>Vorbereitete Grafik</translation>
+        <source>Image cache</source>
+        <translation>Bilderspeicher</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>Ordner öffnen</translation>
+    </message>
+    <message>
+        <source>No limit</source>
+        <translation>Unbegrenzt</translation>
+    </message>
+    <message>
+        <source>Limit</source>
+        <translation>Grenze</translation>
+    </message>
+    <message>
+        <source>When it is reached, the pictures that were not used for the longest time go first.</source>
+        <translation>Ist sie erreicht, werden zuerst die Bilder gelöscht, die am längsten nicht benutzt wurden.</translation>
+    </message>
+    <message>
+        <source>Prepared shaders</source>
+        <translation>Vorbereitete Shader</translation>
+    </message>
+    <message>
+        <source>Make the game start faster. After deleting, the next start takes longer once.</source>
+        <translation>Lassen das Spiel schneller starten. Nach dem Löschen dauert der nächste Start einmal länger.</translation>
     </message>
     <message>
         <source>Delete</source>
         <translation>Löschen</translation>
     </message>
     <message>
-        <source>Sharper textures and shaders</source>
-        <translation>Schärfere Texturen und Shader</translation>
+        <source>Sharper copies of the game&apos;s pictures, made on this computer from your copy when Textures is High or Ultra. After clearing, the game makes them again by itself while you play. They are never part of a report.</source>
+        <translation>Schärfere Kopien der Bilder des Spiels, auf diesem Computer aus deiner Kopie erzeugt, wenn „Texturen“ auf „Hoch“ oder „Ultra“ steht. Nach dem Leeren erzeugt das Spiel sie beim Spielen von selbst neu. Sie sind nie Teil eines Berichts.</translation>
     </message>
     <message>
-        <source>Made from your copy of the game when needed, and made again after deleting.</source>
-        <translation>Werden bei Bedarf aus deiner Kopie des Spiels erzeugt, auch nach dem Löschen wieder.</translation>
+        <source>Clear and make again</source>
+        <translation>Leeren und neu erzeugen</translation>
     </message>
     <message>
-        <source>Not everything could be deleted</source>
-        <translation>Nicht alles konnte gelöscht werden</translation>
+        <source>The image cache is empty</source>
+        <translation>Der Bilderspeicher ist leer</translation>
     </message>
     <message>
-        <source>%1 in use.</source>
-        <translation>%1 belegt.</translation>
+        <source>The game makes the pictures again, in the background, the next time you play.</source>
+        <translation>Beim nächsten Spielen erzeugt das Spiel die Bilder im Hintergrund neu.</translation>
     </message>
     <message>
         <source>Nothing stored.</source>
         <translation>Nichts gespeichert.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pictures, %1 on disk</source>
+        <translation>
+            <numerusform>%n Bild, %1 auf der Festplatte</numerusform>
+            <numerusform>%n Bilder, %1 auf der Festplatte</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Version of the method: %1</source>
+        <translation>Version des Verfahrens: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pictures are from an older version and no longer used.</source>
+        <translation>
+            <numerusform>%n Bild stammt aus einer älteren Version und wird nicht mehr benutzt.</numerusform>
+            <numerusform>%n Bilder stammen aus einer älteren Version und werden nicht mehr benutzt.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The image cache could not be changed</source>
+        <translation>Der Bilderspeicher konnte nicht geändert werden</translation>
     </message>
     <message>
         <source>The editor could not be started</source>

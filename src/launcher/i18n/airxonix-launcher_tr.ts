@@ -12,16 +12,16 @@
         <translation>Kendi kendini sınama</translation>
     </message>
     <message>
-        <source>Checks the game files, graphics, sound and the profile folder on this computer. Every result is shown as the game reports it.</source>
-        <translation>Bu bilgisayardaki oyun dosyalarını, grafiği, sesi ve profil klasörünü denetler. Her sonuç, oyunun bildirdiği gibi gösterilir.</translation>
-    </message>
-    <message>
         <source>Run self-test</source>
         <translation>Sınamayı başlat</translation>
     </message>
     <message>
-        <source>Run benchmark</source>
-        <translation>Hız testini başlat</translation>
+        <source>The self-test checks the game files and lets the program play your copy by itself, without a window, for some minutes. The benchmark plays a level in a window and measures the pictures with your settings. Neither touches your profiles.</source>
+        <translation>Kendini sınama oyun dosyalarını denetler ve programın kopyanı birkaç dakika boyunca penceresiz kendi başına oynamasını sağlar. Hız ölçümü bir bölümü pencerede oynar ve görüntüleri ayarlarınla ölçer. İkisi de profillerine dokunmaz.</translation>
+    </message>
+    <message>
+        <source>Measure speed</source>
+        <translation>Hızı ölç</translation>
     </message>
     <message>
         <source>Show technical information</source>
@@ -136,12 +136,28 @@
         <translation>Hata kodu %1</translation>
     </message>
     <message>
-        <source>The benchmark has ended</source>
-        <translation>Hız testi bitti</translation>
-    </message>
-    <message>
         <source>Its output is shown below.</source>
         <translation>Çıktısı aşağıda gösteriliyor.</translation>
+    </message>
+    <message>
+        <source>The benchmark gave no result</source>
+        <translation>Hız ölçümü sonuç vermedi</translation>
+    </message>
+    <message>
+        <source>The slowest hundredth of the pictures: %1 per second.</source>
+        <translation>Görüntülerin en yavaş yüzde biri: saniyede %1.</translation>
+    </message>
+    <message>
+        <source>Each picture took %1 ms, of which the graphics card worked %2 ms and the processor %3 ms.</source>
+        <translation>Her görüntü %1 ms sürdü; ekran kartı bunun %2 ms, işlemci %3 ms kadarında çalıştı.</translation>
+    </message>
+    <message>
+        <source>For steady %1 pictures per second choose a lower preset or turn on dynamic resolution.</source>
+        <translation>Sabit saniyede %1 görüntü için daha düşük bir hazır ayar seç veya dinamik çözünürlüğü aç.</translation>
+    </message>
+    <message>
+        <source>%1 pictures per second on average</source>
+        <translation>Ortalama saniyede %1 görüntü</translation>
     </message>
     <message>
         <source>The information could not be read</source>
@@ -1376,6 +1392,89 @@ The earlier folder is no longer there: %2</source>
     </message>
 </context>
 <context>
+    <name>SelfTest</name>
+    <message>
+        <source>Game files</source>
+        <translation>Oyun dosyaları</translation>
+    </message>
+    <message>
+        <source>Drawing with OpenGL</source>
+        <translation>OpenGL ile çizim</translation>
+    </message>
+    <message>
+        <source>Drawing with Vulkan</source>
+        <translation>Vulkan ile çizim</translation>
+    </message>
+    <message>
+        <source>Start of the game</source>
+        <translation>Oyunun başlaması</translation>
+    </message>
+    <message>
+        <source>Start of a level</source>
+        <translation>Bir bölümün başlaması</translation>
+    </message>
+    <message>
+        <source>Movement of the craft</source>
+        <translation>Aracın hareketi</translation>
+    </message>
+    <message>
+        <source>Filling an area</source>
+        <translation>Bir alanı doldurma</translation>
+    </message>
+    <message>
+        <source>Same input, same game</source>
+        <translation>Aynı giriş, aynı oyun</translation>
+    </message>
+    <message>
+        <source>Same game at every frame rate</source>
+        <translation>Her kare hızında aynı oyun</translation>
+    </message>
+    <message>
+        <source>Same game with every preset</source>
+        <translation>Her hazır ayarla aynı oyun</translation>
+    </message>
+    <message>
+        <source>Recording and replay</source>
+        <translation>Kayıt ve tekrar</translation>
+    </message>
+    <message>
+        <source>Same game on a wide screen</source>
+        <translation>Geniş ekranda aynı oyun</translation>
+    </message>
+    <message>
+        <source>On to the next level</source>
+        <translation>Sonraki bölüme geçiş</translation>
+    </message>
+    <message>
+        <source>Effects on line and filled areas</source>
+        <translation>Çizgi ve doldurulan alan efektleri</translation>
+    </message>
+    <message>
+        <source>Dynamic light</source>
+        <translation>Dinamik ışık</translation>
+    </message>
+    <message>
+        <source>Shadows</source>
+        <translation>Gölgeler</translation>
+    </message>
+    <message>
+        <source>Reflections</source>
+        <translation>Yansımalar</translation>
+    </message>
+    <message>
+        <source>Ray tracing</source>
+        <translation>Işın izleme</translation>
+    </message>
+    <message>
+        <source>Controller</source>
+        <translation>Oyun kumandası</translation>
+    </message>
+    <message>
+        <source>Audible sound</source>
+        <translation>Duyulabilir ses</translation>
+    </message>
+</context>
+<context>
     <name>SettingsPages</name>
     <message>
         <source>Automatic</source>
@@ -1690,6 +1789,22 @@ The earlier folder is no longer there: %2</source>
         <translation>Yeni doldurduğun zeminde kısa bir ışıltı. Alan, puan ve süre oyunun kendisine aittir.</translation>
     </message>
     <message>
+        <source>Score, time and lives</source>
+        <translation>Puan, süre ve canlar</translation>
+    </message>
+    <message>
+        <source>Without the black plate</source>
+        <translation>Siyah zemin olmadan</translation>
+    </message>
+    <message>
+        <source>The figures stand directly on the picture. Kept when the preset changes.</source>
+        <translation>Rakamlar doğrudan görüntünün üzerinde durur. Hazır ayar değişince korunur.</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Boyut</translation>
+    </message>
+    <message>
         <source>Light and shadow</source>
         <translation>Işık ve gölge</translation>
     </message>
@@ -1832,6 +1947,14 @@ The earlier folder is no longer there: %2</source>
     <message>
         <source>Less flashing</source>
         <translation>Daha az yanıp sönme</translation>
+    </message>
+    <message>
+        <source>Calm water</source>
+        <translation>Durgun su</translation>
+    </message>
+    <message>
+        <source>The water below the field stands still. Kept when the preset changes.</source>
+        <translation>Oyun alanının altındaki su hareketsiz kalır. Hazır ayar değişince korunur.</translation>
     </message>
     <message>
         <source>Ray Tracing</source>
@@ -2001,6 +2124,14 @@ The earlier folder is no longer there: %2</source>
         <translation>Hareket ve kurallar</translation>
     </message>
     <message>
+        <source>Graphics</source>
+        <translation>Grafik</translation>
+    </message>
+    <message>
+        <source>Light, materials and effects of a scene, one by one.</source>
+        <translation>Bir sahnenin ışığı, malzemeleri ve efektleri, tek tek.</translation>
+    </message>
+    <message>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -2025,32 +2156,76 @@ The earlier folder is no longer there: %2</source>
         <translation>Oyunun her dosyasını sağlama toplamıyla karşılaştırır.</translation>
     </message>
     <message>
-        <source>Prepared graphics</source>
-        <translation>Hazırlanmış grafikler</translation>
+        <source>Image cache</source>
+        <translation>Görüntü önbelleği</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>Klasörü aç</translation>
+    </message>
+    <message>
+        <source>No limit</source>
+        <translation>Sınırsız</translation>
+    </message>
+    <message>
+        <source>Limit</source>
+        <translation>Sınır</translation>
+    </message>
+    <message>
+        <source>When it is reached, the pictures that were not used for the longest time go first.</source>
+        <translation>Sınıra ulaşılınca en uzun süredir kullanılmayan resimler önce silinir.</translation>
+    </message>
+    <message>
+        <source>Prepared shaders</source>
+        <translation>Hazırlanmış gölgelendiriciler</translation>
+    </message>
+    <message>
+        <source>Make the game start faster. After deleting, the next start takes longer once.</source>
+        <translation>Oyunun daha hızlı açılmasını sağlar. Silindikten sonra bir sonraki açılış bir kez daha uzun sürer.</translation>
     </message>
     <message>
         <source>Delete</source>
         <translation>Sil</translation>
     </message>
     <message>
-        <source>Sharper textures and shaders</source>
-        <translation>Daha keskin dokular ve gölgelendiriciler</translation>
+        <source>Sharper copies of the game&apos;s pictures, made on this computer from your copy when Textures is High or Ultra. After clearing, the game makes them again by itself while you play. They are never part of a report.</source>
+        <translation>Dokular Yüksek veya Ultra iken bu bilgisayarda kendi kopyandan üretilen, oyun resimlerinin daha keskin kopyaları. Temizledikten sonra oyun bunları oynarken kendiliğinden yeniden üretir. Hiçbir rapora eklenmez.</translation>
     </message>
     <message>
-        <source>Made from your copy of the game when needed, and made again after deleting.</source>
-        <translation>Gerektiğinde oyun kopyandan yapılır, silindikten sonra yeniden oluşturulur.</translation>
+        <source>Clear and make again</source>
+        <translation>Temizle ve yeniden üret</translation>
     </message>
     <message>
-        <source>Not everything could be deleted</source>
-        <translation>Her şey silinemedi</translation>
+        <source>The image cache is empty</source>
+        <translation>Görüntü önbelleği boş</translation>
     </message>
     <message>
-        <source>%1 in use.</source>
-        <translation>%1 kullanılıyor.</translation>
+        <source>The game makes the pictures again, in the background, the next time you play.</source>
+        <translation>Bir sonraki oynayışında oyun resimleri arka planda yeniden üretir.</translation>
     </message>
     <message>
         <source>Nothing stored.</source>
         <translation>Saklanan bir şey yok.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pictures, %1 on disk</source>
+        <translation>
+            <numerusform>%n resim, diskte %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Version of the method: %1</source>
+        <translation>Yöntemin sürümü: %1</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pictures are from an older version and no longer used.</source>
+        <translation>
+            <numerusform>%n resim eski bir sürümden kalma ve artık kullanılmıyor.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The image cache could not be changed</source>
+        <translation>Görüntü önbelleği değiştirilemedi</translation>
     </message>
     <message>
         <source>The editor could not be started</source>

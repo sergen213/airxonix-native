@@ -39,9 +39,10 @@ int main(int argc, char** argv) {
         script(world.editor, "exit 0");
         script(world.binary, R"(for f; do :; done; cat > "$f" <<'J'
 {"version":"0.1.0","renderer":{"backend":"vulkan","initialized":true},"tests":[
-{"name":"installation_files","status":"PASS","duration_ms":12},{"name":"renderer_start","status":"PASS","duration_ms":148},
-{"name":"audio_output","status":"FAIL","reason":"No playback device","duration_ms":31},{"name":"controller","status":"SKIPPED","reason":"No controller connected"},
-{"name":"level_progression","status":"UNVERIFIED","reason":"Extended validation pending"}]}
+{"name":"resource_validation","status":"PASS","duration_ms":12},{"name":"renderer_vulkan","status":"PASS","duration_ms":148},
+{"name":"territory_capture","status":"PASS","reason":"14 areas captured, 81 %"},{"name":"presentation_independence","status":"PASS","duration_ms":31000},
+{"name":"trail_effects","status":"FAIL","reason":"no picture","duration_ms":31},{"name":"ray_tracing","status":"BLOCKED","reason":"the graphics device or driver has no ray query"},
+{"name":"controller","status":"UNVERIFIED","reason":"needs a person with a controller"}]}
 J
 exit 1)");
     };
@@ -74,7 +75,9 @@ exit 1)");
         put(world.paths.data / "replays/20261223-201500.axyreplay", "AXYREPLAY 1\n{\"mode\":1,\"level\":4,\"score\":31800,\"steps\":93000,\"step_ms\":8}\n");
         put(world.paths.data / "replays/20261222-184200.axyreplay", "AXYREPLAY 1\n{\"mode\":0,\"level\":7,\"score\":4200,\"steps\":41000,\"step_ms\":8}\n");
         put(world.paths.data / "levels/Two rooms.axxlevel", "x");
-        put(world.paths.cache / "textures/a", std::string(3'400'000, 'x'));
+        put(world.paths.cache / "textures/airxonix/0123456789abcdef-edge2-2x.axytex", std::string(3'400'000, 'x'));
+        put(world.paths.cache / "textures/airxonix/0123456789abcdef-edge1-2x.axytex", std::string(3'400'000, 'x'));
+        put(world.paths.cache / "pipelines.vkcache", std::string(1'200'000, 'x'));
         Profiles(world.paths.data).backup("Ada");
         MainWindow window(world.services());
         window.resize(size);

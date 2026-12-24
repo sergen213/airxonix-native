@@ -18,7 +18,7 @@ add_library(airxonix_launcher STATIC
     play_page.cpp installation_page.cpp settings_pages.cpp input_page.cpp profiles_page.cpp tools_page.cpp diagnostics_page.cpp
     # listed for moc
     context.h settings_store.h game_runner.h gamepad.h import_wizard.h main_window.h path_picker.h)
-target_link_libraries(airxonix_launcher PUBLIC airxonix_media airxonix_profiles airxonix_settings Qt6::Widgets Qt6::Svg Qt6::Concurrent SDL3::SDL3)
+target_link_libraries(airxonix_launcher PUBLIC airxonix_media airxonix_profiles airxonix_settings Qt6::Widgets Qt6::Svg Qt6::Concurrent SDL3::SDL3 axy_texture_cache)
 
 file(GLOB launcher_art CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/art/*.svg)
 qt_add_resources(airxonix_launcher launcher_art PREFIX /art BASE ${CMAKE_CURRENT_SOURCE_DIR}/art FILES ${launcher_art})

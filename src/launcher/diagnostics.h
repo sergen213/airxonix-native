@@ -28,6 +28,18 @@ struct SelfTestReport {
 // Never upgrades a result: a missing or unknown status is Unverified and says so.
 SelfTestReport parse_self_test(const QByteArray& json);
 
+// "Filling an area" for territory_capture; a name this launcher does not know is shown without its underscores.
+QString test_title(const QString& name);
+
+// The "key value" lines of --benchmark.
+struct BenchmarkReport {
+    double fps = 0, slowest_fps = 0;      // average, and of the slowest hundredth of the pictures
+    double frame_ms = 0, gpu_ms = 0, cpu_ms = 0;
+    QString resolution, device, backend;
+    bool valid() const { return fps > 0; }
+};
+BenchmarkReport parse_benchmark(const QString& output);
+
 struct HardwareFact { QString name, value; };
 std::vector<HardwareFact> hardware_facts();
 

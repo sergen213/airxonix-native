@@ -1,13 +1,13 @@
 #include <QCoreApplication>
 #include <QProcess>
+#include "launcher/image_cache.h"
 #include "launcher/pages.h"
 
 namespace fs = std::filesystem;
 namespace airxonix::launcher {
 namespace {
-struct Usage { uint64_t bytes = 0, files = 0; };
-// Our own directory and the one the renderer of the shared runtime uses.
-std::vector<fs::path> cache_directories(const Context& context) { return {context.services.paths.cache, context.services.paths.cache.parent_path() / "axy-runtime"}; }
+struct Usage { axy::render::CacheUsage images; uint64_t shaders = 0; };
+fs::path shader_file(const Context& context) { return context.services.paths.cache / "pipelines.vkcache"; }
 
 class ToolsView : public Page {
     Q_DECLARE_TR_FUNCTIONS(ToolsPage)
@@ -20,7 +20,7 @@ public:
         if (!have_editor) banner_->show_message(Tone::Info, tr("The editor is not installed"), qs(context_.services.editor_binary));
         auto* tools = new Card(tr("Editor and inspectors"));
         for (const auto& [name, title, text] : {std::tuple{"custom", tr("Level editor"), tr("Make your own levels and try them out.")}, {"levels", tr("Original levels"), tr("Goals, time, balls and mines of every level.")},
-                                                {"resources", tr("Pictures and sounds"), tr("Everything stored inside your copy.")}, {"meshes", tr("Models"), tr("Balls, mines, bonuses and the craft from every side.")}, {"simulation", tr("Movement and rules"), tr("Follow the balls, the mines and your craft step by step.")}, {"replays", tr("Replay inspector"), tr("What happened in a recorded game, moment by moment.")}}) {
+                                                {"resources", tr("Pictures and sounds"), tr("Everything stored inside your copy.")}, {"meshes", tr("Models"), tr("Balls, mines, bonuses and the craft from every side.")}, {"simulation", tr("Movement and rules"), tr("Follow the balls, the mines and your craft step by step.")}, {"graphics", tr("Graphics"), tr("Light, materials and effects of a scene, one by one.")}, {"replays", tr("Replay inspector"), tr("What happened in a recorded game, moment by moment.")}}) {
             auto* open = button(tr("Open"));
             open->setObjectName(QString("tool_") + name);
             open->setEnabled(have_editor);
@@ -41,41 +41,71 @@ public:
         connect(&context_, &Context::installation_changed, validate, [this, validate] { validate->setEnabled(context_.state.installation.has_value()); });
         body->addWidget(files);
 
-        auto* cache = new Card(tr("Prepared graphics"));
-        clear_ = button(tr("Delete"));
+        auto* cache = new Card(tr("Image cache"));
+        cache->body->addWidget(text_label(tr("Sharper copies of the game's pictures, made on this computer from your copy when Textures is High or Ultra. After clearing, the game makes them again by itself while you play. They are never part of a report."), "muted"));
+        usage_ = text_label({}, "facts");
+        usage_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        cache->body->addWidget(usage_);
+        clear_ = button(tr("Clear and make again"));
         clear_->setObjectName("clear_cache");
-        cache->add_row(tr("Sharper textures and shaders"), tr("Made from your copy of the game when needed, and made again after deleting."), clear_);
-        cache_text_ = text_label({}, "muted");
-        cache_text_->setObjectName("cache_size");
-        cache->body->addWidget(cache_text_);
+        auto* open = button(tr("Open folder"), "folder");
+        cache->body->addLayout(button_row({clear_, open}));
+        std::vector<Option<int>> limits{{tr("No limit"), 0}};
+        for (const int mb : {128, 256, 512, 1024, 2048, 4096}) limits.push_back({human_size(uint64_t(mb) << 20), mb});
+        auto* limit = bind_choice<int>(context_, field(&Settings::cache_limit_mb), limits, [](const int& mb) { return human_size(uint64_t(mb) << 20); });
+        limit->setObjectName("cache_limit");
+        cache->add_row(tr("Limit"), tr("When it is reached, the pictures that were not used for the longest time go first."), limit);
+        shaders_ = button(tr("Delete"));
+        shaders_->setObjectName("clear_shaders");
+        cache->add_row(tr("Prepared shaders"), tr("Make the game start faster. After deleting, the next start takes longer once."), shaders_);
         body->addWidget(cache);
+
+        connect(open, &QPushButton::clicked, this, [this] { open_folder(image_cache_directory(context_.services.paths)); });
         connect(clear_, &QPushButton::clicked, this, [this] {
-            run_async(context_, this, [dirs = cache_directories(context_)] {
-                std::error_code error, none;
-                for (const auto& dir : dirs)
-                    for (const auto& e : fs::directory_iterator(dir, none)) { std::error_code one; fs::remove_all(e.path(), one); if (one) error = one; }
-                return error;
-            }, [this](const std::error_code& error) {
-                if (error) banner_->show_message(Tone::Bad, tr("Not everything could be deleted"), QString::fromStdString(error.message()));
-                measure();
-            });
+            change_cache([directory = context_.services.paths.cache](std::string& error) { axy::render::clear_texture_cache(directory, kImageCacheGame, error); },
+                         tr("The image cache is empty"), tr("The game makes the pictures again, in the background, the next time you play."));
         });
+        connect(limit, &QComboBox::currentIndexChanged, this, [this] {
+            const uint64_t bytes = uint64_t(context_.settings.get().cache_limit_mb) << 20;
+            if (bytes) change_cache([directory = context_.services.paths.cache, bytes](std::string& error) { axy::render::trim_texture_cache(directory, kImageCacheGame, bytes, error); });
+        });
+        connect(shaders_, &QPushButton::clicked, this, [this] { std::error_code error; fs::remove(shader_file(context_), error); report(error ? error.message() : std::string()); });
+        connect(&context_, &Context::busy_changed, this, [this] { refresh_buttons(); });
+        refresh_buttons();
     }
 protected:
     void showEvent(QShowEvent* e) override { measure(); Page::showEvent(e); }
 private:
     void measure() {
-        QtConcurrent::run([dirs = cache_directories(context_)] {
-            Usage u;
-            for (const auto& dir : dirs) {
-                std::error_code ec, one;
-                for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
-                    if (it->is_regular_file(one)) { u.bytes += it->file_size(one); ++u.files; }
-            }
-            return u;
+        QtConcurrent::run([directory = context_.services.paths.cache, shaders = shader_file(context_)] {
+            std::error_code ec;
+            const auto size = fs::file_size(shaders, ec);
+            return Usage{axy::render::texture_cache_usage(directory, kImageCacheGame), ec ? 0 : size};
         }).then(this, [this](const Usage& u) {
-            cache_text_->setText(u.files ? tr("%1 in use.").arg(human_size(u.bytes)) : tr("Nothing stored."));
-            clear_->setEnabled(u.files > 0);
+            used_ = u;
+            QStringList lines;
+            if (u.images.pictures == 0) lines << tr("Nothing stored.");
+            else lines << tr("%n pictures, %1 on disk", nullptr, int(u.images.pictures)).arg(human_size(u.images.bytes));
+            lines << tr("Version of the method: %1").arg(axy::render::kEnlargeVersion);
+            if (u.images.outdated) lines << tr("%n pictures are from an older version and no longer used.", nullptr, int(u.images.outdated));
+            usage_->setText(lines.join('\n'));
+            refresh_buttons();
+        });
+    }
+    void refresh_buttons() {
+        const bool idle = !context_.busy();
+        clear_->setEnabled(idle && used_.images.pictures > 0);
+        shaders_->setEnabled(idle && used_.shaders > 0);
+    }
+    void report(const std::string& error) {
+        if (!error.empty()) banner_->show_message(Tone::Bad, tr("The image cache could not be changed"), QString::fromStdString(error));
+        measure();
+    }
+    template <class Change> void change_cache(Change change, const QString& done = {}, const QString& detail = {}) {
+        if (context_.busy()) return;
+        run_async(context_, this, [change] { std::string error; change(error); return error; }, [this, done, detail](const std::string& error) {
+            if (error.empty() && !done.isEmpty()) banner_->show_message(Tone::Good, done, detail);
+            report(error);
         });
     }
     void start_editor(const QString& page) {
@@ -87,8 +117,9 @@ private:
     }
     Context& context_;
     Banner* banner_;
-    QPushButton* clear_;
-    QLabel* cache_text_;
+    QPushButton *clear_, *shaders_;
+    QLabel *usage_;
+    Usage used_;
 };
 } // namespace
 

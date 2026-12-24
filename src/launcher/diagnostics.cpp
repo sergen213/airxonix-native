@@ -1,4 +1,5 @@
 #include "launcher/diagnostics.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QFile>
@@ -34,6 +35,48 @@ SelfTestReport parse_self_test(const QByteArray& json) {
         report.tests.push_back(std::move(result));
     }
     report.valid = !report.tests.empty();
+    return report;
+}
+
+QString test_title(const QString& name) {
+    static constexpr std::pair<const char*, const char*> kTitles[] = {
+        {"resource_validation", QT_TRANSLATE_NOOP("SelfTest", "Game files")},
+        {"renderer_opengl", QT_TRANSLATE_NOOP("SelfTest", "Drawing with OpenGL")},
+        {"renderer_vulkan", QT_TRANSLATE_NOOP("SelfTest", "Drawing with Vulkan")},
+        {"game_start", QT_TRANSLATE_NOOP("SelfTest", "Start of the game")},
+        {"level_start", QT_TRANSLATE_NOOP("SelfTest", "Start of a level")},
+        {"movement", QT_TRANSLATE_NOOP("SelfTest", "Movement of the craft")},
+        {"territory_capture", QT_TRANSLATE_NOOP("SelfTest", "Filling an area")},
+        {"determinism", QT_TRANSLATE_NOOP("SelfTest", "Same input, same game")},
+        {"refresh_rate_independence", QT_TRANSLATE_NOOP("SelfTest", "Same game at every frame rate")},
+        {"presentation_independence", QT_TRANSLATE_NOOP("SelfTest", "Same game with every preset")},
+        {"replay", QT_TRANSLATE_NOOP("SelfTest", "Recording and replay")},
+        {"widescreen_simulation", QT_TRANSLATE_NOOP("SelfTest", "Same game on a wide screen")},
+        {"level_progression", QT_TRANSLATE_NOOP("SelfTest", "On to the next level")},
+        {"trail_effects", QT_TRANSLATE_NOOP("SelfTest", "Effects on line and filled areas")},
+        {"dynamic_lighting", QT_TRANSLATE_NOOP("SelfTest", "Dynamic light")},
+        {"soft_shadows", QT_TRANSLATE_NOOP("SelfTest", "Shadows")},
+        {"reflections", QT_TRANSLATE_NOOP("SelfTest", "Reflections")},
+        {"ray_tracing", QT_TRANSLATE_NOOP("SelfTest", "Ray tracing")},
+        {"controller", QT_TRANSLATE_NOOP("SelfTest", "Controller")},
+        {"audible_sound", QT_TRANSLATE_NOOP("SelfTest", "Audible sound")}};
+    for (const auto& [id, title] : kTitles) if (name == QLatin1String(id)) return QCoreApplication::translate("SelfTest", title);
+    return QString(name).replace('_', ' ');
+}
+
+BenchmarkReport parse_benchmark(const QString& output) {
+    BenchmarkReport report;
+    for (const auto& line : output.split('\n')) {
+        const QString key = line.section(' ', 0, 0), value = line.section(' ', 1).trimmed();
+        if (key == "fps_average") report.fps = value.toDouble();
+        else if (key == "fps_1_percent_low") report.slowest_fps = value.toDouble();
+        else if (key == "frame_ms_average") report.frame_ms = value.toDouble();
+        else if (key == "gpu_ms_average") report.gpu_ms = value.toDouble();
+        else if (key == "cpu_ms_average") report.cpu_ms = value.toDouble();
+        else if (key == "resolution") report.resolution = value;
+        else if (key == "device") report.device = value;
+        else if (key == "backend") report.backend = value;
+    }
     return report;
 }
 

@@ -46,6 +46,23 @@
     </message>
 </context>
 <context>
+    <name>ToolsPage</name>
+    <message numerus="yes">
+        <source>%n pictures, %1 on disk</source>
+        <translation>
+            <numerusform>%n picture, %1 on disk</numerusform>
+            <numerusform>%n pictures, %1 on disk</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n pictures are from an older version and no longer used.</source>
+        <translation>
+            <numerusform>%n picture is from an older version and no longer used.</numerusform>
+            <numerusform>%n pictures are from an older version and no longer used.</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>airxonix::launcher::ImportWizard</name>
     <message numerus="yes">
         <source>AirXonix, in %n editions</source>

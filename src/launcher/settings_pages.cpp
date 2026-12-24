@@ -164,6 +164,11 @@ QWidget* make_graphics_page(Context& context) {
     look_row(context, play, "capture", P::tr("Filled areas"), P::tr("A short shimmer over ground you have just filled. Area, score and time are the game's own."), level(context, field(&Settings::capture, true)));
     page->body->addWidget(play);
 
+    auto* counters = new Card(P::tr("Score, time and lives"));
+    look_row(context, counters, "clean_counters", P::tr("Without the black plate"), P::tr("The figures stand directly on the picture. Kept when the preset changes."), bind_toggle(context, field(&Settings::clean_counters)));
+    look_row(context, counters, "counter_scale", P::tr("Size"), {}, bind_slider(context, field(&Settings::counter_scale), 100, 75, 200, 5, percent_format()));
+    page->body->addWidget(counters);
+
     auto* light = new Card(P::tr("Light and shadow"));
     look_row(context, light, "lighting", P::tr("Dynamic light"), {}, level(context, &R::lighting));
     look_row(context, light, "max_lights", P::tr("Number of lights"), {}, bind_slider(context, field(&R::max_lights), 0, 64, 4, "%1"));
@@ -215,6 +220,7 @@ QWidget* make_graphics_page(Context& context) {
     auto* flashing = bind_toggle(context, field(&R::reduced_flashing));
     flashing->setObjectName("reduced_flashing");
     comfort->add_row(P::tr("Less flashing"), P::tr("Softens flashes and other sudden light. Kept when the preset changes."), flashing);
+    look_row(context, comfort, "calm_water", P::tr("Calm water"), P::tr("The water below the field stands still. Kept when the preset changes."), bind_toggle(context, field(&Settings::calm_water)));
     page->body->addWidget(comfort);
     return page;
 }
