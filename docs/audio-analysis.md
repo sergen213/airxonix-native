@@ -91,4 +91,44 @@ Ctrl+M during play changes the track (0x417800). During play and in the scene af
 
 ## This application
 
-The original mixer runs unchanged and its buffer goes to SDL 3 (`runtime/axy-runtime/audio`). Separate volumes for music and effects change the engine's two variables, because the mix cannot be separated afterwards; see `src/game/adapter.cpp`.
+The original mixer always runs, so the game behaves the same whatever is heard. What reaches the device is a choice:
+
+| Output | What is heard |
+|---|---|
+| Original | the original mixer's buffer, 22 050 Hz and 8 bits, through SDL 3, unchanged |
+| Clean | the same sounds, mixed again at the device's own rate in 32-bit float |
+| Headphones | Clean, with a computed head in place of the left and right level |
+
+### How Clean works
+
+`runtime/axy-runtime/proton/sound.cpp` follows the engine's calls (addresses for AirXonix: `src/game/sound_map.h`) and gives them to the mixer in `runtime/axy-runtime/audio/scene.cpp`.
+
+- Single sounds are events with a time. Loops and music are a state, read from the engine's own tables once per picture. Fast play therefore cannot pile anything up: at most 64 single sounds at once, at most four starts of the same sound within 20 ms, nothing that is more than 250 ms late. The original has no such limits.
+- Levels follow the engine's formula, including its highest level (85 of 64), but are not rounded to whole levels.
+- The recordings hold frequencies up to 11 025 Hz. The original's output repeats them mirrored above that; Clean does not (more than 50 dB lower at the tested tones).
+- Loops and music continue at their end with their beginning, without a gap. Sounds begin, end and pause with short fades of 0.5 to 8 ms.
+- A limiter with a ceiling of 0.95 replaces the original's clipping. It changes nothing below that. When very many loud sounds meet, Clean is therefore quieter than the clipped original.
+- Sounds are heard sooner. The original adds 63 ms of its own and starts sounds only at the 40 ms steps of its mixer; Clean adds one request of the device and keeps the distances between sounds.
+
+### Headphones
+
+A sound with a place reaches the far ear later (up to 0.66 ms, a head with a radius of 8.75 cm) and duller, computed from a rigid sphere; no measured data. Low tones are nearly equally loud at both ears, high tones differ by more than 12 dB at the side. Front and back sound alike, as in the original. Music and sounds without a place stay as in Clean.
+
+### Volumes, pause and devices
+
+Separate volumes for music and effects change the engine's two variables, because the original's mix cannot be separated afterwards; Clean reads the same variables. See `src/game/adapter.cpp`.
+
+The output can be changed while the game runs; it fades out and in again within about 20 ms. SDL follows the system's default device. If a chosen device disappears, the default one takes over, and the chosen one is used again when it returns. After going back to a snapshot, loops and music continue where the engine has them, and single sounds where they were.
+
+### Evidence
+
+Run on 24 December 2026, all six builds, SDL's dummy driver (`tests/audio/original_test.cpp`):
+
+- For ten calls (without a place, left, right, far, behind, too near, a loop at two places, music) every sample that the original's mixer added is explained by one whole level. The level given to Clean differs by at most the rounding: half a level for sounds with a place, less than one for the others, which the original cuts.
+- Music and loops: the position given to Clean is the one in the original's buffer. Single sounds: distances agree within the original's 40 ms steps.
+- 1 500 steps at unlimited speed with each output: the game's memory is the same, apart from the variables of the engine's sound code.
+
+Recorded with SDL's disk driver, one build: loudness of the same scene, in steps of 50 ms, agrees between Original and Clean for the five seconds in which a loop or the music sounded alone. In the second before, with many loud sounds at once, Clean was about 2 dB quieter.
+- Without the music files Clean is silent where the original is, and the game runs on.
+
+Not tested: real sound cards, a real change of the default device, and by ear. The head model has only been checked by its numbers.

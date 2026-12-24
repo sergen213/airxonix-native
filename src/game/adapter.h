@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include "audio/scene.h"
 #include "game/builds.h"
 #include "proton/proton.h"
 #include "win32/host.h"
@@ -18,6 +19,7 @@ struct StartOptions {
     uint32_t clock_start = 60'000;          // seeds the engine's random numbers
     int master_volume = 100, music_volume = 100, effects_volume = 100;
     std::string audio_device;
+    axy::audio::Output sound_output = axy::audio::Output::Original;
     std::function<bool(uint32_t, uint32_t, float (&)[3])> adjust; // see proton::Options::adjust
 };
 // Loads the user's files and starts the game's own code. One game per process.

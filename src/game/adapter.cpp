@@ -7,6 +7,7 @@
 #include <utility>
 #include "core/log.h"
 #include "core/paths.h"
+#include "game/sound_map.h"
 #include "guest/guest.h"
 #include "guest/snapshot.h"
 
@@ -134,6 +135,9 @@ bool start_game(const StartOptions& o, win32::Host& host, std::string& error) {
     }
     proton::set_start_settings(s);
     proton::install(engine_map(), {o.aspect, o.capture_world, o.adjust, reference_address}, proton::Linkage::Internal);
+    proton::SoundMap sound;
+    if (fill_sound_map(sound)) { proton::install_sound(sound); proton::set_sound_output(o.sound_output); }
+    else log::warn(log::Cat::Audio, "the engine's sound calls are not where they are expected: only the original mix is available");
     return guest::start_main(*game, 0x100000, error);
 }
 } // namespace airxonix

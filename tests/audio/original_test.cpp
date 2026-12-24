@@ -133,7 +133,7 @@ public:
         if (job_ == Job::Play && step_ == 1500) { r_.finished = true; guest::request_exit(0); }
     }
     void between_steps() override {
-        if (step_ < kMaxSteps) r_.state[step_] = simulation();
+        if (step_ < kMaxSteps && step_ % 10 == 0) r_.state[step_] = simulation();
         r_.steps = step_;
         if (job_ == Job::Compare && step_ == 60) { compare_all(); guest::request_exit(0); }
         if (job_ == Job::Snapshot) snapshot();
