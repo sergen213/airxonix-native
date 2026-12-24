@@ -39,7 +39,7 @@ entry holds x, an age for the picture, z and a burning flag.
 ### Fire
 
 A ball that bounces with a trail cell among its neighbours, or the digger digging one, sets `trail_hit` with a cell. In the drawing
-part of the same step (0x418AC0) all entries less than two cells from it in x and z start burning. Then, every 17 ms of step time
+part of the same step (0x418AD8) all entries less than two cells from it in x and z start burning. Then, every 17 ms of step time
 (`trail_fire_timer`), the fire moves one entry towards both ends. When it reaches the newest entry, `player_died` is set.
 
 The fire makes 58.8 cells per second, the player 30. *Measured:* fire at the 6th of 20 cells reached the player after 424 ms, when the

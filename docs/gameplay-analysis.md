@@ -36,14 +36,14 @@ held key and - 0.0002 x step, and stays within 0.0001 and the limit. Because thi
 to full speed depends on the step length: *measured* 216 ms for the first five cells with 8 ms steps, 160 ms with 16 ms, 270 ms
 with 6 ms. While he rests, "per cell" means once per step.
 
-A round starts with the player at cell (32, -2); the level start sequence brings him in from (32, -3). After a lost life he stands on
-the border at (32, 0).
+`start_round` puts the player at cell (32, -2), but the level start sequence, which runs later, sets (32, -3): play begins there, three
+cells in front of the field. After a lost life he stands on the border at (32, 0).
 
 ## Death
 
 | Cause | Where it is set |
 |---|---|
-| Fire reaches the newest trail cell | 0x418AC0 – 0x418C00 |
+| Fire reaches the newest trail cell | 0x418BC5 |
 | Next cell is the own trail | 0x417EF2 |
 | Mine, chaser | 0x4182E4, 0x418426 |
 | Time over | 0x417CF8 |
@@ -51,7 +51,7 @@ the border at (32, 0).
 All set `player_died`; the next step takes the life. There is no protection: contacts are tested again from the first step after
 the sequence. The mines start again above the field, the chaser flies away during the sequence.
 
-Then, in this order (0x417BAF, 0x41A240):
+Then, in this order (0x417B89, 0x41A240):
 
 1. lives - 1; time left raised to 30 720 ms if it is less.
 2. The trail burns up; its cells become open again. Captured ground stays.
@@ -61,7 +61,8 @@ Then, in this order (0x417BAF, 0x41A240):
 
 Balls, digger, bonuses and rising areas go on during the sequence. The temporary effects of bonuses are not reset, except the
 brightness, which the sequence sets itself. With no life left the game is over and the score goes to the high-score table without
-any bonus.
+any bonus. The level reports its end through the same return value (1 = done), so a game over with exactly 1 point would be taken for a
+finished level (inferred).
 
 ## Lives
 
@@ -69,7 +70,12 @@ any bonus.
 only below 5 lives.
 
 **Restart of a level** (Backspace, 0x4175F0): back to the lives and score at the start of the level. A game has 5 of these
-(`restarts_left`); loading takes the number from the saved game.
+(`restarts_left`). `play_level` takes one off (0x417DA0) whenever it is left with a state to resume, and that is also the case after loading:
+
+- Loading from the choice of the game takes the number from the saved game.
+- Loading during play (F3 or the Escape menu) takes it from the saved game and then costs one restart.
+- A game saved with 0 restarts and loaded during play goes on with -1. Backspace only tests for "not 0", so restarts are unlimited
+  from then on. This is original behaviour, seen in runs by the analysis of the program flow.
 
 ## Timer
 
@@ -148,9 +154,17 @@ player share one value, the later one wins.
 
 **Cancelling:** a new level resets all of them, a lost life none except the darkness.
 
-**Feedback:** a loop while falling (`bonr`), `bpop` on landing, `bon0` … `bon3` for kinds 0 – 3, `yes`/`no`-type samples for the accelerator and the bad
-surprises (sounds 0x31 and 0x30), a sign that rises to 0.11, and with speech on the spoken word when the sign passes 0.03. Pictures and
-models belong to `rendering` documents.
+**Feedback** (names of the sound resources):
+
+| Moment | Sound |
+|---|---|
+| falling, landing, destroyed | `bfly` as a loop, `bpop`, `fir1` with 128 particles |
+| collected: score, time, life, slow | `bon0`, `bon1`, `bon2`, `bon3` |
+| accelerator; surprises 2, 5, 6, 7 | `whip`; `sur1` |
+| spoken, if speech is on, when the sign passes 0.03 | `bonu`, `time`, `life`, `slow`, `acce` |
+
+Collecting kinds 0 to 4 also shows a sign that rises to 0.11. The models are `bonus_meshes` (0x57DA4C) and `bonus_label_meshes` (0x5799DC), in the
+order of the kinds; label 5 is the time-over sign. How they are built belongs to the documents on drawing.
 
 **Same step:** the player's contacts are tested before the bonuses. If he dies and reaches a bonus in the same step, he still gets it.
 A capture comes before both; a bonus collected in the closing step counts, too.

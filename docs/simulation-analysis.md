@@ -28,7 +28,7 @@ interpolation. The scripted parts have loops of their own that call the same upd
 
 | Loop | Address | Still updated in it |
 |---|---|---|
-| Level start | 0x41AFE0, 0x41B5B0, 0x41BC00 | balls, bonuses (not mines and not the clock); in 0x41AFE0 also chaser and digger |
+| Level start | 0x41AFE0, after 0x41B5B0 or 0x41BC00 | 0x41AFE0: balls, bonuses, chaser, digger; 0x41B5B0: balls and bonuses; 0x41BC00 (devices without blending): nothing. Never mines and clock |
 | Play | 0x417B40 | everything |
 | Life lost | 0x41A240 | captured areas, balls, bonuses, digger, chaser (moving away); mines only until the player hits the ground |
 | Level done | 0x418E30 | the same, all mines |
@@ -40,10 +40,10 @@ interpolation. The scripted parts have loops of their own that call the same upd
 
 | # | What | Address |
 |---|---|---|
-| 1 | `player_died` set by the step before: life - 1, time raised to at least 30 720 ms, death sequence, life bonus drawn again. With 0 lives the level ends here | 0x417BAF |
-| 2 | percent ≥ 100 and no trail: level done | 0x417C1B |
+| 1 | `player_died` set by the step before: life - 1, time raised to at least 30 720 ms, death sequence, life bonus drawn again. With 0 lives the level ends here | 0x417B89 |
+| 2 | percent ≥ 100 and no trail: level done | 0x417C26 |
 | 3 | step length | 0x417A10 |
-| 4 | time left; below 0 the time-over sign appears and `player_died` is set | 0x417C68 |
+| 4 | time left; below 0 the time-over sign appears and `player_died` is set | 0x417C4A |
 | 5 | 50 points off for every full 1 000 ms | 0x417D17 |
 | 6 | input | 0x417800 |
 | 7 | save, load, pause; then the leave dialogue | 0x417D4B |
@@ -57,7 +57,7 @@ interpolation. The scripted parts have loops of their own that call the same upd
 | 15 | background, hover height, rotor, lamps | 0x41DF70, 0x418557 |
 | 16 | **only if `RenderBegin` succeeds:** percent and score | 0x417A40 |
 | 17 | drawing, bonus signs, particles | 0x41E400, 0x413F20 |
-| 18 | trail hit, fire along the trail | 0x418AC0 – 0x418CB0 |
+| 18 | trail hit, fire along the trail | 0x418AD8 – 0x418BE5 |
 | 19 | chaser, then digger | 0x413B30, 0x4135D0 |
 
 Consequences:

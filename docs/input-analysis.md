@@ -52,7 +52,8 @@ Saving stores mode, level number, and the score and lives **of the beginning of 
 ## Pause
 
 The pause (0x41BE40) stops the loop of `play_level`. Clock, enemies, bonuses and effects stand still. The queue is emptied when it starts, when the
-sign has arrived and when it ends; any key ends it. The frame clock runs on, so the first step afterwards has a normal length.
+sign has arrived and when it ends; any key ends it. The pause draws pictures of its own, so the frame clock runs on and the first step
+afterwards has a normal length.
 
 The dialogues behave in the same way. Their exact handling belongs to the documents on program flow.
 

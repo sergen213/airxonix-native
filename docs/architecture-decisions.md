@@ -79,9 +79,10 @@ Short records: why something is as it is, what else was possible, what it costs.
 
 ## 9. Registration is the game's own business
 
-- **Context.** AirXonix was sold as shareware and on CD; the builds differ in what they ask for.
-- **Decision.** When a build asks, only its own dialog decides. The runtime passes on the name and code that the user types or supplies beside
-  his media. The check is not changed, answered or avoided.
-- **Alternatives.** Skipping the dialog or shipping a key: not ours to give.
-- **Consequence.** The limits of an unregistered copy stay. Registration data stays out of the repository, packages, logs, replays and
-  diagnostic reports.
+- **Context.** AirXonix was sold as shareware and on CD. The six known 1.37 builds are full versions: none has a screen, dialog field or
+  text for a name or code, and all 82 levels, saving and scores are open. A check still runs inside the program (`menu-flow.md`).
+- **Decision.** The check is recognised, named and left alone: not analysed, changed, answered or avoided. The application has no
+  registration function, because there is nothing it could hand a code to.
+- **Alternatives.** Skipping the check or shipping a key: not ours to give, and not needed.
+- **Consequence.** If a build with a registration dialog turns up, it needs its own row in `builds.*` and a decision of its own.
+  Registration data stays out of the repository, packages, logs, replays and diagnostic reports.

@@ -110,12 +110,12 @@ Globals 0x544700 – 0x544724, functions 0x413AE0 and 0x413B30. Present if byte 
 | Ball – ball | 3 cells | 0x414942 |
 | Ball – wall or trail | neighbour cell | 0x414BFD |
 | Ball – digger | 0.01 units | 0x41482E |
-| Mine – mine | √6 cells | 0x414FE0 |
+| Mine – mine | √6 cells | limit loaded at 0x414FF0 |
 | Mine – player | 0.0065 units, height below 0.015 | 0x418298 |
 | Chaser – player | 0.01 units, height below 0.025 | 0x418397 |
-| Bonus – player | 0.007 units, bonus below 0.012, player below 0.03 | 0x415FB0 |
-| Bonus – mine | 0.005 units, bonus below 0.01 | 0x415FB0 |
-| Bonus – ball or digger | 0.005 units, bonus below 0.004 | 0x415FB0 |
+| Bonus – player | 0.007 units, bonus below 0.012, player below 0.03 | 0x416191 |
+| Bonus – mine | 0.005 units, bonus below 0.01 | 0x416236 |
+| Bonus – ball, digger | 0.005 units, bonus below 0.004 | 0x4162AB, 0x41630D |
 
 All of them compare squared distances with "less than".
 
