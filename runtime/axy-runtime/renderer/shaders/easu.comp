@@ -1,0 +1,52 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// AMD FidelityFX Super Resolution 1.0 (EASU), condensed from the FidelityFX SDK's ffx_fsr1.h.
+// Copyright (C) 2024 Advanced Micro Devices, Inc. MIT licence, see third_party/fsr1/LICENSE.txt.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) source;
+TARGET(0) target;
+void tap(inout vec3 color, inout float weights, vec2 offset, vec2 dir, vec2 len, float lobe, float clip, vec3 c) {
+    vec2 v = vec2(dot(offset, dir), dot(offset, vec2(-dir.y, dir.x))) * len;
+    float d2 = min(dot(v, v), clip);
+    float wb = 0.4 * d2 - 1, wa = lobe * d2 - 1;
+    wb *= wb; wa *= wa;
+    float w = (25.0 / 16.0 * wb - (25.0 / 16.0 - 1)) * wa;
+    color += c * w; weights += w;
+}
+void edge(inout vec2 dir, inout float len, float w, float a, float b, float c, float d, float e) {
+    float dx = d - b, dy = e - a;
+    dir += vec2(dx, dy) * w;
+    len += sq(clamp(abs(dx) / max(max(abs(d - c), abs(c - b)), 1e-5), 0.0, 1.0)) * w;
+    len += sq(clamp(abs(dy) / max(max(abs(e - c), abs(c - a)), 1e-5), 0.0, 1.0)) * w;
+}
+float light(vec3 c) { return c.b * 0.5 + c.r * 0.5 + c.g; }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target), from = textureSize(source, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    vec2 pp = (vec2(p) + 0.5) * vec2(from) / vec2(size) - 0.5, fp = floor(pp);
+    pp -= fp;
+    ivec2 f = ivec2(fp), top = from - 1;
+#define AT(x, y) texelFetch(source, clamp(f + ivec2(x, y), ivec2(0), top), 0).rgb
+    vec3 b = AT(0, -1), c = AT(1, -1), e = AT(-1, 0), F = AT(0, 0), g1 = AT(1, 0), h = AT(2, 0), i = AT(-1, 1), j = AT(0, 1), k = AT(1, 1), l = AT(2, 1), n = AT(0, 2), o = AT(1, 2);
+    float bL = light(b), cL = light(c), eL = light(e), fL = light(F), gL = light(g1), hL = light(h), iL = light(i), jL = light(j), kL = light(k), lL = light(l), nL = light(n), oL = light(o);
+    vec2 dir = vec2(0); float len = 0;
+    edge(dir, len, (1 - pp.x) * (1 - pp.y), bL, eL, fL, gL, jL);
+    edge(dir, len, pp.x * (1 - pp.y), cL, fL, gL, hL, kL);
+    edge(dir, len, (1 - pp.x) * pp.y, fL, iL, jL, kL, nL);
+    edge(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
+    float r2 = dot(dir, dir);
+    dir = r2 < 1.0 / 32768 ? vec2(1, 0) : dir * inversesqrt(r2);
+    len = sq(len * 0.5);
+    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    vec2 len2 = vec2(1 + (stretch - 1) * len, 1 - 0.5 * len);
+    float lobe = 0.5 + (0.25 - 0.04 - 0.5) * len, clip = 1 / lobe;
+    vec3 low = min(min(F, g1), min(j, k)), high = max(max(F, g1), max(j, k)), color = vec3(0); float weights = 0;
+    tap(color, weights, vec2(0, -1) - pp, dir, len2, lobe, clip, b); tap(color, weights, vec2(1, -1) - pp, dir, len2, lobe, clip, c);
+    tap(color, weights, vec2(-1, 1) - pp, dir, len2, lobe, clip, i); tap(color, weights, vec2(0, 1) - pp, dir, len2, lobe, clip, j);
+    tap(color, weights, vec2(0, 0) - pp, dir, len2, lobe, clip, F); tap(color, weights, vec2(-1, 0) - pp, dir, len2, lobe, clip, e);
+    tap(color, weights, vec2(1, 1) - pp, dir, len2, lobe, clip, k); tap(color, weights, vec2(2, 1) - pp, dir, len2, lobe, clip, l);
+    tap(color, weights, vec2(2, 0) - pp, dir, len2, lobe, clip, h); tap(color, weights, vec2(1, 0) - pp, dir, len2, lobe, clip, g1);
+    tap(color, weights, vec2(1, 2) - pp, dir, len2, lobe, clip, o); tap(color, weights, vec2(0, 2) - pp, dir, len2, lobe, clip, n);
+    imageStore(target, p, vec4(min(high, max(low, color / weights)), 1));
+}

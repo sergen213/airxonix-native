@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Half-size copy with a 13 tap filter that does not flicker under moving highlights. threshold > 0 keeps only what is
+// brighter than the display's white.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) source;
+TARGET(0) target;
+PUSH { float threshold; int simple; } push;
+vec3 at(vec2 uv) { return min(max(textureLod(SMOOTH(source), uv, 0).rgb, 0.0), 40.0); }
+float weight(vec3 c) { return 1 / (1 + max(c.r, max(c.g, c.b))); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target);
+    if (any(greaterThanEqual(p, size))) return;
+    vec2 uv = (vec2(p) + 0.5) / vec2(size), t = 1 / vec2(textureSize(source, 0));
+    if (push.simple != 0) { imageStore(target, p, vec4(at(uv), 1)); return; }
+    vec3 a = at(uv + t * vec2(-2, -2)), b = at(uv + t * vec2(0, -2)), c = at(uv + t * vec2(2, -2)), d = at(uv + t * vec2(-2, 0)), e = at(uv), f = at(uv + t * vec2(2, 0)),
+         h = at(uv + t * vec2(-2, 2)), i = at(uv + t * vec2(0, 2)), j = at(uv + t * vec2(2, 2)), k = at(uv + t * vec2(-1, -1)), l = at(uv + t * vec2(1, -1)), m = at(uv + t * vec2(-1, 1)), n = at(uv + t);
+    vec3 g0 = (k + l + m + n) * 0.25, g1 = (a + b + d + e) * 0.25, g2 = (b + c + e + f) * 0.25, g3 = (d + e + h + i) * 0.25, g4 = (e + f + i + j) * 0.25;
+    vec3 sum;
+    if (push.threshold > 0) {
+        vec4 w = vec4(weight(g1), weight(g2), weight(g3), weight(g4)); float w0 = weight(g0);
+        sum = (g0 * w0 * 4 + g1 * w.x + g2 * w.y + g3 * w.z + g4 * w.w) / (w0 * 4 + w.x + w.y + w.z + w.w);
+        float peak = max(sum.r, max(sum.g, sum.b)), soft = clamp(peak - push.threshold * 0.7, 0.0, push.threshold * 0.6);
+        sum *= max(peak - push.threshold, soft * soft / (push.threshold * 1.2)) / max(peak, 1e-4);
+    } else sum = g0 * 0.5 + (g1 + g2 + g3 + g4) * 0.125;
+    imageStore(target, p, vec4(sum, 1));
+}

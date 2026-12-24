@@ -1,0 +1,3 @@
+#!/bin/sh
+# AppImage entry point: all arguments go to the editor. No library path is exported, see AppRun.
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/airxonix-editor" "$@"

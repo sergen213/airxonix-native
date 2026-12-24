@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Tries a finished AppImage. No window is opened, no sound is played, and settings and saves go to a temporary directory.
+#
+# Usage: packaging/smoke-test.sh [--engine podman|docker|bwrap] IMAGE.AppImage
+#
+# Without --engine the image runs on this system. With it, it runs in a clean Ubuntu 24.04 that has none of the bundled
+# libraries, only what a desktop provides; that needs the network. bwrap reuses the base image cached by
+# build-in-container.sh.
+#
+# Checks: content gate over the unpacked image, all libraries resolve, --version, --help, --runtime-info, the errors of an
+# import without usable media, the launcher or editor on Qt's offscreen platform, and the bundled innoextract. With
+# AXY_GAME_DIR=<your installed AirXonix> also 3000 steps of the game; without it that check is reported as SKIPPED.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+case ${1-} in -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;; esac
+engine=none
+if [[ ${1-} == --engine ]]; then engine=${2:?}; shift 2; fi
+image=$(realpath "${1:?IMAGE.AppImage}")
+[[ -x $image ]] || { echo "smoke-test: $image is not executable" >&2; exit 1; }
+game=''
+[[ -z ${AXY_GAME_DIR-} ]] || game=$(realpath "$AXY_GAME_DIR")
+
+python3 -B "$root/packaging/content_gate.py" "$image"
+
+desktop='
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq >/dev/null
+apt-get install -y -qq --no-install-recommends libstdc++6 libgl1 libegl1 libopengl0 libx11-6 libx11-xcb1 libxcb1 \
+    libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libdbus-1-3 fonts-dejavu-core \
+    >/dev/null 2>&1
+unset LD_PRELOAD
+'
+# $1 image, $2 empty scratch directory, $3 installed game or nothing
+# shellcheck disable=SC2016
+checks='
+set -eu
+image=$1 work=$2 game=$3
+fail() { echo "FAIL $1"; if [ -f "$work/output" ]; then tail -n 20 "$work/output"; fi; exit 1; }
+expect() { # exit-status "text in the output" program arguments...
+    wanted=$1 text=$2 status=0; shift 2
+    timeout --kill-after 10 120 "$@" >"$work/output" 2>&1 </dev/null || status=$?
+    [ "$status" = "$wanted" ] || fail "exit status $status instead of $wanted: $*"
+    grep -qF -- "$text" "$work/output" || fail "no \"$text\" in the output of: $*"
+}
+stays_up() { # program: still running after eight seconds, or left without an error; ends when asked to
+    status=0
+    timeout --kill-after 10 8 "$@" >"$work/output" 2>&1 </dev/null || status=$?
+    [ "$status" != 137 ] || fail "does not react to SIGTERM: $*"
+    [ "$status" = 0 ] || [ "$status" = 124 ] || fail "exit status $status: $*"
+}
+unset DISPLAY WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME || true
+export HOME="$work/home" TMPDIR="$work" LANG=C.UTF-8
+export QT_QPA_PLATFORM=offscreen SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
+mkdir -p "$HOME" && cd "$work"
+ldd --version | head -n 1
+"$image" --appimage-extract >/dev/null
+app=$work/squashfs-root
+for file in "$app"/usr/bin/airxonix-* "$app"/usr/lib/qt6/plugins/*/*.so; do
+    if ldd "$file" 2>&1 | grep "not found"; then fail "$file"; fi
+done
+echo "ok       all libraries resolve"
+export APPIMAGE_EXTRACT_AND_RUN=1
+if [ -x "$app/usr/bin/airxonix-launcher" ]; then
+    expect 0 "airxonix-native" "$image" --version
+    cat "$work/output"
+    echo "ok       --version from the image file"
+    expect 0 "--import-media" "$app/AppRun" --help
+    echo "ok       --help"
+    expect 0 "" "$app/AppRun" --runtime-info
+    [ -s "$work/output" ] || fail "--runtime-info prints nothing"
+    cat "$work/output"
+    echo "ok       --runtime-info"
+    expect 3 "does not exist" "$app/AppRun" --import-media "$work/no such file"
+    echo "just some text" >"$work/notes.txt"
+    expect 4 "notes.txt" "$app/AppRun" --import-media "$work/notes.txt"
+    echo "ok       import refuses a missing file and a file that is no game media"
+    "$app/usr/bin/innoextract" --version | head -n 1
+    stays_up "$app/AppRun"
+    echo "ok       the launcher starts (offscreen)"
+fi
+if [ -x "$app/usr/bin/airxonix-editor" ]; then
+    expect 0 "airxonix-editor" "$image" --version
+    cat "$work/output"
+    echo "ok       --version from the image file"
+    stays_up "$app/AppRun"
+    echo "ok       the editor starts (offscreen)"
+fi
+if [ -n "$game" ]; then
+    expect 0 "" "$app/usr/bin/airxonix-native" --game-dir "$game" --save-dir "$work/save" --headless --autopilot 0 --steps 3000
+    cat "$work/output"
+    echo "ok       3000 steps of the game"
+else
+    echo "SKIPPED  3000 steps of the game: AXY_GAME_DIR is not set"
+fi
+'
+scratch=''
+trap '[[ -z $scratch ]] || rm -rf "$scratch"' EXIT
+case $engine in
+none)
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/axy-smoke.XXXXXX")
+    sh -c "$checks" smoke "$image" "$scratch" "$game" ;;
+podman | docker)
+    "$engine" run --rm --security-opt label=disable -v "$image:/image.AppImage:ro" ${game:+-v "$game:/game:ro"} ubuntu:24.04 \
+        sh -c "$desktop mkdir /work; $checks" smoke /image.AppImage /work "${game:+/game}" ;;
+bwrap)
+    base=${AXY_TOOLS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/airxonix-native-packaging}/ubuntu-base-24.04.5-base-amd64.tar.gz
+    preload=$root/build/container/noble/usr/lib/nochown.so
+    [[ -f $base && -f $preload ]] || { echo "smoke-test: run build-in-container.sh --engine bwrap first" >&2; exit 1; }
+    scratch=$(mktemp -d "$root/build/container/smoke.XXXXXX")
+    tar -xzf "$base" -C "$scratch" --no-same-owner
+    cp "$preload" "$scratch/usr/lib/nochown.so"
+    echo 'APT::Sandbox::User "root";' >"$scratch/etc/apt/apt.conf.d/99single-user"
+    install -m755 "$image" "$scratch/image.AppImage"
+    mkdir "$scratch/work" "$scratch/game"
+    bwrap --unshare-user --unshare-pid --uid 0 --gid 0 --bind "$scratch" / ${game:+--ro-bind "$game" /game} --proc /proc \
+        --dev /dev --tmpfs /tmp --clearenv --setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv LD_PRELOAD /usr/lib/nochown.so \
+        --ro-bind /etc/resolv.conf /etc/resolv.conf \
+        sh -c "$desktop $checks" smoke /image.AppImage /work "${game:+/game}" ;;
+*) echo "smoke-test: unknown engine $engine" >&2; exit 2 ;;
+esac
+echo "smoke test passed: $(basename "$image")"

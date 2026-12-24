@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// AMD FidelityFX Super Resolution 1.0 (RCAS), condensed from the FidelityFX SDK's ffx_fsr1.h.
+// Copyright (C) 2024 Advanced Micro Devices, Inc. MIT licence, see third_party/fsr1/LICENSE.txt.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) source;
+TARGET(0) target;
+PUSH { float sharpness; } push; // 0..1
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), top = textureSize(source, 0) - 1;
+    if (any(greaterThan(p, top))) return;
+    vec3 b = texelFetch(source, max(p - ivec2(0, 1), ivec2(0)), 0).rgb, d = texelFetch(source, max(p - ivec2(1, 0), ivec2(0)), 0).rgb, e = texelFetch(source, p, 0).rgb;
+    vec3 f = texelFetch(source, min(p + ivec2(1, 0), top), 0).rgb, h = texelFetch(source, min(p + ivec2(0, 1), top), 0).rgb;
+    vec3 low = min(min(b, d), min(f, h)), high = max(max(b, d), max(f, h));
+    vec3 hit_low = low / max(4 * high, 1e-5), hit_high = (1 - high) / min(4 * low - 4, -1e-5);
+    vec3 lobes = max(-hit_low, hit_high);
+    float lobe = max(-(0.25 - 1.0 / 16), min(max(lobes.r, max(lobes.g, lobes.b)), 0.0)) * push.sharpness;
+    imageStore(target, p, vec4((lobe * (b + d + f + h) + e) / (4 * lobe + 1), 1));
+}

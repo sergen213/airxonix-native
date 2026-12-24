@@ -1,0 +1,16 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Depth buffer to distance along the view axis; coarser levels keep one real sample, so positions stay exact.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) source;
+TARGET(0) target;
+PUSH { int first; } push;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    float z;
+    if (push.first != 0) { float d = texelFetch(source, p, 0).x; z = d > 0 ? min(g.near_z / d, 1000.0) : 1000; }
+    else z = texelFetch(source, min(p * 2, textureSize(source, 0) - 1), 0).x;
+    imageStore(target, p, vec4(z));
+}

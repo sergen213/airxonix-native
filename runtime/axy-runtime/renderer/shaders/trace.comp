@@ -1,0 +1,7 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_ray_query : require
+#include "common.glsl"
+#include "surface.glsl"
+#define INVOCATION gl_GlobalInvocationID
+#include "trace.glsl"

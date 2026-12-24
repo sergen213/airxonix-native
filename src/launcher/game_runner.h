@@ -1,0 +1,27 @@
+#pragma once
+#include <QObject>
+#include <QProcess>
+#include <filesystem>
+#include "core/paths.h"
+
+namespace airxonix::launcher {
+// One running airxonix-native. The game reads its settings from the config file.
+class GameRunner : public QObject {
+    Q_OBJECT
+public:
+    GameRunner(axy::Paths, std::filesystem::path binary, QObject* parent = nullptr);
+    void start(const QStringList& arguments);
+    bool running() const { return process_.state() != QProcess::NotRunning; }
+
+signals:
+    void started();
+    void stopped();                                                // closed normally
+    void failed(const QString& headline, const QString& detail);   // did not start, crashed or returned an error
+
+private:
+    QString failure_detail() const;
+    axy::Paths paths_;
+    std::filesystem::path binary_, output_file_;
+    QProcess process_;
+};
+} // namespace airxonix::launcher

@@ -1,0 +1,111 @@
+#pragma once
+// One running game: starts it, feeds it input step by step, records or replays that input, keeps checkpoints.
+#include <atomic>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include "app/input.h"
+#include "app/replay.h"
+#include "app/settings.h"
+#include "app/timeline.h"
+#include "guest/snapshot.h"
+#include "presentation/autopilot.h"
+#include "presentation/snapshot.h"
+#include "win32/host.h"
+
+namespace airxonix {
+struct SessionOptions {
+    Settings settings;
+    std::filesystem::path save_dir, registry_file, ghost_dir;
+    bool scratch = false;                         // play with a copy of the profile that is thrown away: tests, benchmarks
+    double aspect = 4.0 / 3.0;
+    bool sound = true;
+    std::optional<uint32_t> clock_start;          // decides which music comes first; empty = different every time, as in the original
+    bool unlimited = false;                       // as fast as possible
+    std::filesystem::path record_to;              // empty = no recording
+    std::optional<Replay> replay;                 // play this instead of live input; runs in a scratch directory
+    uint64_t fast_forward_to = 0;                 // replay step reached without waiting
+    std::filesystem::path custom_level;
+    uint64_t stop_after = 0;                      // steps; 0 = until the player leaves
+    std::optional<int> autopilot_mode;            // the application plays this mode itself: self-test, benchmark
+};
+enum class Event : uint8_t { AreaCaptured, TrailHit, LifeLost, TimeOver, BonusTaken, LevelClear };
+
+class Session final : public axy::win32::Host {
+public:
+    explicit Session(SessionOptions);
+    ~Session() override;
+    bool start(std::string& error);
+
+    Timeline& timeline() { return timeline_; }
+    InputQueue& input() { return input_; }
+    double now_ms() const;                        // the clock input is stamped with
+    // Asynchronous; the result arrives as a notice.
+    void save_checkpoint() { request_ = 1; }
+    void load_checkpoint() { request_ = 2; }
+    bool practice() const { return options_.settings.practice; }
+    bool replaying() const { return options_.replay.has_value(); }
+    uint64_t replay_length() const { return options_.replay ? options_.replay->steps : 0; }
+    uint64_t step() const { return step_; }
+    std::string_view replay_status() const;       // "in sync", "diverged at step n"
+    std::optional<uint64_t> diverged() const { const uint64_t d = diverged_; return d ? std::optional(d) : std::nullopt; }
+    uint64_t hashes_checked() const { return hashes_checked_; }
+
+    void on_step(std::function<void(const gfx::FramePtr&, uint64_t step)>); // guest thread, every step
+    void on_event(std::function<void(Event)>);    // guest thread
+    void on_notice(std::function<void(std::string)>);
+    void on_message(std::function<int(std::string text, std::string caption, uint32_t flags)>);
+    struct GhostPoint { uint32_t time_ms;     // of play in this attempt, pauses excluded
+        gfx::Vec3 position; bool drawing; };
+    using Ghost = std::vector<GhostPoint>;
+    std::shared_ptr<const Ghost> ghost() const;   // the best earlier run of the level being played
+    uint32_t attempt_ms() const { return attempt_ms_; }
+    double input_age_ms() const { return input_age_; } // window event to delivery, last sampled
+    // Ending: first let the game leave screens whose results it writes only afterwards, then ask it to exit, then wait for
+    // its threads, which may still be adding to the recording. All from the main thread.
+    void let_the_game_save();
+    void stop();
+    bool finish_recording(std::string& error);
+    void discard_scratch();                       // the process ends without destructors
+
+    static std::string edition(const std::filesystem::path& game_dir); // identifies the build of the game
+
+    // win32::Host
+    void present(std::shared_ptr<gfx::Frame>) override;
+    void between_steps() override;
+    int message_box(std::string_view, std::string_view, uint32_t) override;
+private:
+    void compare(const GameState& before, const GameState& now);
+    void track_ghost(const GameState& before, const GameState& now);
+    void notice(std::string);
+    void mark(const char* kind, int value);
+
+    SessionOptions options_;
+    Timeline timeline_;
+    InputQueue input_;
+    Replay recording_;
+    bool recording_on_ = false;
+    size_t next_event_ = 0, next_hash_ = 0;
+    std::atomic<uint64_t> step_{0}, diverged_{0}, hashes_checked_{0};
+    std::atomic<int> request_{0};
+    std::atomic<double> input_age_{0};
+    std::shared_ptr<axy::guest::Snapshot> checkpoint_;
+    struct { uint64_t step = 0; size_t events = 0, marks = 0, hashes = 0; Ghost track; uint32_t attempt = 0; bool complete = false; } checkpoint_at_;
+    gfx::FramePtr last_;
+    mutable std::mutex mutex_;
+    std::function<void(const gfx::FramePtr&, uint64_t)> step_hook_;
+    std::optional<Autopilot> pilot_;
+    std::function<void(Event)> event_;
+    std::function<void(std::string)> notice_;
+    std::function<int(std::string, std::string, uint32_t)> message_;
+    std::shared_ptr<const Ghost> ghost_;
+    Ghost track_;
+    bool track_complete_ = false;                 // it began with the attempt
+    std::atomic<uint32_t> attempt_ms_{0};
+    int lock_ = -1;
+    std::filesystem::path scratch_;
+};
+} // namespace airxonix

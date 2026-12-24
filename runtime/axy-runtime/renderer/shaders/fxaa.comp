@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Fast approximate anti-aliasing: finds the edge through each pixel, follows it to both ends and shifts the sample.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) source;
+TARGET(0) target;
+float at(vec2 uv) { return dot(textureLod(SMOOTH(source), uv, 0).rgb, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = textureSize(source, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    vec2 t = 1 / vec2(size), uv = (vec2(p) + 0.5) * t;
+    vec3 color = texelFetch(source, p, 0).rgb;
+    float m = dot(color, vec3(0.299, 0.587, 0.114)), n = at(uv - vec2(0, t.y)), s = at(uv + vec2(0, t.y)), w = at(uv - vec2(t.x, 0)), e = at(uv + vec2(t.x, 0));
+    float high = max(m, max(max(n, s), max(w, e))), low = min(m, min(min(n, s), min(w, e))), range = high - low;
+    if (range < max(0.0312, high * 0.125)) { imageStore(target, p, vec4(color, 1)); return; }
+    float nw = at(uv - t), se = at(uv + t), ne = at(uv + vec2(t.x, -t.y)), sw = at(uv + vec2(-t.x, t.y));
+    float horizontal = abs(nw + ne - 2 * n) + 2 * abs(w + e - 2 * m) + abs(sw + se - 2 * s), vertical = abs(nw + sw - 2 * w) + 2 * abs(n + s - 2 * m) + abs(ne + se - 2 * e);
+    bool flat_edge = horizontal >= vertical;
+    float a = flat_edge ? n : w, b = flat_edge ? s : e, ga = abs(a - m), gb = abs(b - m), step_size = flat_edge ? t.y : t.x;
+    if (ga >= gb) step_size = -step_size;
+    float gradient = max(ga, gb) * 0.25, middle = 0.5 * (m + (ga >= gb ? a : b));
+    vec2 along = flat_edge ? vec2(t.x, 0) : vec2(0, t.y), start = uv + (flat_edge ? vec2(0, step_size * 0.5) : vec2(step_size * 0.5, 0));
+    const float strides[10] = float[](1, 1, 1, 1.5, 2, 2, 2, 4, 4, 8);
+    float d0 = 0, d1 = 0, e0 = 0, e1 = 0;
+    bool end0 = false, end1 = false;
+    for (int i = 0; i < 10 && !(end0 && end1); ++i) {
+        if (!end0) { d0 += strides[i]; e0 = at(start - along * d0) - middle; end0 = abs(e0) >= gradient; }
+        if (!end1) { d1 += strides[i]; e1 = at(start + along * d1) - middle; end1 = abs(e1) >= gradient; }
+    }
+    float shorter = min(d0, d1);
+    bool right_way = ((d0 < d1 ? e0 : e1) < 0) != (m < middle);
+    float shift = right_way ? 0.5 - shorter / (d0 + d1) : 0;
+    float blur = clamp(abs((2 * (n + s + w + e) + nw + ne + sw + se) / 12 - m) / range, 0.0, 1.0);
+    shift = max(shift, sq(smoothstep(0.0, 1.0, blur)) * 0.6);
+    uv += flat_edge ? vec2(0, shift * step_size) : vec2(shift * step_size, 0);
+    imageStore(target, p, vec4(textureLod(SMOOTH(source), uv, 0).rgb, 1));
+}

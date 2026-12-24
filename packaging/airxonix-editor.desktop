@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=AirXonix Editor
+GenericName=Level Editor
+GenericName[de]=Level-Editor
+GenericName[tr]=Bölüm Düzenleyici
+Comment=Make levels for AirXonix and inspect the files of your own copy
+Comment[de]=Level für AirXonix bauen und die Dateien der eigenen Kopie ansehen
+Comment[tr]=AirXonix için bölüm yapın ve kendi kopyanızın dosyalarını inceleyin
+Exec=airxonix-editor
+Icon=airxonix-native
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=snake;level;editor;axysoft;
+StartupNotify=true
+StartupWMClass=airxonix-editor

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f8f4a"/><stop offset="1" stop-color="#0f3d24"/></linearGradient>
+    <radialGradient id="sun" cx="50%" cy="20%" r="75%"><stop offset="0" stop-color="#d9f28a" stop-opacity=".55"/><stop offset="1" stop-color="#d9f28a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="cherry" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#ff8d7a"/><stop offset=".45" stop-color="#df2a2a"/><stop offset="1" stop-color="#8f0d1c"/></radialGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe26a"/><stop offset="1" stop-color="#eb9f22"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="27" fill="url(#ground)"/>
+  <rect x="4" y="4" width="120" height="120" rx="27" fill="url(#sun)"/>
+  <g fill="#0b2e1a" opacity=".55">
+    <path d="M4 40C24 34 34 20 34 4H31C16 4 4 16 4 31z"/><path d="M124 92c-18 2-30 14-32 32h5c15 0 27-12 27-27z"/>
+  </g>
+  <!-- body: a coil seen from above -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path id="b" d="M30 104c16 8 45 9 60 0 17-10 14-31-6-34-17-3-37 6-52 0-15-7-13-28 3-34 9-3 19-2 27 2" stroke="#6b3a06" stroke-width="25"/>
+    <path d="M30 104c16 8 45 9 60 0 17-10 14-31-6-34-17-3-37 6-52 0-15-7-13-28 3-34 9-3 19-2 27 2" stroke="#f3b32b" stroke-width="20"/>
+    <path d="M30 104c16 8 45 9 60 0 17-10 14-31-6-34-17-3-37 6-52 0-15-7-13-28 3-34 9-3 19-2 27 2" stroke="#c4462a" stroke-width="13" stroke-dasharray="1 17"/>
+    <path d="M30 101c16 7 44 8 58-1 13-8 11-24-5-26-17-3-37 5-52-1" stroke="#ffe89a" stroke-width="3" opacity=".6"/>
+  </g>
+  <!-- head -->
+  <path d="M51 38c0-15 12-24 25-22 14 2 21 13 18 24-3 12-14 17-25 15-11-1-18-8-18-17z" fill="url(#head)" stroke="#6b3a06" stroke-width="2.6"/>
+  <g><circle cx="72" cy="27" r="7.500" fill="#fff" stroke="#6b3a06" stroke-width="1.800"/><circle cx="87" cy="33" r="6.500" fill="#fff" stroke="#6b3a06" stroke-width="1.800"/><circle cx="74.500" cy="28.500" r="3.400" fill="#1a130c"/><circle cx="88.500" cy="34.500" r="3" fill="#1a130c"/></g>
+  <path d="M71 46c5 3 11 3 16 0" fill="none" stroke="#6b3a06" stroke-width="2.600" stroke-linecap="round"/>
+  <path d="M91 47l10 5m0 0l6-1m-6 1l4 5" fill="none" stroke="#d5232f" stroke-width="2.800" stroke-linecap="round"/>
+  <!-- cherries -->
+  <path d="M103 76c0-9 4-14 10-17M112 80c1-9 2-15 1-21" fill="none" stroke="#3f6b1c" stroke-width="2.500" stroke-linecap="round"/>
+  <path d="M112 59c-7-6-15-4-17 0 6 4 12 4 17 0z" fill="#8ed14a"/>
+  <circle cx="102" cy="82" r="8" fill="url(#cherry)"/><circle cx="113" cy="85" r="7.500" fill="url(#cherry)"/>
+</svg>

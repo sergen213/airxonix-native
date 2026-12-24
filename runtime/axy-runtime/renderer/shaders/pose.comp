@@ -1,0 +1,12 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : require
+#include "common.glsl"
+// Positions of a deforming mesh as shown now, for its acceleration structure.
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar) writeonly buffer Positions { vec3 p[]; };
+layout(push_constant) uniform Push { Positions target; uint now, before, count; float mix_now; } push;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < push.count) push.target.p[i] = mix(vertices[push.before + i].pos, vertices[push.now + i].pos, push.mix_now);
+}

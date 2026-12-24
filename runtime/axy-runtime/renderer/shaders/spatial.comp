@@ -1,0 +1,43 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// One step of an edge-avoiding blur: neighbours count when they lie in the same plane. Young pixels blur more.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) signal;
+TEXTURE(1) depth_tex;
+TEXTURE(2) normal_tex;
+TEXTURE(3) age_tex;
+TARGET(0) target;
+PUSH { int step_size, div, radius, by_age; float sharpness; int masked; } push; // sharpness: weight of colour differences; masked: reflecting surfaces only
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 c = texelFetch(signal, p, 0);
+    if (push.radius == 1) {                     // full-size masks are flat nearly everywhere
+        bool same = true;
+        for (int i = 0; i < 9 && same; ++i) same = texelFetch(signal, clamp(p + ivec2(i % 3, i / 3) - 1, ivec2(0), size - 1), 0) == c;
+        if (same) { imageStore(target, p, c); return; }
+    }
+    ivec2 full = min(p * push.div, ivec2(g.size) - 1);
+    int level = push.div - 1;                   // half size: the first mip holds exactly these pixels
+    float z = texelFetch(depth_tex, p, level).x;
+    if (z > 900 || push.masked != 0 && texelFetch(normal_tex, full, 0).a < 0.5) { imageStore(target, p, c); return; }
+    vec3 pos = world_at(vec2(full) + 0.5, z), n = decode_normal(texelFetch(normal_tex, full, 0).xy);
+    float spread = 1;
+    if (push.by_age != 0) { float age = texelFetch(age_tex, p, 0).r * 255; spread = clamp(2.2 - age * 0.08, 0.6, 2.0); }
+    float plane = 1 / (z * 0.004 * float(push.step_size) + g.object_size * 0.01);
+    vec4 sum = c; float weights = 1;
+    for (int y = -push.radius; y <= push.radius; ++y) for (int x = -push.radius; x <= push.radius; ++x) {
+        if (x == 0 && y == 0 || abs(x) + abs(y) > 2) continue;
+        ivec2 q = p + ivec2(x, y) * push.step_size;
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+        ivec2 qf = min(q * push.div, ivec2(g.size) - 1);
+        float qz = texelFetch(depth_tex, q, level).x;
+        vec4 s = texelFetch(signal, q, 0);
+        float away = abs(dot(world_at(vec2(qf) + 0.5, qz) - pos, n)) * plane;
+        float w = exp(-dot(vec2(x, y), vec2(x, y)) / (float(push.radius * push.radius) * 0.9 * spread) - away * away);
+        if (push.sharpness > 0) w *= exp(-push.sharpness * (length(s.rgb - c.rgb) + abs(s.a - c.a)));
+        sum += s * w; weights += w;
+    }
+    imageStore(target, p, sum / weights);
+}

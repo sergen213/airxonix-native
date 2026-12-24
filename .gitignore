@@ -1,0 +1,33 @@
+# Proprietary game media, extracted resources and private notes: never commit.
+/.local/
+/.references/
+/goal.md
+*.zip
+*.7z
+*.rar
+*.iso
+*.bin
+*.cue
+*.mdf
+*.mds
+*.img
+*.cab
+*.exe
+*.dll
+*Registration*
+# Build output
+/build/
+/dist/
+/cmake-build-*/
+.cache/
+compile_commands.json
+__pycache__/
+*.msi
+*.AppImage
+*.AppImage.*
+*-sources.tar
+*.frame
+*.ppm
+*.mus
+*.fmt
+*.ghost

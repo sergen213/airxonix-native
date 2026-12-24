@@ -1,0 +1,369 @@
+#include <gtest/gtest.h>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include "gfx/frame_io.h"
+#include "renderer/backend.h"
+#include "renderer/texture_cache.h"
+#include "synthetic.h"
+
+using namespace axy::render;
+namespace gfx = axy::gfx;
+namespace {
+struct Difference { double mean = 0, over8 = 0; int worst = 0; }; // 0..255 per channel; share of pixels off by more than 8
+int channel(uint32_t c, int i) { return int(c >> (8 * i) & 255); }
+Difference compare(const gfx::Image& a, const gfx::Image& b, int border = 0) { // border: pixels at the edges that do not count
+    Difference d;
+    if (a.rgba.size() != b.rgba.size()) return {255, 1, 255};
+    size_t over = 0;
+    for (size_t i = 0; i < a.rgba.size(); ++i) {
+        const int x = int(i % size_t(a.width)), y = int(i / size_t(a.width));
+        if (x < border || y < border || x >= a.width - border || y >= a.height - border) continue;
+        int worst = 0;
+        for (int c = 0; c < 3; ++c) { const int e = std::abs(channel(a.rgba[i], c) - channel(b.rgba[i], c)); d.mean += e; worst = std::max(worst, e); }
+        over += worst > 8;
+        d.worst = std::max(d.worst, worst);
+    }
+    d.mean /= double(a.rgba.size() * 3);
+    d.over8 = double(over) / double(a.rgba.size());
+    return d;
+}
+double brightness(const gfx::Image& i, int x, int y, int r = 3) {
+    double sum = 0; int n = 0;
+    for (int v = y - r; v <= y + r; ++v) for (int u = x - r; u <= x + r; ++u, ++n) { const uint32_t c = i.rgba[size_t(v * i.width + u)]; sum += channel(c, 0) + channel(c, 1) + channel(c, 2); }
+    return sum / n / 3;
+}
+struct Pixel { int x, y; };
+Pixel project(const gfx::Frame& f, Vec3 p, int w, int h) {
+    const auto& c = f.cameras[0];
+    p = p - c.position;
+    const float z = dot(p, c.forward);
+    return {int((dot(p, c.right) / z / c.tan_x * 0.5f + 0.5f) * float(w)), int((dot(p, c.down) / z / c.tan_y * 0.5f + 0.5f) * float(h))};
+}
+
+struct Tried { std::unique_ptr<Renderer> renderer; std::string reason; bool done = false; };
+// Every test runs on both backends, each with one device for all tests. AXY_VK_VALIDATION=1 and AXY_GL_DEBUG=1 make any
+// message of the validation layer or the debug context a failure.
+class Drawing : public ::testing::TestWithParam<Backend> {
+protected:
+    static void SetUpTestSuite() {
+        directory = std::filesystem::temp_directory_path() / ("axy-renderer-test-" + std::to_string(getpid()));
+        set_cache_config({directory, "test"});
+    }
+    static void TearDownTestSuite() { for (Tried& t : tried) t.renderer.reset(); std::error_code ec; std::filesystem::remove_all(directory, ec); }
+    static const Tried& open(Backend b) {
+        Tried& o = tried[b == Backend::OpenGL];
+        if (!o.done) o.renderer = open_offscreen({}, o.reason, b);
+        o.done = true;
+        return o;
+    }
+    void SetUp() override {
+        const Tried& o = open(GetParam());
+        if (!o.renderer) GTEST_SKIP() << o.reason;
+        renderer = o.renderer.get();
+        before = device_messages(*renderer);
+    }
+    void TearDown() override {
+        if (!renderer) return;
+        EXPECT_EQ(device_messages(*renderer), before) << "the validation layer or debug context complained";
+    }
+    gfx::Image draw(const Scene& s, const Options& o, int w = 640, int h = 480, const UiLayer* ui = nullptr) {
+        gfx::Image i;
+        std::string error;
+        renderer->set_options(o);
+        EXPECT_TRUE(renderer->capture(s, ui, w, h, i, error)) << error;
+        return i;
+    }
+    static Options classic(bool smooth) { Options o; o.enhanced = false; o.smooth = smooth; o.aa = AntiAliasing::Off; o.textures = Level::Off; return o; }
+    static Options enhanced() { Options o; o.enhanced = true; return o; }
+    static Scene still(gfx::FramePtr f) { Scene s; s.current = std::move(f); return s; }
+    static inline Tried tried[2];
+    static inline std::filesystem::path directory;
+    Renderer* renderer = nullptr;
+    uint32_t before = 0;
+};
+INSTANTIATE_TEST_SUITE_P(Renderer, Drawing, ::testing::Values(Backend::Vulkan, Backend::OpenGL), [](const auto& p) { return p.param == Backend::Vulkan ? "Vulkan" : "OpenGL"; });
+
+TEST_P(Drawing, ClassicMatchesTheReferenceRasteriser) {
+    const auto f = synthetic::scene();
+    for (const auto& [w, h] : {std::pair{640, 480}, {1024, 768}, {333, 250}}) {
+        const Difference d = compare(draw(still(f), classic(false), w, h), gfx::rasterize(*f, w, h));
+        EXPECT_LT(d.mean, 0.15) << w << 'x' << h;
+        EXPECT_LT(d.over8, 0.0015) << w << 'x' << h;
+    }
+}
+TEST_P(Drawing, ClassicKeepsOrderDepthAndBlending) {
+    using synthetic::state;
+    synthetic::Builder b;
+    b.texture(synthetic::checker(1, 0xff808080u, 0xffc04020u));
+    b.rectangle(0, 0, 640, 480, 0xff203040u, state(0xff, 8));
+    b.rectangle(100, 100, 300, 200, 0xff806040u, state(0xff, 8, true));
+    b.rectangle(200, 150, 300, 200, 0xffffffffu, state(0, 4), 0.6f); // hidden: farther than what is there
+    b.rectangle(250, 50, 100, 400, 0xff40ff40u, state(0, 4), 0.4f);
+    b.rectangle(270, 80, 60, 300, 0xffff4040u, state(0, 7), 0.45f);  // greater or equal: over the nearer one
+    gfx::State alpha = state(0, 8);
+    alpha.blend = true; alpha.src_blend = 9; alpha.dst_blend = 1; // multiply
+    b.rectangle(50, 300, 400, 100, 0xffc0c0c0u, alpha);
+    auto f = b.done();
+    f->clears.push_back({0xff102030u, 1, true, true});
+    f->order.insert(f->order.begin(), {gfx::OrderItem::Clear, 0});
+    const Difference d = compare(draw(still(f), classic(false)), gfx::rasterize(*f, 640, 480), 2);
+    EXPECT_LT(d.mean, 0.4);
+    EXPECT_LT(d.over8, 0.002);
+}
+TEST_P(Drawing, WorldGeometryReproducesTheTransformedPicture) {
+    const auto f = synthetic::scene();
+    const Difference d = compare(draw(still(f), classic(true)), draw(still(f), classic(false)));
+    EXPECT_LT(d.mean, 0.3);
+    EXPECT_LT(d.over8, 0.004);
+}
+TEST_P(Drawing, InterpolationEndsAtBothSteps) {
+    const auto a = synthetic::scene(0.020f), b = synthetic::scene(0.030f, synthetic::camera({0.004f, 0.092f, -0.158f}, 0.47f, 0.05f));
+    Scene s = still(b);
+    s.previous = a;
+    s.alpha = 0;
+    EXPECT_LT(compare(draw(s, classic(true)), draw(still(a), classic(true))).mean, 0.05);
+    s.alpha = 1;
+    EXPECT_LT(compare(draw(s, classic(true)), draw(still(b), classic(true))).mean, 0.05);
+    s.alpha = 0.5f;
+    const auto middle = draw(s, classic(true));
+    EXPECT_GT(compare(middle, draw(still(a), classic(true))).mean, 0.2);
+    EXPECT_GT(compare(middle, draw(still(b), classic(true))).mean, 0.2);
+}
+TEST_P(Drawing, RealShadowsReplaceDrawnOnes) {
+    const auto f = synthetic::scene();
+    Options o = enhanced();
+    o.ambient_occlusion = o.indirect = o.reflections = Level::Off;
+    const auto with = draw(still(f), o);
+    o.shadows = Level::Off; o.contact_shadows = false;
+    const auto without = draw(still(f), o);
+    // Where the light puts the ball's shadow on the ground, away from the drawn one.
+    const Vec3 center{0.02f, 0.0145f, 0}, on_ground = center - synthetic::kTowardLight * (center.y / synthetic::kTowardLight.y);
+    const Pixel shaded = project(*f, on_ground + Vec3{0.006f, 0, 0.012f}, 640, 480), open = project(*f, {0.07f, 0, -0.03f}, 640, 480);
+    EXPECT_LT(brightness(with, shaded.x, shaded.y), brightness(with, open.x, open.y) * 0.75);
+    EXPECT_NEAR(brightness(with, open.x, open.y), brightness(without, open.x, open.y), 4);
+}
+TEST_P(Drawing, DarkPlacesStayDark) { // the engine fades the ground with vertex light; no effect may lift that
+    synthetic::Builder b;
+    synthetic::Shape ground = synthetic::plane(0.12f, 0, 0.8f, 16);
+    for (auto& v : ground.vertices) if (v.pos.x < -0.02f) v.light = 0;
+    b.texture(synthetic::checker(1, 0xff909090u, 0xffb0b0b0u));
+    b.add(ground, {}, 1, synthetic::state(0, 8));
+    b.add(synthetic::sphere(0.012f), {0.03f, 0.0121f, 0}, 2, synthetic::state(0));
+    const auto f = b.done();
+    Options o = enhanced();
+    o.reflections = o.indirect = o.ambient_occlusion = Level::Ultra; o.bloom = 0;
+    const auto i = draw(still(f), o);
+    const Pixel dark = project(*f, {-0.07f, 0, 0}, 640, 480), light = project(*f, {0.07f, 0, 0}, 640, 480);
+    EXPECT_LT(brightness(i, dark.x, dark.y), 2);
+    EXPECT_GT(brightness(i, light.x, light.y), 70);
+}
+TEST_P(Drawing, InterfaceIsDrawnAboveTheSceneAtNativeResolution) {
+    const auto f = synthetic::scene();
+    Options o = enhanced();
+    o.render_scale = 0.5f; o.aa = AntiAliasing::Fxaa; o.exposure = 0.3f;
+    const auto i = draw(still(f), o);
+    for (int x : {21, 100, 198}) for (int y : {421, 440, 458}) EXPECT_EQ(i.rgba[size_t(y * 640 + x)] & 0xffffffu, 0x20a0c0u) << x << ' ' << y; // sharp to the last pixel, no tone mapping
+}
+TEST_P(Drawing, PointLightsAddLightNearThem) {
+    Scene s = still(synthetic::scene());
+    const auto without = draw(s, enhanced());
+    s.lights.push_back({{0.06f, 0.01f, -0.04f}, {2, 0.3f, 0.2f}, 0.04f});
+    const auto with = draw(s, enhanced());
+    const Pixel p = project(*s.current, {0.06f, 0, -0.04f}, 640, 480), far = project(*s.current, {-0.08f, 0, 0.05f}, 640, 480);
+    EXPECT_GT(brightness(with, p.x, p.y), brightness(without, p.x, p.y) + 8);
+    EXPECT_NEAR(brightness(with, far.x, far.y), brightness(without, far.x, far.y), 1.5);
+}
+TEST_P(Drawing, ExtraMeshesReplaceHiddenDraws) {
+    Scene s = still(synthetic::scene());
+    const Pixel p = project(*s.current, {0.02f, 0.0145f, 0}, 640, 480);
+    const auto ball = synthetic::sphere(0.014f);
+    s.hidden = {2, 1};
+    const auto gone = draw(s, classic(true));
+    Scene::Mesh m;
+    m.vertices = ball.vertices; m.indices = ball.indices; m.texture = 1;
+    for (auto& v : m.vertices) v.pos = v.pos + Vec3{0.02f, 0.0145f, 0};
+    s.meshes.push_back(m);
+    Scene original = still(s.current);
+    original.hidden = {1};
+    const auto replaced = draw(s, classic(true)), expected = draw(original, classic(true));
+    EXPECT_GT(std::abs(brightness(gone, p.x, p.y) - brightness(expected, p.x, p.y)), 5);
+    EXPECT_LT(compare(replaced, expected).mean, 0.05);
+}
+TEST_P(Drawing, LeavesAreTwoSidedCutOutAndCastShadows) {
+    synthetic::Builder b;
+    auto picture = std::make_shared<std::vector<uint32_t>>(); // left half opaque, right half transparent
+    for (int i = 0; i < 64 * 64; ++i) picture->push_back(i % 64 < 32 ? 0xff30c030u : 0x0030c030u);
+    b.texture({77, 1, 64, 64, picture});
+    b.add(synthetic::plane(0.12f, 0, 0.8f), {}, 1, synthetic::state(0xff, 8));
+    Scene s = still(b.done());
+    Scene::Mesh leaf;
+    leaf.surface = Surface::Foliage; leaf.texture = 0;
+    for (const auto& [x, y, u, v] : {std::tuple{-0.02f, 0.f, 0.f, 1.f}, {0.02f, 0.f, 1.f, 1.f}, {0.02f, 0.03f, 1.f, 0.f}, {-0.02f, 0.03f, 0.f, 0.f}}) leaf.vertices.push_back({{x, y, 0}, 0.6f, {0, 0, -1}, u, v});
+    Options o = enhanced();
+    o.reflections = o.indirect = Level::Off; o.vegetation = Level::Off;
+    const auto empty = draw(s, o);
+    for (const std::vector<uint32_t>& order : {std::vector<uint32_t>{0, 1, 2, 0, 2, 3}, std::vector<uint32_t>{0, 2, 1, 0, 3, 2}}) {
+        leaf.indices = order;
+        s.meshes = {leaf};
+        const auto i = draw(s, o);
+        const Pixel solid = project(*s.current, {-0.01f, 0.015f, 0}, 640, 480), hole = project(*s.current, {0.012f, 0.02f, 0}, 640, 480);
+        const uint32_t c = i.rgba[size_t(solid.y * 640 + solid.x)];
+        EXPECT_GT(channel(c, 1), channel(c, 0) + 30) << "green leaf";
+        EXPECT_NEAR(brightness(i, hole.x, hole.y), brightness(empty, hole.x, hole.y), 25) << "see-through part";
+        const Pixel shadow = project(*s.current, Vec3{-0.01f, 0.015f, 0} - synthetic::kTowardLight * (0.015f / synthetic::kTowardLight.y), 640, 480);
+        EXPECT_LT(brightness(i, shadow.x, shadow.y), brightness(empty, shadow.x, shadow.y));
+    }
+}
+TEST_P(Drawing, OverlayCoversTheWholeTarget) {
+    Scene s = still(synthetic::scene());
+    UiLayer ui;
+    ui.atlas_width = ui.atlas_height = 2; ui.atlas_version = 1;
+    ui.atlas = std::make_shared<std::vector<uint32_t>>(std::vector<uint32_t>(4, 0xffffffffu));
+    ui.sprites.push_back({10, 10, 40, 20, 0, 0, 1, 1, 0xff2040ffu});
+    const auto i = draw(s, classic(false), 1000, 480, &ui); // bars left and right; the sprite lies in the left one
+    EXPECT_EQ(i.rgba[size_t(15 * 1000 + 20)] & 0xffffffu, 0x2040ffu);
+    EXPECT_EQ(i.rgba[size_t(200 * 1000 + 20)] & 0xffffffu, 0u);
+}
+TEST_P(Drawing, EveryOptionAndSizeDraws) {
+    Scene s = still(synthetic::scene(0.030f));
+    s.previous = synthetic::scene(0.026f);
+    s.alpha = 0.4f;
+    s.lines.push_back({{0, 0, 0}, {0, 0.05f, 0}, 0xff00ffffu});
+    std::vector<Options> all;
+    for (const AntiAliasing aa : {AntiAliasing::Off, AntiAliasing::Msaa2, AntiAliasing::Msaa8, AntiAliasing::Fxaa, AntiAliasing::Smaa, AntiAliasing::Taa})
+        for (const float scale : {0.5f, 1.f, 1.5f}) { Options o = enhanced(); o.aa = aa; o.render_scale = scale; o.sharpening = 0.4f; all.push_back(o); o = classic(true); o.aa = aa; o.render_scale = scale; all.push_back(o); }
+    for (const Level l : {Level::Off, Level::Low, Level::Medium, Level::High, Level::Ultra}) {
+        Options o = enhanced();
+        o.textures = o.geometry = o.materials = o.lighting = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.vegetation = o.particles = l;
+        all.push_back(o);
+    }
+    { Options o = enhanced(); o.shadows = Level::Off; o.contact_shadows = false; o.ambient_occlusion = Level::Off; o.bloom = 0; o.reduced_effects = true; o.upscaler = Upscaler::Bilinear; o.render_scale = 0.7f; all.push_back(o); }
+    const std::pair<int, int> sizes[] = {{640, 480}, {801, 601}, {64, 48}};
+    size_t n = 0;
+    for (const Options& o : all) {
+        const auto [w, h] = sizes[n++ % 3];
+        const auto i = draw(s, o, w, h);
+        const Pixel ground = project(*s.current, {0.06f, 0, 0}, w, h);
+        EXPECT_GT(brightness(i, ground.x, ground.y, 1), 20) << "option set " << n;
+        EXPECT_LT(brightness(i, ground.x, ground.y, 1), 235) << "option set " << n;
+    }
+}
+TEST_P(Drawing, RayTracingAgreesWithRasterisation) {
+    if (!renderer->stats().ray_query) GTEST_SKIP() << "the device cannot trace rays";
+    const auto f = synthetic::scene();
+    Options o = enhanced();
+    o.aa = AntiAliasing::Taa; o.rt_quality = Level::High;
+    Scene s = still(f);
+    s.surfaces = {{Surface::Ground}, {Surface::Shadow}, {Surface::Food}, {Surface::Metal}, {Surface::Glow}}; // two of them reflect
+    const auto raster = draw(s, o, 320, 240);
+    const auto reported = [&](std::string_view name) { for (const auto& p : renderer->stats().passes) if (p.name == name) return true; return false; };
+    EXPECT_FALSE(reported("ray-traced shadows"));
+    struct Case { bool Options::* option; const char* pass; };
+    for (const Case c : {Case{&Options::rt_shadows, "ray-traced shadows"}, {&Options::rt_ambient_occlusion, "ray-traced occlusion"}, {&Options::rt_reflections, "ray-traced reflections"}, {&Options::rt_indirect, "ray-traced indirect light"}}) {
+        Options t = o;
+        t.*c.option = true;
+        const auto traced = draw(s, t, 320, 240);
+        EXPECT_TRUE(reported(c.pass)) << c.pass;
+        const Difference d = compare(traced, raster);
+        EXPECT_GT(d.mean, 0.01) << c.pass << " changed nothing";
+        EXPECT_LT(d.mean, 6) << c.pass;
+    }
+}
+TEST_P(Drawing, EverythingComesBackAfterSwitchingScenes) {
+    const auto a = still(synthetic::scene());
+    synthetic::Builder other;
+    other.rectangle(0, 0, 640, 480, 0xff336699u, synthetic::state(0xff, 8));
+    const auto first = draw(a, enhanced());
+    const auto plain = draw(still(other.done()), enhanced()); // no 3D at all: interface only
+    EXPECT_EQ(plain.rgba[100000] & 0xffffffu, 0x996633u);
+    EXPECT_LT(compare(first, draw(a, enhanced())).mean, 0.3);
+}
+
+TEST_P(Drawing, HdrPutsReferenceWhiteWhereItBelongs) {
+    synthetic::Builder b;
+    b.rectangle(0, 0, 640, 480, 0xffffffffu, synthetic::state(0xff, 8));
+    Options o = enhanced();
+    o.hdr = true; o.reference_white = 203; o.ui_brightness = 1;
+    renderer->set_options(o);
+    gfx::Image i;
+    std::string error;
+    ASSERT_TRUE(capture_hdr(*renderer, still(b.done()), 320, 240, i, error)) << error;
+    for (int c = 0; c < 3; ++c) EXPECT_NEAR(channel(i.rgba[320 * 120 + 160], c), 148, 1); // ST 2084: 203 nits = 0.5807
+    ASSERT_TRUE(capture_hdr(*renderer, still(synthetic::scene()), 320, 240, i, error)) << error;
+    const Pixel ground = project(*synthetic::scene(), {0.06f, 0, 0}, 320, 240);
+    EXPECT_GT(brightness(i, ground.x, ground.y), 60);
+    EXPECT_LT(brightness(i, ground.x, ground.y), 148);
+}
+TEST_P(Drawing, RecoversFromALostDevice) {
+    const auto s = still(synthetic::scene());
+    const auto first = draw(s, enhanced());
+    lose_device(*renderer);
+    EXPECT_LT(compare(first, draw(s, enhanced())).mean, 0.3);
+}
+
+TEST_P(Drawing, NoGapAtTheEdgesOfAFullPicture) {
+    synthetic::Builder b;
+    b.rectangle(0, 0, 640, 480, 0xff8090a0u, synthetic::state(0xff, 8)); // begins at the centre of the first Direct3D pixel
+    const auto f = b.done();
+    for (const bool modern : {false, true}) {
+        const auto i = draw(still(f), modern ? enhanced() : classic(false), 2880, 2160);
+        for (const auto& [x, y] : {std::pair{0, 1000}, {2879, 1000}, {1000, 0}, {1000, 2159}, {0, 0}, {2879, 2159}}) EXPECT_EQ(i.rgba[size_t(y) * 2880 + size_t(x)] & 0xffffffu, 0xa09080u) << x << ' ' << y;
+    }
+}
+
+TEST(Backends, DrawTheSamePicture) { // for every preset; what remains is rounding in derivatives and filters
+    std::string reason;
+    const auto vulkan = open_offscreen({}, reason, Backend::Vulkan), opengl = open_offscreen({}, reason, Backend::OpenGL);
+    if (!vulkan || !opengl) GTEST_SKIP() << reason;
+    Scene s;
+    s.current = synthetic::scene(0.030f);
+    s.previous = synthetic::scene(0.026f);
+    s.alpha = 0.4f;
+    s.surfaces = {{Surface::Ground}, {Surface::Shadow}, {Surface::Food}, {Surface::Metal}, {Surface::Glow}};
+    s.lights.push_back({{0.06f, 0.01f, -0.04f}, {2, 0.3f, 0.2f}, 0.04f});
+    const auto both = [&](const Options& o) {
+        gfx::Image a, b;
+        std::string error;
+        vulkan->set_options(o); opengl->set_options(o);
+        EXPECT_TRUE(vulkan->capture(s, nullptr, 960, 720, a, error)) << error;
+        EXPECT_TRUE(opengl->capture(s, nullptr, 960, 720, b, error)) << error;
+        return compare(a, b);
+    };
+    for (const bool smooth : {false, true}) {
+        Options o;
+        o.smooth = smooth; o.aa = AntiAliasing::Off;
+        const Difference d = both(o);
+        EXPECT_LT(d.mean, 0.2) << "Classic"; EXPECT_LT(d.over8, 0.0001) << "Classic";
+    }
+    for (const Level l : {Level::Low, Level::Medium, Level::High, Level::Ultra}) {
+        Options o;
+        o.enhanced = true;
+        o.geometry = o.materials = o.lighting = o.shadows = o.ambient_occlusion = o.indirect = o.reflections = o.vegetation = o.particles = l;
+        const Difference d = both(o);
+        std::printf("preset %d: mean %.3f, >8 %.4f%%, worst %d\n", int(l), d.mean, d.over8 * 100, d.worst);
+        EXPECT_LT(d.mean, 0.7) << int(l); EXPECT_LT(d.over8, 0.005) << int(l);
+    }
+}
+
+// Real frames, only where the owner of the game keeps some.
+TEST_P(Drawing, RecordedFramesMatchTheReference) {
+    const char* dir = std::getenv("AXY_FRAMES_DIR");
+    if (!dir) GTEST_SKIP() << "AXY_FRAMES_DIR is not set";
+    int tested = 0;
+    for (const auto& e : std::filesystem::directory_iterator(dir)) {
+        if (e.path().extension() != ".frame") continue;
+        std::string error;
+        const auto f = gfx::load_frame(e.path(), error);
+        ASSERT_TRUE(f) << error;
+        const auto reference = gfx::rasterize(*f, f->width, f->height);
+        const Difference exact = compare(draw(still(f), classic(false), f->width, f->height), reference, 2);
+        EXPECT_LT(exact.mean, 0.06) << e.path(); EXPECT_LT(exact.over8, 0.0001) << e.path();
+        const Difference world = compare(draw(still(f), classic(true), f->width, f->height), reference, 2);
+        EXPECT_LT(world.mean, 0.8) << e.path(); EXPECT_LT(world.over8, 0.015) << e.path(); // the engine clips at the picture's border and shades the cut polygons differently
+        std::printf("%-28s transformed: mean %.4f, >8 %.4f%%   world: mean %.4f, >8 %.4f%%\n", e.path().filename().c_str(), exact.mean, exact.over8 * 100, world.mean, world.over8 * 100);
+        ++tested;
+    }
+    EXPECT_GT(tested, 0);
+}
+} // namespace

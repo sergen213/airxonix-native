@@ -1,0 +1,11 @@
+add_executable(airxonix_level_tests formats_test.cpp levels_test.cpp)
+target_link_libraries(airxonix_level_tests PRIVATE airxonix_catalog GTest::gtest_main)
+gtest_discover_tests(airxonix_level_tests TEST_PREFIX levels.)
+# Runs the user's own game with a custom level; skipped without AXY_GAME_DIR.
+if(TARGET airxonix-trace)
+    add_executable(airxonix_custom_level_run custom_level_run.cpp)
+    target_link_libraries(airxonix_custom_level_run PRIVATE airxonix_levels airxonix_trace GTest::gtest_main)
+    target_compile_definitions(airxonix_custom_level_run PRIVATE AXY_TRACE_PROGRAM="$<TARGET_FILE:airxonix-trace>")
+    add_dependencies(airxonix_custom_level_run airxonix-trace)
+    gtest_discover_tests(airxonix_custom_level_run TEST_PREFIX levels. PROPERTIES TIMEOUT 120)
+endif()

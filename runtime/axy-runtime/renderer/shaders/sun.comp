@@ -1,0 +1,85 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Visibility of the sun per pixel: shadow maps with contact-hardening filtering, then a short march through the depth
+// buffer for the contact with the ground that a map cannot resolve.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) depth_tex;
+TEXTURE(1) normal_tex;
+TEXTURE(2) shadow_map;
+TEXTURE(3) traced;       // ray-traced visibility instead of the maps
+TEXTURE(4) range_tex;    // nearest and farthest caster around each block of the maps
+TARGET(0) target;
+PUSH { int taps, contact_steps, mode; float contact_length; uint seed; } push;
+
+vec2 vogel(int i, int n, float phi) { float r = sqrt((float(i) + 0.5) / float(n)), t = float(i) * 2.39996323 + phi; return r * vec2(cos(t), sin(t)); }
+bool near_caster = false;                       // something close enough to touch this pixel
+float map_visibility(vec3 pos, vec3 n, float nl, int c, float phi) {
+    float texel = g.cascade_info[c].x, range = g.cascade_info[c].y;
+    pos += n * texel * (0.6 + 1.8 * sqrt(1 - nl * nl)) + g.toward_sun * texel * 0.5;
+    vec3 at = (g.cascade[c] * vec4(pos, 1)).xyz;
+    vec2 around = texelFetch(range_tex, clamp(ivec2(at.xy * vec2(textureSize(range_tex, 0))), ivec2(0), textureSize(range_tex, 0) - 1), 0).xy;
+    if (around.x <= at.z) return 1;
+    near_caster = true;
+    if (around.y > at.z) return 0;
+    vec2 unit = 1 / vec2(textureSize(shadow_map, 0));   // one texel in atlas space, both axes
+    if (push.taps == 0) {
+        float sum = 0;
+        for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) sum += textureLod(SHADOW_MAP(shadow_map), vec3(at.xy + vec2(x, y) * unit, at.z), 0);
+        return sum / 9;
+    }
+    float search = clamp(g.object_size * g.sun_size * 2.5 / texel, 2.0, 48.0);
+    float blockers = 0, depth = 0;
+    int probes = max(push.taps / 2, 8);
+    for (int i = 0; i < probes; ++i) {
+        float z = nearest(shadow_map, at.xy + vogel(i, probes, phi) * search * unit).x;
+        if (z > at.z) { depth += z; ++blockers; }
+    }
+    if (blockers < 1) return 1;
+    float penumbra = clamp((depth / blockers - at.z) * range * g.sun_size / texel, 0.9, search);
+    float sum = 0;
+    for (int i = 0; i < push.taps; ++i) sum += textureLod(SHADOW_MAP(shadow_map), vec3(at.xy + vogel(i, push.taps, phi) * penumbra * unit, at.z), 0);
+    return sum / float(push.taps);
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    float z = texelFetch(depth_tex, p, 0).x;
+    if (z > 900) { imageStore(target, p, vec4(1)); return; }
+    vec3 pos = world_at(vec2(p) + 0.5, z), n = decode_normal(texelFetch(normal_tex, p, 0).xy);
+    float nl = dot(n, g.toward_sun), lit = nl > 0 ? 1 : 0;
+    float noise = gradient_noise(vec2(p) + float(push.seed) * 5.588238);
+    if (nl > 0) {
+        if (push.mode == 1) {
+            float phi = noise * 2 * kPi;
+            vec2 u = (g.cascade[0] * vec4(pos, 1)).xy * vec2(4, 2) - 1;     // -1..1 inside the near cascade
+            float edge = max(abs(u.x), abs(u.y)), far = smoothstep(0.8, 0.95, edge);
+            float sum = 0;
+            if (far < 1) sum += (1 - far) * map_visibility(pos, n, nl, 0, phi);
+            if (far > 0) {
+                vec2 w = (g.cascade[1] * vec4(pos, 1)).xy * vec2(4, 2) - vec2(3, 1);
+                float outside = smoothstep(0.9, 1.0, max(abs(w.x), abs(w.y)));
+                sum += far * mix(map_visibility(pos, n, nl, 1, phi), 1.0, outside);
+            }
+            lit = sum;
+        }
+        if (push.contact_steps > 0 && lit > 0 && (near_caster || push.mode != 1)) {
+            float bias = z * 0.0012 + g.object_size * 0.004, hit = 0;
+            for (int i = 0; i < push.contact_steps; ++i) {
+                float t = (float(i) + noise + 0.3) / float(push.contact_steps);
+                vec3 at = view_to_screen(pos + n * bias + g.toward_sun * (t * push.contact_length), g.view_proj);
+                if (any(lessThan(at.xy, vec2(0))) || any(greaterThanEqual(at.xy, vec2(1)))) break;
+                float behind = at.z - texelFetch(depth_tex, ivec2(at.xy * g.size), 0).x;
+                if (behind <= bias || behind >= g.object_size * 0.35) continue;
+                // Things are round: thin where the surface turns away from the viewer. One thickness for all would push
+                // the whole outline down onto the ground as a box.
+                float facing = abs(dot(decode_normal(texelFetch(normal_tex, ivec2(at.xy * g.size), 0).xy), normalize(pos - g.position)));
+                if (behind < g.object_size * 0.35 * facing) { hit = 1 - t * t; break; }
+            }
+            lit = min(lit, 1 - hit * 0.85);
+        }
+        lit *= smoothstep(0.0, 0.06, nl);         // no acne where the light only grazes
+    }
+    if (push.mode == 2) lit = min(lit, texelFetch(traced, min(p * textureSize(traced, 0) / ivec2(g.size), textureSize(traced, 0) - 1), 0).r);
+    imageStore(target, p, vec4(lit));
+}

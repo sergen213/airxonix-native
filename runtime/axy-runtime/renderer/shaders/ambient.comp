@@ -1,0 +1,68 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Horizon-based ambient occlusion (GTAO) with, optionally, one bounce of light from what the horizons hit.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) depth_tex;
+TEXTURE(1) normal_tex;
+TEXTURE(2) last_scene;
+TARGET(0) target;
+PUSH { int slices, steps, div; float radius, bounce; uint seed; } push;
+
+vec3 view_at(vec2 pixel, float z) { vec2 ndc = pixel * g.inv_size * 2 - 1 - g.jitter; return vec3(ndc * vec2(g.tan_x, g.tan_y) * z, z); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    ivec2 full = min(p * push.div, ivec2(g.size) - 1);
+    float z = texelFetch(depth_tex, p, push.div - 1).x;
+    if (z > 900) { imageStore(target, p, vec4(0, 0, 0, 1)); return; }
+    vec2 pixel = vec2(full) + 0.5;
+    vec3 pos = view_at(pixel, z);
+    vec3 nw = decode_normal(texelFetch(normal_tex, full, 0).xy);
+    vec3 n = vec3(dot(nw, g.right), dot(nw, g.down), dot(nw, g.forward));
+    vec3 v = normalize(-pos);
+    float radius_px = push.radius / (z * g.tan_x * 2) * g.size.x;
+    float near_fade = clamp(radius_px / 6, 0.0, 1.0);
+    radius_px = min(radius_px, g.size.x * 0.15);
+    float angle = gradient_noise(vec2(p) + float(push.seed) * 5.588238), offset = fract(gradient_noise(vec2(p.yx) + 17.3) + float(push.seed) * 0.618034);
+    float open = 0; vec3 light = vec3(0);
+    for (int i = 0; i < push.slices; ++i) {
+        float phi = (float(i) + angle) * kPi / float(push.slices);
+        vec2 dir = vec2(cos(phi), sin(phi));
+        vec3 ortho = vec3(dir, 0) - dot(vec3(dir, 0), v) * v;
+        vec3 axis = normalize(cross(ortho, v));
+        vec3 pn = n - axis * dot(n, axis);
+        float len = max(length(pn), 1e-4);
+        float cos_n = clamp(dot(pn, v) / len, 0.0, 1.0);
+        float a = sign(dot(ortho, pn)) * acos(cos_n);
+        for (int side = 0; side < 2; ++side) {
+            float low = cos(a + (side == 0 ? 0.5 : -0.5) * kPi), horizon = low;
+            for (int s = 0; s < push.steps; ++s) {
+                float t = sq((float(s) + offset) / float(push.steps)) * radius_px + 1.3;
+                vec2 at = pixel + dir * (side == 0 ? t : -t);
+                if (any(lessThan(at, vec2(0))) || any(greaterThanEqual(at, g.size))) break;
+                int level = clamp(int(log2(t) - 2.8), push.div - 1, 4);
+                float sz = texelFetch(depth_tex, min(ivec2(at) >> level, textureSize(depth_tex, level) - 1), level).x;
+                vec3 q = view_at(at, sz) - pos;
+                float l = length(q);
+                if (l < 1e-7) continue;
+                q /= l;
+                float weight = clamp(1.6 - 1.6 * l / push.radius, 0.0, 1.0);
+                float c = mix(low, dot(q, v), weight);
+                if (c > horizon) {
+                    if (push.bounce > 0) {
+                        vec3 world = world_at(at, sz);
+                        vec3 then = view_to_screen(world, g.last_view_proj);
+                        vec3 radiance = textureLod(SMOOTH(last_scene), then.xy, float(level)).rgb;
+                        light += min(radiance, 2.0) * (c - horizon) * clamp(dot(n, q), 0.0, 1.0);
+                    }
+                    horizon = c;
+                }
+            }
+            float h = (side == 0 ? 1 : -1) * acos(clamp(horizon, -1.0, 1.0));
+            open += len * (cos_n + 2 * h * sin(a) - cos(2 * h - a)) * 0.25;
+        }
+    }
+    open = clamp(open / float(push.slices), 0.0, 1.0);
+    imageStore(target, p, vec4(light * push.bounce / float(push.slices), mix(1.0, open, near_fade)));
+}

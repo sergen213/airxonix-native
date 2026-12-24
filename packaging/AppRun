@@ -1,0 +1,10 @@
+#!/bin/sh
+# AppImage entry point.
+#   AirXonix-Native.AppImage                      launcher (import, settings, play)
+#   AirXonix-Native.AppImage --launcher [...]     launcher
+#   AirXonix-Native.AppImage <any other option>   airxonix-native with the same arguments
+# No library path is exported: the executables find usr/lib through their RUNPATH, so programs started from
+# here (file managers, browsers) keep the host's libraries.
+bin="$(dirname "$(readlink -f "$0")")/usr/bin"
+[ $# -gt 0 ] || exec "$bin/airxonix-launcher"
+exec "$bin/airxonix-native" "$@"

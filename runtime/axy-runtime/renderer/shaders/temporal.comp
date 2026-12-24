@@ -1,0 +1,54 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Accumulates a noisy signal along the motion of its surface; samples of another surface are dropped.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) signal;
+TEXTURE(1) last_signal;
+TEXTURE(2) last_age;
+TEXTURE(3) depth_tex;
+TEXTURE(4) last_depth;
+TEXTURE(5) motion_tex;
+TEXTURE(6) normal_tex;
+TARGET(0) target;
+TARGET(1) target_age;
+PUSH { int div; float longest; int valid; float clamp_width; int masked; } push; // masked: only reflecting surfaces carry a signal
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target);
+    if (any(greaterThanEqual(p, size))) return;
+    ivec2 full = min(p * push.div, ivec2(g.size) - 1);
+    if (push.masked != 0 && texelFetch(normal_tex, full, 0).a < 0.5) { imageStore(target, p, vec4(0)); imageStore(target_age, p, vec4(0)); return; }
+    vec4 now = texelFetch(signal, p, 0);
+    int level = push.div - 1;                   // half size: the first mip holds exactly these pixels
+    float z = texelFetch(depth_tex, p, level).x, age = 0;
+    vec2 uv = (vec2(full) + 0.5) * g.inv_size - texelFetch(motion_tex, full, 0).xy;
+    if (push.valid != 0 && z < 900 && all(greaterThan(uv, vec2(0))) && all(lessThan(uv, vec2(1)))) {
+        vec3 pos = world_at(vec2(full) + 0.5, z);
+        vec2 at = (uv * g.size - 0.5) / float(push.div);   // a texel stands for the first pixel of its block
+        ivec2 base = ivec2(floor(at));
+        vec2 f = at - vec2(base);
+        vec4 sum = vec4(0); float weights = 0, ages = 0;
+        for (int i = 0; i < 4; ++i) {
+            ivec2 o = ivec2(i & 1, i >> 1), q = base + o;
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+            float lz = texelFetch(last_depth, q, level).x;
+            if (abs(lz - z) > 0.03 * z + g.object_size * 0.08) continue;
+            vec2 b = mix(1 - f, f, vec2(o));
+            float w = b.x * b.y;
+            sum += texelFetch(last_signal, q, 0) * w; ages += texelFetch(last_age, q, 0).r * 255 * w; weights += w;
+        }
+        if (weights > 0.05) {
+            vec4 past = sum / weights;
+            age = ages / weights;
+            vec4 m1 = vec4(0), m2 = vec4(0);
+            for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) { vec4 c = texelFetch(signal, clamp(p + ivec2(x, y), ivec2(0), size - 1), 0); m1 += c; m2 += c * c; }
+            m1 /= 9; vec4 dev = sqrt(max(m2 / 9 - m1 * m1, 0.0));
+            vec4 held = clamp(past, m1 - dev * push.clamp_width - 0.01, m1 + dev * push.clamp_width + 0.01);
+            float changed = length((held - past).rgb) + abs(held.a - past.a);
+            age = max(age * (1 - clamp(changed * 2, 0.0, 0.7)), 0.0);
+            now = mix(held, now, 1 / (min(age, push.longest) + 1));
+        }
+    }
+    imageStore(target, p, now);
+    imageStore(target_age, p, vec4(min(age + 1, 250.0) / 255));
+}

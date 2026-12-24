@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sergen213.AirXonixEditor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>AirXonix Editor</name>
+  <summary>Make levels for AirXonix and inspect its files</summary>
+  <description>
+    <p>
+      A level editor for the 3D snake game AirXonix 1.19 by AxySoft, with viewers for the levels, pictures, sounds and
+      animations of the game. Levels made with it are played with AirXonix Native.
+    </p>
+    <p>
+      No game files are included. The original levels and resources are read from your own copy of the game.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/sergen213/airxonix-native</url>
+  <developer id="io.github.sergen213">
+    <name>airxonix-native contributors</name>
+  </developer>
+  <launchable type="desktop-id">airxonix-editor.desktop</launchable>
+  <icon type="stock">airxonix-native</icon>
+  <provides>
+    <binary>airxonix-editor</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+    <category>ArcadeGame</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

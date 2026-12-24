@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs one command that uses the graphics card while nobody else of this project does:  scripts/gpu.sh <command> [args]
+# Waits for its turn, stops the command after 120 s (GPU_LIMIT), and looks for a reset of the card afterwards.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/.local"
+stop="$root/.local/gpu.stop"
+exec 9>"$root/.local/gpu.lock"
+flock 9
+if [ -e "$stop" ]; then echo "GPU work is stopped: $(cat "$stop")" >&2; exit 75; fi
+begin=$(date '+%Y-%m-%d %H:%M:%S')
+timeout "${GPU_LIMIT:-120}" "$@" 9>&-
+status=$?
+if journalctl -b --since "$begin" 2>/dev/null | grep -qiE 'graphics reset|NVRM: Xid|quit KWin now'; then
+    echo "the graphics card was reset during: $*" > "$stop"
+    echo "The graphics card was reset. No further GPU work; tell the lead." >&2
+    exit 75
+fi
+exit $status

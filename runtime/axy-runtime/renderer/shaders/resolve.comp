@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+// Averages the samples after compressing them, so that a bright edge does not turn into steps on the display.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE_MS(0) source;
+TARGET(0) target;
+PUSH { int samples; } push;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    vec3 sum = vec3(0); float weights = 0;
+    for (int i = 0; i < push.samples; ++i) {
+        vec3 c = texelFetch(source, p, i).rgb;
+        float w = 1 / (1 + max(c.r, max(c.g, c.b)));
+        sum += c * w; weights += w;
+    }
+    imageStore(target, p, vec4(sum / weights, 1));
+}

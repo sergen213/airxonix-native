@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "common.glsl"
+#include "display.glsl"
+// Linear scene to the encoding of the display. Colours up to `knee` pass unchanged, which keeps the game's bright palette;
+// only highlights are compressed towards the peak, losing a little saturation on the way.
+layout(local_size_x = 8, local_size_y = 8) in;
+TEXTURE(0) scene;
+TEXTURE(1) bloom_tex;
+TARGET(0) target;
+PUSH { float exposure, contrast, saturation, bloom, peak, white_nits; int hdr; } push;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    vec3 c = texelFetch(scene, p, 0).rgb;
+    if (push.bloom > 0) c += textureLod(SMOOTH(bloom_tex), (vec2(p) + 0.5) * g.inv_size, 0).rgb * push.bloom;
+    c *= push.exposure;
+    float y = luma(c);
+    c = max(mix(vec3(y), c, push.saturation), 0.0);
+    if (push.contrast != 1) c = 0.18 * pow(c / 0.18, vec3(push.contrast));
+    const float knee = 0.72;
+    float top = max(c.r, max(c.g, c.b));
+    if (top > knee) {
+        float room = push.peak - knee, to = push.peak - room * room / (top + room - knee);
+        c *= to / top;
+        c = mix(c, vec3(to), 1 - 1 / (0.12 * (top - to) + 1));
+    }
+    imageStore(target, p, vec4(push.hdr != 0 ? pq(to_2020(c) * push.white_nits) : to_srgb(c), 1));
+}

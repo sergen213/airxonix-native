@@ -1,0 +1,39 @@
+# Test AppImages for every push to main and on request, kept as a workflow artifact. Nothing is published: release.yml
+# prepares a draft, by hand and behind an approval.
+name: AppImage
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version in the file name comes from git describe
+      - run: packaging/build-in-container.sh --engine docker
+      - name: Try the images in a clean Ubuntu
+        run: for image in dist/*.AppImage; do packaging/smoke-test.sh --engine docker "$image" || exit 1; done
+      - name: Pack the sources of the bundled LGPL components
+        run: |
+          cd dist
+          for image in *.AppImage; do
+            sources=${image%.AppImage}-sources.tar
+            python3 ../packaging/collect_sources.py "$image" "$sources"
+            sha256sum "$sources" >"$sources.sha256"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AirXonix-AppImages
+          path: |
+            dist/*.AppImage
+            dist/*-sources.tar
+            dist/*.sha256
+          if-no-files-found: error

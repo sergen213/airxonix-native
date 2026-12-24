@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sergen213.AirXonixNative</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>AirXonix Native</name>
+  <summary>Run your own copy of AirXonix without Wine</summary>
+  <description>
+    <p>
+      A native Linux host for the 3D snake game AirXonix 1.19 by AxySoft. It runs the program from your own copy of the
+      game and replaces the Windows services it needs with native ones.
+    </p>
+    <p>
+      No game files are included. You need the installer, an archive of it, or an installed copy of the game; the
+      launcher imports it on first start.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/sergen213/airxonix-native</url>
+  <developer id="io.github.sergen213">
+    <name>airxonix-native contributors</name>
+  </developer>
+  <launchable type="desktop-id">airxonix-native.desktop</launchable>
+  <icon type="stock">airxonix-native</icon>
+  <provides>
+    <binary>airxonix-launcher</binary>
+    <binary>airxonix-native</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+    <category>ArcadeGame</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,8 @@
+if(NOT TARGET airxonix_editor)
+    return()
+endif()
+add_executable(airxonix_editor_tests editor_test.cpp)
+target_link_libraries(airxonix_editor_tests PRIVATE airxonix_editor GTest::gtest)
+target_compile_definitions(airxonix_editor_tests PRIVATE AXY_TRACE_DIRECTORY="$<TARGET_FILE_DIR:airxonix-trace>")
+add_dependencies(airxonix_editor_tests airxonix-trace)
+gtest_discover_tests(airxonix_editor_tests TEST_PREFIX editor. PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SDL_AUDIO_DRIVER=dummy" DISCOVERY_TIMEOUT 30)
