@@ -13,7 +13,11 @@ game=$(realpath "$1") build=$(realpath "$2")
 shift 2
 replay=$(find "$build" -name airxonix-reference-replay -type f -perm -u+x | head -1)
 [[ -n $replay ]] || { echo "reference: airxonix-reference-replay is not built in $build" >&2; exit 1; }
-(($#)) || set -- $(cd "$root/tools/re/schedules" && ls *.txt | sed 's/\.txt$//')
+if ((!$#)); then
+    set -- "$root"/tools/re/schedules/*.txt
+    set -- "${@##*/}"
+    set -- "${@%.txt}"
+fi
 failed=0
 export GPU_LIMIT=${GPU_LIMIT:-900}   # the full level gets slow near its end, six minutes in all
 for name in "$@"; do

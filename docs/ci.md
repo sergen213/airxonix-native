@@ -19,8 +19,6 @@ libraries. The file explains where they come from and what else it hides.
 Tests that need the game, a GPU or a display are skipped there, also every comparison with the original. They are run on a developer's computer
 with `scripts/test.sh --game DIR`, see [testing.md](testing.md).
 
-The workflows have not run on GitHub in this repository yet.
-
 The same checks at home:
 
 ```sh

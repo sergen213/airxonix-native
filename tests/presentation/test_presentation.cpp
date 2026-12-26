@@ -526,10 +526,11 @@ TEST(Effects, AreTheSameEveryTime) {
         EffectRun run;
         auto a = with_trail(40);
         run.step(a, enhanced());
-        auto b = captured(*a);
-        b->died = true;
-        run.step(b, enhanced());
-        for (int i = 0; i < 12; ++i) { b = std::make_shared<GameState>(*b); b->died = false; run.step(b, enhanced(), 0.4f); }
+        GameState caught = *captured(*a);
+        caught.died = true;
+        run.step(std::make_shared<GameState>(caught), enhanced());
+        caught.died = false;
+        for (int i = 0; i < 12; ++i) run.step(std::make_shared<GameState>(caught), enhanced(), 0.4f);
         const auto now = vertices_of(run.scene, Surface::Glow);
         ASSERT_FALSE(now.empty());
         if (!round) { first = now; continue; }

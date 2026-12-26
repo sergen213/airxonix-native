@@ -105,6 +105,7 @@ TEST_F(SoundTest, TheDeviceGetsLoopsUntilTheyEnd) {
     board.stop_loop(voice);
     board.end_picture(10);
     EXPECT_TRUE(device_plays(device, false));
+    board = {};                                         // the output must not outlive its device
 }
 TEST_F(SoundTest, CleanGetsWhatLastsAndGoesOnAfterACheckpoint) {
     axy::audio::Scene scene;
@@ -128,6 +129,7 @@ TEST_F(SoundTest, CleanGetsWhatLastsAndGoesOnAfterACheckpoint) {
     EXPECT_NE(scene.state()[0].id, first[0].id);
     EXPECT_EQ(scene.state()[0].start, 11025);
     EXPECT_FLOAT_EQ(scene.state()[0].levels.right, 1);
+    board = {};                                         // the output must not outlive its scene
 }
 
 TEST_F(SoundTest, TheSlidersOfTheApplicationReachBothOutputs) {

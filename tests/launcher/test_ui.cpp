@@ -621,7 +621,9 @@ TEST_F(Launcher, AFingerScrollsAndTaps) {
     ASSERT_GT(area->verticalScrollBar()->maximum(), 0);
     std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
     auto* view = area->viewport();
-    QPoint at(view->width() / 2, view->height() - 80);
+    // Near the left edge: the offscreen platform has a screen of 800 x 800, and a touch beside it does not arrive.
+    QPoint at(40, view->height() - 80);
+    ASSERT_LT(view->mapToGlobal(at).x(), 800);
     QTest::touchEvent(view, finger.get()).press(0, at, view);
     for (int i = 0; i < 12; ++i) { at.ry() -= 30; QTest::qWait(8); QTest::touchEvent(view, finger.get()).move(0, at, view); }
     QTest::touchEvent(view, finger.get()).release(0, at, view);

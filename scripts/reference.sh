@@ -14,7 +14,8 @@ if [[ ${1:-} != --inside ]]; then
     (($# >= 3)) || { sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" >&2; exit 2; }
     game=$(realpath "$1") out=$(realpath -m "$2") schedule=$(realpath "$3") profile=${4:+$(realpath "$4")}
     for tool in wine i686-w64-mingw32-gcc; do command -v $tool >/dev/null || { echo "reference: $tool is missing" >&2; exit 77; }; done
-    export AIRXONIX_WINEPREFIX=$(realpath -m "${AIRXONIX_WINEPREFIX:-$root/.local/reference/wine}")
+    AIRXONIX_WINEPREFIX=$(realpath -m "${AIRXONIX_WINEPREFIX:-$root/.local/reference/wine}")
+    export AIRXONIX_WINEPREFIX
     mkdir -p "$out" "$AIRXONIX_WINEPREFIX"
     i686-w64-mingw32-gcc -O2 -o "$out/reference_log.exe" "$root/tools/re/reference_log.c" -luser32 -lgdi32
     status=0
@@ -38,8 +39,8 @@ if [[ ! -e $WINEPREFIX/airxonix-ready ]]; then
 fi >> "$out/wine.log" 2>&1
 rm -rf "$out/game"
 mkdir -p "$out/game"
-cp -r "$game/program.exe" "$out/game/"
-[[ ! -d $game/music ]] || cp -r "$game/music" "$out/game/"
+cp "$game/program.exe" "$out/game/"
+[[ ! -d $game/music ]] || cp -R "$game/music" "$out/game/"
 chmod -R u+w "$out/game"
 [[ -z $profile ]] || cp "$profile" "$out/game/gameinf.bin"
 windows() { echo "Z:${1//\//\\}"; }

@@ -103,17 +103,18 @@ part_modes() { # one after the other; the second, shorter run must give the hash
         else report FAIL "mode $mode" "$a"; fi
     done
 }
+sessions_left() { find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'airxonix-session-*' 2>/dev/null | wc -l; }
 part_starts() { GPU_LIMIT=$((${1:-50} * 12)) with_picture "$self" --build "$build" --out "$out" --inside starts "${1:-50}" || report FAIL starts; }
 inside_starts() {
     local n bad=0 begin=$SECONDS before
-    before=$(ls "${TMPDIR:-/tmp}" | grep -c '^airxonix-session-')
+    before=$(sessions_left)
     for ((n = 1; n <= $1; ++n)); do
         if ((n % 2)); then run_app starts --windowed --resolution 800x600 --autopilot 0 --steps 200 > "$work/start.log" 2>&1
         else run_app starts --windowed --resolution 800x600 > "$work/start.log" 2>&1 & local pid=$!; sleep "$((1 + n % 3)).$((n % 10))"; kill -TERM $pid; wait $pid; fi
         local status=$?
         [ $status = 0 ] && ! grep -qi 'error' "$work/start.log" || { bad=$((bad + 1)); { echo "start $n: exit $status"; cat "$work/start.log"; } >> "$out/starts.log"; }
     done
-    local left=$(($(ls "${TMPDIR:-/tmp}" | grep -c '^airxonix-session-') - before))
+    local left=$(($(sessions_left) - before))
     [ $bad = 0 ] && [ $left -le 0 ] && report PASS starts "$1 starts and exits in $((SECONDS - begin)) s, no directory left behind" || report FAIL starts "$bad of $1 failed, $left directories left, $out/starts.log"
 }
 part_renderers() { with_picture "$self" --build "$build" --out "$out" --inside renderers || report FAIL renderers; }
