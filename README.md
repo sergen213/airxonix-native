@@ -24,7 +24,9 @@ that the file is not needed to play; it stays in the imported folder for checks 
 
 ## Start
 
-1. Build it, or build the AppImage ([docs/packaging.md](docs/packaging.md)), and start it.
+1. Download `AirXonix-Native-…-x86_64.AppImage` from the [releases](https://github.com/sergen213/airxonix-native/releases), make it
+   executable (`chmod +x`) and start it. The `tar.xz` holds the same game and the editor in one folder, to unpack anywhere. Both need glibc 2.39 or
+   newer (Ubuntu 24.04 and later).
 2. Choose **Import** and pick your disc image, installer, archive or folder.
 3. Play.
 
